@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "pysigma>=2.5,<3", "pysigma-backend-splunk>=3.3,<4",
-       "pysigma-backend-kusto>=0.4,<1"]
+       "pysigma-backend-kusto>=0.4,<2"]
 
 [project.scripts]
 pta = "pta.cli:main"
