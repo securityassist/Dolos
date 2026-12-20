@@ -2,9 +2,14 @@
 
 ## Reporting a vulnerability
 
-Email **info@securityassist.nl** with "Dolos security" in the subject. Please include the
-version (`pta --version` or the commit), what you found, and how to reproduce it. Do not open
-a public issue for a security problem.
+Do not open a public issue for a security problem. Report it privately, in one of two ways:
+
+- **On GitHub:** [report a vulnerability](https://github.com/securityassist/Dolos/security/advisories/new)
+  (the Security tab of this repository). Only you and the maintainer can see the report.
+- **By email:** **info@securityassist.nl**, with "Dolos security" in the subject.
+
+Please include the version (`pta --version` or the commit), what you found, and how to
+reproduce it.
 
 We confirm receipt within 3 working days, give a first assessment within 10 working days,
 and agree a disclosure date with you. We credit reporters who want to be named.
