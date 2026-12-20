@@ -1,7 +1,8 @@
 # Dolos in your own network: one Linux host with Docker, inside the network you test.
 #
 #   dolos   the simulator (the cage, nmap, curl, smbclient) on the host's network.
-#           Idle until `./dolos start`; it only touches what config/scope.yaml allows.
+#           Serves the dashboard (127.0.0.1 only) and scans nothing until a run starts; it
+#           only touches what config/scope.yaml allows.
 #   zeek    Dolos's own sensor on ZEEK_INTERFACE (config/sensor.env, written by
 #           `./dolos init`): this host's interface, or a SPAN/mirror port to see more.
 #   kusto   local Kusto emulator (127.0.0.1 only) for the detection report.
@@ -34,7 +35,11 @@ services:
     init: true                # reaps background runs started with `dolos start`
     restart: unless-stopped
     working_dir: /app
+    # The dashboard, always on, on 127.0.0.1 only. Runs are processes of their own: they go on
+    # when the dashboard stops, and it comes back by itself.
+    command: ["sh", "-c", "while true; do dolos dashboard --always-on; sleep 5; done"]
     environment:
+      DOLOS_DASHBOARD_PORT: "${DOLOS_DASHBOARD_PORT:-8765}"
       PTA_KUSTO_URL: http://127.0.0.1:${KUSTO_PORT:-8080}
       PTA_OLLAMA_URL: http://127.0.0.1:11434
     volumes:

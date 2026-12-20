@@ -344,7 +344,7 @@ async function refresh() {
     if ($("banner").textContent.startsWith("Lost contact")) showBanner("");
   } catch (err) {
     showBanner(err.message.includes("token")
-      ? "Open the dashboard with the URL that `dolos dashboard` printed (it contains the token)."
+      ? "This link no longer works. Run `./dolos dashboard` for the current one."
       : `Lost contact with the dashboard server: ${err.message}`);
     $("status-pill").textContent = "offline";
     $("status-pill").className = "pill pill-idle";

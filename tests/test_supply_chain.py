@@ -78,6 +78,8 @@ def test_the_container_in_your_network_is_unprivileged():
     assert dolos["user"].startswith("${DOLOS_UID")
     assert dolos["cap_drop"] == ["ALL"] and dolos["cap_add"] == ["NET_RAW"]
     assert dolos["read_only"] is True and "privileged" not in dolos
+    assert "dolos dashboard --always-on" in dolos["command"][-1]
+    assert "--bind" not in dolos["command"][-1]     # 127.0.0.1, the default
     zeek = services["zeek"]
     assert zeek["cap_drop"] == ["ALL"] and set(zeek["cap_add"]) == {"NET_RAW", "NET_ADMIN"}
     for name, service in services.items():

@@ -44,7 +44,8 @@ The operator and the authorizer are different people.
 | Do | Command |
 |---|---|
 | Start (refused outside the period or the window) | `./dolos start` |
-| Follow | `./dolos status`, `./dolos logs`, or `./dolos dashboard` (127.0.0.1 only) |
+| Follow | `./dolos status`, `./dolos logs`, or the link from `./dolos dashboard` (127.0.0.1 only) |
+| Replace the dashboard link, for example when an operator leaves | `./dolos dashboard --new-link` |
 | Approve the follow-ups, optionally skipping hosts | `./dolos approve --skip-host 10.0.0.5` |
 | **Emergency stop** | `./dolos stop` |
 

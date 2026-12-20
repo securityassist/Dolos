@@ -638,7 +638,7 @@ git clone https://github.com/securityassist/Dolos.git && cd Dolos/deploy
 ./dolos report    # the detection report of the last run
 ./dolos siem      # the query that finds this run's alerts in your SIEM
 ./dolos compare export.csv   # what your SOC saw of what the AI did
-./dolos dashboard # the same, in a local web page
+./dolos dashboard # the same in a local web page: shows its link
 ```
 
 **`./dolos init`** looks at the host's interfaces and proposes the subnet of the default route
@@ -698,19 +698,27 @@ lab's Kusto already holds port 8080, start the field one on another port:
 
 ### The dashboard
 
-`./dolos dashboard` ([screenshot](#quick-start)) serves a local web page with the same controls: the
-configuration and who authorized it, a start button with the choice of planner, the run's
+While Dolos is up, it serves a local web page ([screenshot](#quick-start)) with the same controls:
+the configuration and who authorized it, a start button with the choice of planner, the run's
 steps as they happen (each with the model's own reasoning, or marked as scripted), the scan
 results with a tick box per host for the approval, the detection report with who drove the run
 and the agent's closing assessment, and an emergency-stop button that is always in view while a
 run is active. CLI and dashboard work
 on the same run and can be mixed; closing the dashboard does not stop a run.
 
-It listens on `127.0.0.1:8765` only and prints a URL with a one-time token; from another
-machine use an SSH tunnel (`ssh -L 8765:127.0.0.1:8765 <dolos-host>`). Every API call needs
-the token, the server checks the Host and Origin headers (no DNS rebinding, no cross-site
-requests), the page loads nothing from the internet, and data from scanned hosts is always
-shown as text, never as HTML.
+`./dolos dashboard` shows the link. The token in it stays the same, so you can keep the link;
+`./dolos dashboard --new-link` replaces it, and the old one stops at once. Treat the link like a
+password: it shows the weak spots found and can start a scan.
+
+It listens on `127.0.0.1:8765` only, never on the network. From another machine use an SSH tunnel
+(`ssh -L 8765:127.0.0.1:8765 <dolos-host>`), or let VS Code forward the port. If 8765 is taken on
+your own machine, use another local port (`-L 18765:127.0.0.1:8765`) and change the port in the
+link. If it is taken on the Dolos host: `DOLOS_DASHBOARD_PORT=8766 ./dolos up`, and keep it set
+for `./dolos dashboard`.
+
+Every API call needs the token, the server checks the Host and Origin headers (no DNS rebinding,
+no cross-site requests), the page loads nothing from the internet, and data from scanned hosts is
+always shown as text, never as HTML.
 
 ### Production safeguards
 

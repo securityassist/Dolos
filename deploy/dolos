@@ -10,7 +10,8 @@
 #   ./dolos approve    continue after the scan results  [--skip-host IP ...]
 #   ./dolos stop       emergency stop: ends the run and kills the running tool at once
 #   ./dolos purge      list run output older than retention_days; --yes deletes it
-#   ./dolos dashboard  local web dashboard on 127.0.0.1:8765 (Ctrl-C closes it)
+#   ./dolos dashboard  show the link of the web dashboard, which is on while Dolos is up
+#                      (127.0.0.1:8765 only)  [--new-link replaces it]
 #   ./dolos report     show the last detection report
 #   ./dolos siem       the query that finds the last run's alerts in your SIEM
 #                      [--siem sentinel|splunk|elastic]
@@ -129,6 +130,7 @@ case "$cmd" in
   up)
     dc up -d --build --quiet-pull dolos kusto
     start_sensor || true
+    echo "dashboard: ./dolos dashboard shows the link"
     ;;
   init)
     ensure_up
@@ -157,9 +159,9 @@ case "$cmd" in
     ;;
   dashboard)
     ensure_up
-    # Runs inside the Dolos container, on this host's network: open the printed URL here, or
-    # tunnel to it. Closing the dashboard does not stop a run.
-    dc exec dolos dolos dashboard "$@"
+    # It already runs in the Dolos container, on this host's network: open the link here, or
+    # tunnel to it.
+    in_dolos dolos dashboard --link "$@"
     ;;
   report)
     cat out/report.md 2>/dev/null || echo "no report yet: it is written when a run ends" >&2
@@ -189,7 +191,7 @@ case "$cmd" in
     in_dolos pta "$@"
     ;;
   help|-h|--help)
-    sed -n '2,18p' "$self" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "$self" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "unknown command: $cmd (see ./dolos help)" >&2

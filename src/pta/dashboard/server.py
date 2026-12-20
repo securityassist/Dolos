@@ -17,9 +17,12 @@ Security model. The dashboard can start scans, so it is guarded like a control p
 from __future__ import annotations
 
 import hmac
+import http.client
 import json
+import os
 import secrets
 import threading
+import time
 from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,16 +63,45 @@ def _loopback_port(netloc: str) -> int | None:
     return int(port)
 
 
+class TokenFile:
+    """The token of the always-on dashboard, in a file only its owner can read. The server reads
+    it on every request, so a new link works at once and the old one stops at once."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+
+    def read(self) -> str:
+        try:
+            token = self.path.read_text(encoding="ascii").strip()
+        except (FileNotFoundError, UnicodeDecodeError):
+            token = ""
+        return token if len(token) >= 32 else self.renew()
+
+    def renew(self) -> str:
+        token = secrets.token_urlsafe(24)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(f"{self.path.name}.{secrets.token_hex(4)}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(token + "\n")
+        os.replace(tmp, self.path)
+        return token
+
+
 class Dashboard:
     """What the handler needs: paths, the token, and the actions."""
 
-    def __init__(self, config: str, run_dir: str, token: str):
+    def __init__(self, config: str, run_dir: str, token: str | TokenFile):
         self.config = config
         self.run_dir = control.RunDir(run_dir)
-        self.token = token
+        self._token = token
         self.allowed_hosts: set[str] = set()
         self.local_only = False
         self._lock = threading.Lock()    # one start/approve/stop at a time
+
+    @property
+    def token(self) -> str:
+        return self._token.read() if isinstance(self._token, TokenFile) else self._token
 
     # --- read ---------------------------------------------------------------------
 
@@ -259,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(
     config: str, *, run_dir: str = control.DEFAULT_RUN_DIR, bind: str = "127.0.0.1",
-    port: int = 8765, token: str | None = None,
+    port: int = 8765, token: str | TokenFile | None = None,
 ) -> tuple[ThreadingHTTPServer, Dashboard]:
     if bind in {"0.0.0.0", "::", ""}:  # noqa: S104 - this is the check against it
         raise ValueError("give the address of one interface, not all of them (0.0.0.0)")
@@ -273,23 +305,67 @@ def make_server(
     return server, dashboard
 
 
+def _print_link(host: str, port: int, token: str) -> None:
+    print(f"  http://{host}:{port}/?token={token}", flush=True)
+    if host == "127.0.0.1":
+        print(f"From another machine: ssh -L {port}:127.0.0.1:{port} <this host>, then open the "
+              f"link there.\nIf port {port} is taken on that machine, use another one, such as "
+              f"-L 1{port % 10000:04d}:127.0.0.1:{port}, and change the port in the link.",
+              flush=True)
+
+
+def _answers(port: int, token: str) -> bool:
+    """Is it our dashboard, with this token, that listens there?"""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", "/api/state", headers={"X-Dolos-Token": token})
+        return conn.getresponse().status == HTTPStatus.OK
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def link(token_file: str, port: int = 8765, new: bool = False) -> int:
+    """Show the link of the always-on dashboard; with `new`, replace it first."""
+    tokens = TokenFile(token_file)
+    try:
+        token = tokens.renew() if new else tokens.read()
+    except OSError as exc:
+        print(f"error: {exc}")
+        return 2
+    for _ in range(10):     # just after `up` it may still be starting
+        if _answers(port, token):
+            print("Dolos dashboard, always on while Dolos is up:")
+            _print_link("127.0.0.1", port, token)
+            return 0
+        time.sleep(1)
+    print(f"the dashboard does not answer on 127.0.0.1:{port}. Run ./dolos up again; if another "
+          "program uses that port, choose one: DOLOS_DASHBOARD_PORT=8766 ./dolos up")
+    return 1
+
+
 def serve(config: str, *, run_dir: str = control.DEFAULT_RUN_DIR, bind: str = "127.0.0.1",
-          port: int = 8765) -> int:
+          port: int = 8765, token_file: str | None = None) -> int:
     if bind not in {"127.0.0.1", "localhost"}:
         print(f"WARNING: listening on {bind}, not only this host. Anyone who can reach it and "
               "has the token can start and stop scans. Prefer an SSH tunnel.")
     try:
-        server, dashboard = make_server(config, run_dir=run_dir, bind=bind, port=port)
+        token = TokenFile(token_file) if token_file else None
+        server, dashboard = make_server(config, run_dir=run_dir, bind=bind, port=port,
+                                        token=token)
+        dashboard.token   # noqa: B018 - a token file that cannot be written shows now
     except (ValueError, OSError) as exc:
         print(f"error: {exc}")
         return 2
     host = "127.0.0.1" if bind in {"127.0.0.1", "localhost"} else bind
-    url = f"http://{host}:{server.server_address[1]}/?token={dashboard.token}"
-    print("Dolos dashboard (Ctrl-C to close it; a run keeps going without it):")
-    print(f"  {url}", flush=True)
-    if host == "127.0.0.1":
-        print(f"From another machine: ssh -L {server.server_address[1]}:127.0.0.1:"
-              f"{server.server_address[1]} <this host>, then open the URL there.", flush=True)
+    real_port = server.server_address[1]
+    if token_file:      # always on: its output is the container log, so no token in it
+        print(f"Dolos dashboard on http://{host}:{real_port}; `dolos dashboard --link` shows "
+              "the link", flush=True)
+    else:
+        print("Dolos dashboard (Ctrl-C to close it; a run keeps going without it):")
+        _print_link(host, real_port, dashboard.token)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

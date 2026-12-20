@@ -460,9 +460,13 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_dashboard(args: argparse.Namespace) -> int:
-    from pta.dashboard import serve
+    from pta.dashboard import link, serve
 
-    return serve(args.config, run_dir=args.run_dir, bind=args.bind, port=args.port)
+    token_file = f"{args.run_dir}/dashboard-token"
+    if args.link or args.new_link:
+        return link(token_file, args.port, new=args.new_link)
+    return serve(args.config, run_dir=args.run_dir, bind=args.bind, port=args.port,
+                 token_file=token_file if args.always_on else None)
 
 
 def cmd_purge(args: argparse.Namespace) -> int:
@@ -606,8 +610,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("config", nargs="?", default="config/scope.yaml")
     p.add_argument("--bind", default="127.0.0.1",
                    help="address to listen on (default 127.0.0.1: this host only)")
-    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--port", type=int,
+                   default=int(os.environ.get("DOLOS_DASHBOARD_PORT") or 8765))
     p.add_argument("--run-dir", default="out/run")
+    p.add_argument("--always-on", action="store_true",
+                   help="serve with a token that stays the same (deploy/ runs it this way)")
+    p.add_argument("--link", action="store_true", help="show the link of the always-on dashboard")
+    p.add_argument("--new-link", action="store_true", help="replace that link; the old one stops")
     p.set_defaults(func=cmd_dashboard)
 
     p = sub.add_parser("status", help="show the running (or last) run")

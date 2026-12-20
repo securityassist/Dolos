@@ -7,6 +7,11 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard is on while Dolos is up; `./dolos dashboard` shows its link, which stays the
+  same until `./dolos dashboard --new-link`. It still listens on 127.0.0.1 only.
+
 ### Fixed
 
 - `dolos init` checks first whether it can write its files. With files of another user in

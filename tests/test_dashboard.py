@@ -3,13 +3,15 @@
 import http.client
 import json
 import re
+import socket
 import threading
 from pathlib import Path
 
 import pytest
 
 from pta import control
-from pta.dashboard import make_server
+from pta.dashboard import link, make_server
+from pta.dashboard.server import TokenFile
 
 TOKEN = "test-token-123"
 STATIC = Path("src/pta/dashboard/static")
@@ -171,3 +173,45 @@ def test_a_report_from_an_earlier_run_is_not_shown(dash):
     assert call(port, "GET", "/api/state")[1]["report"]["path"] == "out/report.md"
     dashboard.run_dir.update_state(status="running", started="2999-01-01T00:00:00Z")
     assert call(port, "GET", "/api/state")[1]["report"] is None
+
+
+@pytest.fixture
+def always_on(tmp_path):
+    tokens = TokenFile(tmp_path / "run" / "dashboard-token")
+    server, _ = make_server(str(tmp_path / "scope.yaml"), run_dir=str(tmp_path / "run"), port=0,
+                            token=tokens)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1], tokens
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_link_stays_the_same_until_it_is_replaced(always_on, capsys):
+    port, tokens = always_on
+    assert link(str(tokens.path), port) == 0 and link(str(tokens.path), port) == 0
+    old = tokens.read()
+    assert capsys.readouterr().out.count(f"http://127.0.0.1:{port}/?token={old}") == 2
+    assert tokens.path.stat().st_mode & 0o777 == 0o600
+    assert call(port, "GET", "/api/state", token=old)[0] == 200
+    assert link(str(tokens.path), port, new=True) == 0
+    assert tokens.read() != old
+    assert call(port, "GET", "/api/state", token=old)[0] == 401
+    assert call(port, "GET", "/api/state", token=tokens.read())[0] == 200
+
+
+def test_an_empty_or_damaged_token_file_never_opens_the_dashboard(always_on):
+    port, tokens = always_on
+    for content in ("", "\n", "short"):
+        tokens.path.parent.mkdir(exist_ok=True)
+        tokens.path.write_text(content)
+        assert call(port, "GET", "/api/state", token=content.strip())[0] == 401
+        assert len(tokens.read()) >= 32
+
+
+def test_the_link_says_so_when_nothing_answers(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("pta.dashboard.server.time.sleep", lambda s: None)
+    with socket.socket() as s:      # a free port: bound, not listening
+        s.bind(("127.0.0.1", 0))
+        assert link(str(tmp_path / "t"), s.getsockname()[1]) == 1
+    said = capsys.readouterr().out
+    assert "does not answer" in said and "token=" not in said

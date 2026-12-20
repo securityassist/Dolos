@@ -15,6 +15,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Not run output: the dashboard link stays the same until `dolos dashboard --new-link`.
+KEEP = {".gitkeep", "dashboard-token"}
+
 
 @dataclass
 class PurgePlan:
@@ -38,7 +41,7 @@ def plan_purge(root: str | Path, days: int, now: float | None = None) -> PurgePl
         # Never follow a link out of the output directory, and never delete one's target.
         if path.is_symlink() or not path.is_file():
             continue
-        if path.name == ".gitkeep":
+        if path.name in KEEP:
             continue
         if path.stat().st_mtime < cutoff:
             plan.files.append(path)
