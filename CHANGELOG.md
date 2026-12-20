@@ -7,6 +7,22 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `dolos init` checks first whether it can write its files. With files of another user in
+  `config/` or `out/` it used to fail with a traceback after the last question; it now stops
+  before the first one and shows the command that fixes it.
+- A typo in `dolos init` costs one question, not the whole wizard: every answer is checked
+  at once and asked again when it is not usable. Mistyping "yes" at the authorization
+  question no longer ends the wizard; only "no" does.
+- Port 88 alone no longer makes a host "like a domain controller": that takes Kerberos and
+  LDAP both. A camera with its web server on port 88 sent the model looking for a domain.
+- A service name that nmap only guessed from the port number shows with a question mark
+  (`kerberos-sec?`), in the scan results and to the model, until version detection confirms it.
+- The dashboard works through a tunnel that uses another local port (VS Code picks one when
+  8765 is taken); it used to answer "unexpected Host header".
+- `dolos init` says so when the chosen scan window is closed at that moment.
+
 ## [1.0.0] - 2026-12-20
 
 The first public release.

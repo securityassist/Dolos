@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import ipaddress
 import random
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
@@ -72,8 +73,16 @@ LDAP_PORTS = {389, 3268}       # LDAP and the global catalog: a domain controlle
 # A domain controller's ports. Several (kpasswd 464, LDAPS 636, the global catalog 3268/3269,
 # ADWS 9389) are outside nmap's most common ports, so a top-N scan misses them.
 AD_PORTS = [53, 88, 135, 139, 389, 445, 464, 593, 636, 3268, 3269, 5985, 9389]
-AD_HINTS = {88} | LDAP_PORTS   # Kerberos or LDAP open: the host looks like a domain controller
 DC_ONLY_PORTS = {464, 636, 3268, 3269}   # outside a top-100 scan, inside the top 1000
+
+
+def looks_like_dc(ports: Iterable[int]) -> bool:
+    """Kerberos and LDAP, both: a domain controller always has the two. Port 88 alone is also
+    a camera's web server or a Mac; LDAP alone is any directory."""
+    ports = set(ports)
+    return 88 in ports and bool(ports & (LDAP_PORTS | {636}))
+
+
 RDP_PORTS = {3389}
 MSSQL_PORTS = {1433}
 DNS_PORT = 53
@@ -272,7 +281,7 @@ class SubnetReconPlanner:
                     "ip": ip,
                     **({"domain": h.domain} if h.domain else {}),
                     "ports": [
-                        {"port": s.port, "service": s.name, "product": s.product,
+                        {"port": s.port, "service": s.label, "product": s.product,
                          "version": s.version}
                         for s in sorted(h.services.values(), key=lambda s: s.port)
                     ],
@@ -405,10 +414,10 @@ class SubnetReconPlanner:
             f"open on {ip}: {', '.join(map(str, ports))}; identify the software",
             f"versions:{ip}:{ports}", host=ip, stage=stage))
         missing = [port for port in AD_PORTS if port not in host.services]
-        if AD_HINTS & set(new) and missing:
+        if looks_like_dc(host.services) and missing:
             self._add(Proposal(
                 "port_scan", {"target": ip, "ports": missing, "timing": self.rng.choice([3, 4])},
-                f"{ip} runs Kerberos or LDAP, like a domain controller: check the other "
+                f"{ip} has Kerberos and LDAP open, like a domain controller: check the other "
                 f"domain controller ports, which a top-port scan misses",
                 f"adports:{ip}", host=ip, stage=stage))
         if self.followups_planned:
@@ -425,7 +434,8 @@ class SubnetReconPlanner:
             for port, svc in scan.open_ports.items():
                 known = host.services.get(port)
                 if known is None or (svc.product and not known.product) or (
-                        svc.name and svc.name != known.name):
+                        svc.name and svc.name != known.name) or (
+                        known.guessed and svc.name and not svc.guessed):
                     host.services[port] = svc
                     identified = identified or bool(svc.product or svc.name)
         return identified

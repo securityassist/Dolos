@@ -14,17 +14,25 @@ import argparse
 import datetime as dt
 import ipaddress
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 from pydantic import ValidationError
 
 from pta import models
-from pta.cage.scope import MAX_SCOPE_PREFIX, ScopeError, format_network, parse_exclusion
-from pta.config import LlmSettings, RunConfig, load_config
+from pta.cage.scope import (
+    MAX_SCOPE_PREFIX,
+    Scope,
+    ScopeError,
+    format_network,
+    parse_exclusion,
+)
+from pta.config import Authorization, LlmSettings, RunConfig, ScanWindow, load_config
 
 # Interfaces that belong to containers or VMs on this host, not to the network to test.
 VIRTUAL_PREFIXES = ("lo", "docker", "br-", "veth", "virbr", "cni", "flannel", "tailscale", "wg")
@@ -218,6 +226,7 @@ def render(cfg: RunConfig, interface: str | None) -> str:
 
 
 Ask = Callable[[str], str]
+T = TypeVar("T")
 
 
 def _ask(ask: Ask, question: str, default: str = "") -> str:
@@ -231,7 +240,80 @@ def _split(text: str) -> list[str]:
 
 
 def _yes(text: str) -> bool:
-    return text.strip().lower() in {"y", "yes", "j", "ja"}
+    answer = text.strip().lower()
+    if answer in {"y", "yes", "j", "ja"}:
+        return True
+    if answer in {"n", "no", "nee"}:
+        return False
+    raise ValueError("please answer yes or no")
+
+
+def _until_valid(ask: Ask, question: str, default: str, parse: Callable[[str], T]) -> T:
+    """Ask until the answer is usable: a typo costs one question, not the whole wizard."""
+    while True:
+        try:
+            return parse(_ask(ask, question, default))
+        except ValidationError as exc:
+            print(f"  {exc.errors()[0]['msg'].removeprefix('Value error, ')}")
+        except (ScopeError, ValueError) as exc:
+            print(f"  {exc}")
+
+
+def _networks(text: str) -> list[str]:
+    networks = _split(text)
+    if not networks:
+        raise ValueError("give at least one network, for example 192.168.1.0/24")
+    Scope(networks)
+    return networks
+
+
+def _exclusions(text: str) -> list[str]:
+    return [format_network(parse_exclusion(x)) for x in _split(text)]
+
+
+def _planner(text: str) -> str:
+    for name in ("scripted", "llm"):
+        if text and name.startswith(text.lower()):
+            return name
+    raise ValueError("please answer scripted or llm")
+
+
+def _duration(text: str) -> int:
+    if not text.isdigit() or not 10 <= int(text) <= 3600:
+        raise ValueError("give a number of seconds, from 10 to 3600")
+    return int(text)
+
+
+def _length(low: int, high: int) -> Callable[[str], str]:
+    def parse(text: str) -> str:
+        if not low <= len(text) <= high:
+            raise ValueError(f"give {low} to {high} characters")
+        return text
+    return parse
+
+
+def _valid_until(text: str) -> dt.date:
+    try:
+        day = dt.date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError("give a date as YYYY-MM-DD, for example 2027-01-31") from exc
+    Authorization(by="--", date=dt.date.today(), valid_until=day)   # the period's own rules
+    return day
+
+
+def _window(text: str) -> dict:
+    window = parse_window(text)
+    try:
+        ScanWindow(**window)
+    except ValidationError as exc:
+        if any(e["type"] == "string_pattern_mismatch" for e in exc.errors()):
+            raise ValueError("give the hours as HH:MM-HH:MM, for example 09:00-17:00") from exc
+        raise
+    return window
+
+
+def _timezone(text: str) -> str:
+    return ScanWindow(days=["mon"], start="00:00", end="24:00", timezone=text).timezone
 
 
 def ask_model(ask: Ask, current: str | None = None) -> str:
@@ -271,7 +353,7 @@ def parse_window(text: str, timezone: str = DEFAULT_TIMEZONE) -> dict:
     days: list[str] = []
     for part in days_part.split(","):
         if "-" in part:
-            first, last = part.split("-")
+            first, _, last = part.partition("-")
             if first not in WEEKDAYS or last not in WEEKDAYS:
                 raise ValueError(f"window {text!r}: unknown day in {part!r}")
             i, j = WEEKDAYS.index(first), WEEKDAYS.index(last)
@@ -305,7 +387,8 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
             print(f"  gateway    {net.gateway or 'none found'}\n")
         else:
             print("Could not detect this host's network (no `ip` command?). Enter it by hand.\n")
-        scope = _split(_ask(ask, "Networks to scan (CIDR, space separated)", " ".join(scope)))
+        scope = _until_valid(ask, "Networks to scan (CIDR, space separated)", " ".join(scope),
+                             _networks)
 
     if not scope:
         raise SystemExit("no scope: give --scope 192.168.1.0/24")
@@ -317,41 +400,45 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
     if ask:
         print(f"Kept out of reach automatically: {', '.join(exclude) or 'nothing'}"
               "  (this host and the gateway)")
-        more = _split(_ask(ask, "Other addresses or CIDRs to never touch (critical servers)"))
+        more = _until_valid(ask, "Other addresses or CIDRs to never touch (critical servers)",
+                            "", _exclusions)
         exclude += [m for m in more if m not in exclude]
-        approve_followups = not _ask(ask, "Wait for your approval after the nmap scan? (Y/n)",
-                                     "y").lower().startswith("n")
-        planner = "llm" if _ask(
+        approve_followups = _until_valid(
+            ask, "Wait for your approval after the nmap scan? (yes/no)", "yes", _yes)
+        planner = _until_valid(
             ask, "Who drives the run: scripted (no AI) or a local LLM agent? (scripted/llm)",
-            args.planner).lower().startswith("l") else "scripted"
+            args.planner, _planner)
         llm_model = args.llm_model or models.DEFAULT
         if planner == "llm":
             llm_model = ask_model(ask, args.llm_model)
-        max_duration = int(_ask(ask, "Maximum run time in seconds",
-                                str(args.max_duration or _default_duration(planner, llm_model))))
+        max_duration = _until_valid(
+            ask, "Maximum run time in seconds",
+            str(args.max_duration or _default_duration(planner, llm_model)), _duration)
         interface = _ask(ask, "Interface for the Zeek sensor", interface or "")
-        traceroute = _yes(_ask(
+        traceroute = _until_valid(
             ask, "Trace the route to the hosts found, to show the network segments in between?"
             " Routers on the way answer, and may log it (yes/no)",
-            "yes" if args.traceroute else "no"))
+            "yes" if args.traceroute else "no", _yes)
         print("\nDolos scans and probes the networks above (read-only). Only do this on "
               "networks you are authorized to test.")
-        if not _yes(_ask(ask, "Are you authorized to test these networks? (yes/no)")):
+        if not _until_valid(ask, "Are you authorized to test these networks? (yes/no)", "",
+                            _yes):
             raise SystemExit("not authorized: nothing written")
-        by = _ask(ask, "Your name (recorded as the person who authorized the scan)",
-                  args.authorized_by or "")
-        reference = ""
-        while not reference:
-            reference = _ask(ask, "Reference of the engagement letter or change ticket",
-                             args.reference or "")
-        valid_until = dt.date.fromisoformat(_ask(
+        by = _until_valid(ask, "Your name (recorded as the person who authorized the scan)",
+                          args.authorized_by or "", _length(2, 200))
+        reference = _until_valid(ask, "Reference of the engagement letter or change ticket",
+                                 args.reference or "", _length(1, 100))
+        valid_until = _until_valid(
             ask, "Authorization valid until (YYYY-MM-DD)",
             args.valid_until or (dt.date.today()
-                                 + dt.timedelta(days=DEFAULT_VALID_DAYS)).isoformat()))
-        window = parse_window(_ask(ask, "Scan window (days and local hours)",
-                                   args.window or DEFAULT_WINDOW),
-                              _ask(ask, "Time zone", args.timezone or DEFAULT_TIMEZONE))
-        note = _ask(ask, "Note (SOC informed, contact, ...)", args.note or "")
+                                 + dt.timedelta(days=DEFAULT_VALID_DAYS)).isoformat(),
+            _valid_until)
+        window = _until_valid(ask, "Scan window (days and local hours)",
+                              args.window or DEFAULT_WINDOW, _window)
+        window["timezone"] = _until_valid(ask, "Time zone", args.timezone or DEFAULT_TIMEZONE,
+                                          _timezone)
+        note = _until_valid(ask, "Note (SOC informed, contact, ...)", args.note or "",
+                            _length(0, 500))
     else:
         if not args.authorized_by or not args.reference:
             raise SystemExit("--yes needs --authorized-by NAME and --reference TICKET: "
@@ -385,7 +472,32 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
     return cfg, interface or None
 
 
+def not_writable(args: argparse.Namespace) -> list[Path]:
+    """What Dolos must write but cannot: the two config files, and the run output next to the
+    config folder. Files of an older Dolos, which ran as root, are the usual reason."""
+    config = Path(args.out).absolute().parent
+    out = config.parent / "out"
+    paths = [config, Path(args.out), Path(args.sensor_env), out, out / "run",
+             out / "audit.jsonl"]
+    blocked = []
+    for path in paths:
+        try:
+            if path.exists() and not os.access(path, os.W_OK):
+                blocked.append(path)
+        except PermissionError:   # inside a folder that is reported already
+            continue
+    return blocked
+
+
 def main(args: argparse.Namespace, ask: Ask | None = input, run: Run = _run_ip) -> int:
+    blocked = not_writable(args)
+    if blocked:   # before the questions, not after the last one
+        root = Path(args.out).absolute().parent.parent   # the deploy folder
+        print("Dolos cannot write to: " + ", ".join(os.path.relpath(p, root) for p in blocked))
+        print("They belong to another user. On the host, in the deploy folder, run:")
+        print(f"  sudo chown -R {os.getuid()}:{os.getgid()} out config")
+        print("and then ./dolos init again. Nothing was changed.")
+        return 2
     net = detect(run)
     try:
         cfg, interface = build_config(args, net, None if args.yes else ask)
@@ -403,6 +515,9 @@ def main(args: argparse.Namespace, ask: Ask | None = input, run: Run = _run_ip) 
         print(f"wrote {env} (Zeek listens on {interface}, only for {capture})")
     print(f"scope {', '.join(cfg.scope)}: up to {count_targets(cfg.scope, cfg.exclude)} "
           f"addresses; excluded {', '.join(cfg.exclude) or 'nothing'}")
+    if cfg.window and not cfg.window.build().contains(dt.datetime.now(dt.UTC)):
+        print(f"note: the scan window is closed now; `dolos start` will refuse until it opens "
+              f"({cfg.window.build().describe()}). To change it: {out}")
     print("next: `dolos start`")
     return 0
 

@@ -20,6 +20,15 @@ class Service:
     name: str = ""
     product: str = ""
     version: str = ""
+    # nmap named the service after its port number (its table) and did not check it: port 88
+    # is then "kerberos-sec", also on a camera that runs a web server there.
+    guessed: bool = False
+
+    @property
+    def label(self) -> str:
+        """The service name, with a question mark when it is only a guess."""
+        return f"{self.name}?" if self.guessed and self.name not in ("", "unknown") \
+            else self.name
 
 
 @dataclass
@@ -84,6 +93,7 @@ def parse_nmap_xml(text: str) -> list[HostScan]:
                 name=svc.get("name", "") if svc is not None else "",
                 product=svc.get("product", "") if svc is not None else "",
                 version=svc.get("version", "") if svc is not None else "",
+                guessed=svc is not None and svc.get("method") == "table",
             )
         hosts.append(scan)
     return hosts

@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 
 import pytest
 from pydantic import ValidationError
@@ -9,6 +10,7 @@ from test_planner import SCOPE, FakeClock, LabReplay
 
 from pta.cage import AuditLog, CageExecutor, Scope
 from pta.cage.audit import read_records
+from pta.cage.executor import Outcome, ProcResult
 from pta.config import RunConfig
 from pta.detections.evaluate import _run_markdown, run_trace
 from pta.planner import Pacer, run_scenario
@@ -23,6 +25,7 @@ from pta.planner.llm import (
     clean,
 )
 from pta.planner.run import Approval
+from pta.planner.subnet_recon import Proposal, looks_like_dc
 
 DONE = {"thought": "nothing more to learn", "done": True, "action": "ping_sweep", "params": {}}
 
@@ -369,3 +372,48 @@ def test_without_a_usable_answer_the_paths_stand_alone(tmp_path, choices):
     assert not [r for r in records if r["event"] == "agent_paths"]
     md = "\n".join(_run_markdown(run_trace(tmp_path / "audit.jsonl", None)))
     assert "## Possible attack paths (not tested)" in md and "according to the model" not in md
+
+
+CAMERA = """<nmaprun><host><status state="up" reason="user-set"/>
+<address addr="10.66.2.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="88"><state state="open"/>
+<service name="kerberos-sec" method="table" conf="3"/></port>
+<port protocol="tcp" portid="443"><state state="open"/>
+<service name="https" method="{method}"/></port>
+<port protocol="tcp" portid="554"><state state="open"/>
+<service name="rtsp" method="table" conf="3"/></port></ports></host></nmaprun>"""
+
+
+def test_port_88_alone_is_not_a_domain_controller():
+    planner = LlmPlanner(list(Scope([SCOPE]).networks), random.Random(1), client=FakeModel(),
+                         seed=1)
+    ip = "10.66.2.10"
+
+    def saw(action, params, method="table"):
+        xml = CAMERA.format(method=method)
+        planner.observe(Proposal(action, {"target": ip, **params}, "", action),
+                        Outcome(action, True, results=[ProcResult([], 0, xml, "", 0.1)]))
+
+    saw("port_scan", {"top_ports": 100})
+    assert "kerberos-sec?" in planner._scan_data() and "kerberos-sec?" in planner.history[-1]
+    assert "domain controller" not in planner._open_objectives()
+    # Looking at two of the three ports does not settle the third.
+    saw("service_detect", {"ports": [443, 554]}, method="probed")
+    assert '"https"' in planner._scan_data() and "never identified" in planner._open_objectives()
+    saw("service_detect", {"ports": [88]})
+    assert "never identified" not in planner._open_objectives()
+
+
+def test_kerberos_and_ldap_together_are_one():
+    assert looks_like_dc([88, 389]) and looks_like_dc([88, 636]) and looks_like_dc([88, 3268])
+    assert not looks_like_dc([88]) and not looks_like_dc([389]) and not looks_like_dc([88, 443])
+
+
+def test_a_version_scan_without_an_answer_keeps_the_guessed_name():
+    planner = LlmPlanner(list(Scope([SCOPE]).networks), random.Random(1), client=FakeModel(),
+                         seed=1)
+    silent = re.sub(r"<service[^>]*/>", "", CAMERA)
+    for action, xml in (("port_scan", CAMERA.format(method="table")), ("service_detect", silent)):
+        planner.observe(Proposal(action, {"target": "10.66.2.10", "ports": [88]}, "", action),
+                        Outcome(action, True, results=[ProcResult([], 0, xml, "", 0.1)]))
+    assert planner.hosts["10.66.2.10"].services[88].label == "kerberos-sec?"

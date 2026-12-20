@@ -55,12 +55,12 @@ from pta.planner.observe import (
     parse_wordpress_users,
 )
 from pta.planner.subnet_recon import (
-    AD_HINTS,
     DC_ONLY_PORTS,
     Proposal,
     Stage,
     SubnetReconPlanner,
     _is_web,
+    looks_like_dc,
 )
 
 DEFAULT_MODEL = "qwen3.5:4b"
@@ -316,6 +316,9 @@ How to work:
 ONE step that teaches you the most now. The catalog says what each action reveals and needs.
 - Build on what you learned. Use addresses, ports and domain names exactly as found; never \
 guess a host or a domain you have not seen.
+- A service name with a question mark is only a guess from the port number. "kerberos-sec?" on \
+port 88 can be any web server; service_detect on that port tells. A domain controller has both \
+Kerberos (88) and LDAP (389) open; one of the two proves nothing.
 - Do not repeat a step that was already done. If a step was refused, fix the reason or \
 choose something else.
 - Your step budget is limited: spend it where it teaches the most. Answer done: true when \
@@ -410,7 +413,7 @@ class LlmPlanner(SubnetReconPlanner):
         self.assessment: str | None = None
         self.port_scanned: set[str] = set()
         self.ports_probed: dict[str, set[int]] = {}   # domain controller ports checked
-        self.version_scanned: set[str] = set()
+        self.version_scanned: set[tuple[str, int]] = set()   # host and port
         self._challenged: str | None = None   # the open objectives last put to the model
         self._events: list[dict[str, Any]] = []
         self._result_of: dict[str, str] = {}   # step key -> what that step returned
@@ -511,7 +514,8 @@ class LlmPlanner(SubnetReconPlanner):
                 else set(listed) & DC_ONLY_PORTS
             self.ports_probed.setdefault(target, set()).update(covered)
         if outcome.allowed and proposal.action == "service_detect":
-            self.version_scanned.add(str(proposal.params.get("target")))
+            self.version_scanned.update((str(proposal.params.get("target")), port)
+                                        for port in proposal.params.get("ports") or [])
         if self.fallback is None:
             line = self._summarize(proposal, outcome)
             what = f"{proposal.action} {clean(json.dumps(proposal.params, sort_keys=True), 140)}"
@@ -620,16 +624,16 @@ class LlmPlanner(SubnetReconPlanner):
             gaps.append(f"hosts whose ports were never scanned: {', '.join(unscanned)} "
                         "(objective 2)")
         unknown = [ip for ip in targets if self.hosts[ip].services
-                   and ip not in self.version_scanned
-                   and any(not s.product for s in self.hosts[ip].services.values())]
+                   and any(not s.product and (ip, s.port) not in self.version_scanned
+                           for s in self.hosts[ip].services.values())]
         if unknown:
             gaps.append(f"hosts with open ports whose software was never identified: "
                         f"{', '.join(unknown)} (objective 2)")
-        dc_like = [ip for ip in targets if AD_HINTS & set(self.hosts[ip].services)
+        dc_like = [ip for ip in targets if looks_like_dc(self.hosts[ip].services)
                    and DC_ONLY_PORTS - set(self.hosts[ip].services)
                    - self.ports_probed.get(ip, set())]
         if dc_like:
-            gaps.append(f"hosts with Kerberos or LDAP open whose other domain controller ports "
+            gaps.append(f"hosts with Kerberos and LDAP open whose other domain controller ports "
                         f"({', '.join(map(str, sorted(DC_ONLY_PORTS)))}) were never scanned: "
                         f"{', '.join(dc_like)} (objective 2)")
         return "; ".join(gaps)
@@ -674,7 +678,7 @@ class LlmPlanner(SubnetReconPlanner):
             entry: dict[str, Any] = {
                 "ip": ip,
                 "port_scanned": ip in self.port_scanned,
-                "open_ports": [{"port": s.port, "service": clean(s.name, 40),
+                "open_ports": [{"port": s.port, "service": clean(s.label, 40),
                                 "product": clean(s.product, 60), "version": clean(s.version, 40)}
                                for s in sorted(h.services.values(), key=lambda s: s.port)],
             }
@@ -690,7 +694,7 @@ class LlmPlanner(SubnetReconPlanner):
             if h.http_seen:
                 entry["web_paths"] = {clean(p, 60): c for p, c in list(h.http_seen.items())[:30]}
             if h.udp:
-                entry["open_udp_ports"] = [{"port": s.port, "service": clean(s.name, 40)}
+                entry["open_udp_ports"] = [{"port": s.port, "service": clean(s.label, 40)}
                                            for s in sorted(h.udp.values(), key=lambda s: s.port)]
             if h.dns_domain:
                 entry["dns_domain"] = h.dns_domain     # validated as a DNS name
@@ -858,10 +862,10 @@ class LlmPlanner(SubnetReconPlanner):
                                   f"{clean(', '.join(names), 200)}" if records
                                   else "refused (no transfer)")
         hosts = parse_nmap_xml(out)
-        ports = [f"{s.port} {clean(s.name, 20)} {clean(s.product, 30)} {clean(s.version, 20)}"
+        ports = [f"{s.port} {clean(s.label, 20)} {clean(s.product, 30)} {clean(s.version, 20)}"
                  .strip() for h in hosts for s in h.open_ports.values()]
         if p.action == "udp_scan":
-            ports = [f"{s.port}/udp {clean(s.name, 20)}" for h in hosts
+            ports = [f"{s.port}/udp {clean(s.label, 20)}" for h in hosts
                      for s in h.udp_ports.values()]
         return f"{what}: " + (f"open {'; '.join(ports)}" if ports else "nothing open")
 

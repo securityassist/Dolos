@@ -293,6 +293,8 @@ def format_results(results: dict[str, Any]) -> str:
                                  "version": ""}]:
             what = " ".join(x for x in (p["service"], p["product"], p["version"]) if x)
             lines.append(f"      {str(p['port']):>5}  {what}")
+    if any(str(p["service"]).endswith("?") for h in hosts for p in h["ports"]):
+        lines.append("  (? = guessed from the port number, not confirmed)")
     lines += format_segments(results.get("network"))
     lines += format_paths(results.get("paths"))
     followups = results.get("followups", [])

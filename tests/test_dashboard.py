@@ -86,6 +86,23 @@ def test_dns_rebinding_and_cross_site_requests_are_refused(dash):
     assert status == 200
 
 
+def test_a_tunnel_may_use_another_local_port(dash):
+    port, dashboard = dash
+    assert call(port, "GET", "/", host="127.0.0.1:18765", token=None)[0] == 200
+    assert call(port, "GET", "/api/state", host="localhost:18765")[0] == 200
+    assert call(port, "GET", "/api/state", host="localhost:18765", token="wrong")[0] == 401
+    same = {"Origin": "http://127.0.0.1:18765"}
+    assert call(port, "POST", "/api/stop", {}, headers=same, host="127.0.0.1:18765")[0] == 200
+    # Another site on the same laptop is still another site.
+    other = {"Origin": "http://127.0.0.1:3000"}
+    assert call(port, "POST", "/api/stop", {}, headers=other, host="127.0.0.1:18765")[0] == 403
+    for bad in ("127.0.0.1.evil.example:18765", "localhost.evil.example:1", "127.0.0.1",
+                "127.0.0.1:x", "evil@127.0.0.1:18765"):
+        assert call(port, "GET", "/api/state", host=bad)[0] == 403, bad
+    dashboard.local_only = False          # listening on the network: only its own address
+    assert call(port, "GET", "/", host="127.0.0.1:18765", token=None)[0] == 403
+
+
 def test_posts_must_be_json(dash):
     port, _ = dash
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)

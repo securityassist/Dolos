@@ -50,6 +50,16 @@ SECURITY_HEADERS = {
 }
 
 
+def _loopback_port(netloc: str) -> int | None:
+    """The port of '127.0.0.1:18765' or 'localhost:18765'; None for any other name. A tunnel
+    (ssh -L, VS Code) may use another local port than ours. The name is what stops DNS
+    rebinding: a rebound page still sends its own."""
+    name, _, port = netloc.partition(":")
+    if name not in {"127.0.0.1", "localhost"} or not (port.isascii() and port.isdigit()):
+        return None
+    return int(port)
+
+
 class Dashboard:
     """What the handler needs: paths, the token, and the actions."""
 
@@ -58,6 +68,7 @@ class Dashboard:
         self.run_dir = control.RunDir(run_dir)
         self.token = token
         self.allowed_hosts: set[str] = set()
+        self.local_only = False
         self._lock = threading.Lock()    # one start/approve/stop at a time
 
     # --- read ---------------------------------------------------------------------
@@ -161,13 +172,21 @@ class Handler(BaseHTTPRequestHandler):
     # --- checks -------------------------------------------------------------------
 
     def _host_ok(self) -> bool:
-        return self.headers.get("Host", "") in self.dashboard.allowed_hosts
+        host = self.headers.get("Host", "")
+        return host in self.dashboard.allowed_hosts or (
+            self.dashboard.local_only and _loopback_port(host) is not None)
 
     def _origin_ok(self) -> bool:
         origin = self.headers.get("Origin")
         if origin is None:
             return True     # not sent by browsers on same-origin GETs, nor by curl
-        return urlsplit(origin).netloc in self.dashboard.allowed_hosts
+        netloc = urlsplit(origin).netloc
+        if netloc in self.dashboard.allowed_hosts:
+            return True
+        # Through a tunnel: the same local port as the page itself, not another local site.
+        port = _loopback_port(netloc)
+        return self.dashboard.local_only and port is not None \
+            and port == _loopback_port(self.headers.get("Host", ""))
 
     def _token_ok(self) -> bool:
         sent = self.headers.get("X-Dolos-Token", "")
@@ -250,6 +269,7 @@ def make_server(
     real_port = server.server_address[1]
     names = {bind, "localhost", "127.0.0.1"} if bind in {"127.0.0.1", "localhost"} else {bind}
     dashboard.allowed_hosts = {f"{n}:{real_port}" for n in names}
+    dashboard.local_only = bind in {"127.0.0.1", "localhost"}
     return server, dashboard
 
 
