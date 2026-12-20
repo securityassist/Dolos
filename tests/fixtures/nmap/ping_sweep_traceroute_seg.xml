@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec 19 20:56:31 2026 as: nmap -sn -&#45;send-ip -T4 -PE -PS22,80,135,139,389,443,445,3389,5985 -PA80 -&#45;traceroute -oX - 10.66.3.8/29 -->
+<nmaprun scanner="nmap" args="nmap -sn -&#45;send-ip -T4 -PE -PS22,80,135,139,389,443,445,3389,5985 -PA80 -&#45;traceroute -oX - 10.66.3.8/29" start="1797713791" startstr="Sat Dec 19 20:56:31 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="0" endtime="0"><status state="up" reason="syn-ack" reason_ttl="63"/>
+<address addr="10.66.3.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<trace port="80" proto="tcp">
+<hop ttl="1" ipaddr="10.66.2.254" rtt="0.01" host="pta-lab-router-1.pta-lab_lab"/>
+<hop ttl="2" ipaddr="10.66.3.10" rtt="0.09"/>
+</trace>
+<times srtt="60" rttvar="928" to="100000"/>
+</host>
+<host starttime="0" endtime="0"><status state="up" reason="reset" reason_ttl="63"/>
+<address addr="10.66.3.11" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<trace port="80" proto="tcp">
+<hop ttl="1" ipaddr="10.66.2.254" rtt="0.01" host="pta-lab-router-1.pta-lab_lab"/>
+<hop ttl="2" ipaddr="10.66.3.11" rtt="0.02"/>
+</trace>
+<times srtt="35" rttvar="912" to="100000"/>
+</host>
+<runstats><finished time="1797713794" timestr="Sat Dec 19 20:56:34 2026" summary="Nmap done at Sat Dec 19 20:56:34 2026; 8 IP addresses (2 hosts up) scanned in 2.48 seconds" elapsed="2.48" exit="success"/><hosts up="2" down="6" total="8"/>
+</runstats>
+</nmaprun>

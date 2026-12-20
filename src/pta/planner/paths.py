@@ -1,0 +1,262 @@
+"""Possible attack paths, for the report: what an attacker could try next, given what the run saw.
+
+Analysis only. Nothing here sends a packet, proposes a step or reaches the cage, and no path
+holds a command, a tool or an exploit. Fixed rules, no AI: the same findings always give the
+same paths. Each path names
+
+  * its evidence: what this run observed, on which hosts;
+  * the possible next steps, with their ATT&CK technique. Dolos tested none of them;
+  * what has to be true for it to work, which Dolos does not know;
+  * how to close it, and where an attempt would show.
+
+Something that was not measured is never evidence: a host whose SMB signing is unknown gives
+no relay path. There is no risk score; paths that need the fewest assumptions come first.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING, Any
+
+from pta.planner.netmap import ROLE_PORTS
+
+if TYPE_CHECKING:
+    from pta.planner.subnet_recon import HostState
+
+Hosts = Mapping[str, "HostState"]
+
+DOMAIN_SOURCES = ("Kerberos", "SMB null session", "anonymous LDAP")
+LOGIN_PORTS = {88: "Kerberos", 389: "LDAP", 445: "SMB", 3389: "RDP", 5985: "WinRM"}
+MANAGEMENT_PORTS = ROLE_PORTS["remote management"]
+STANDARD_SHARES = {"SYSVOL", "NETLOGON", "ADMIN$", "C$", "PRINT$"}   # say nothing by themselves
+
+
+@dataclass(frozen=True)
+class AttackPath:
+    id: str
+    title: str
+    hosts: list[str]
+    evidence: list[str]
+    steps: list[tuple[str, str]]     # (what an attacker could try, ATT&CK technique)
+    assumptions: list[str]
+    close: str
+    detect: str
+
+
+def _safe(text: str) -> str:
+    """A name that came from a scanned host, reduced to harmless characters."""
+    return re.sub(r"[^\w .$/@-]", "", text)[:40].strip()
+
+
+def _names(items: list[str], limit: int = 5) -> str:
+    shown = [s for s in map(_safe, items) if s]
+    more = len(shown) - limit
+    return ", ".join(shown[:limit]) + (f" and {more} more" if more > 0 else "")
+
+
+def _n(count: int, what: str) -> str:
+    return f"{count} {what}" + ("" if count == 1 else "s")
+
+
+def _sorted(ips: list[str]) -> list[str]:
+    return sorted(set(ips), key=ipaddress.ip_address)
+
+
+def _shares(hosts: Hosts) -> dict[str, list[str]]:
+    found = {ip: [n for kind, n in h.shares if kind == "Disk"
+                  and n.upper() not in STANDARD_SHARES] for ip, h in hosts.items()}
+    return {ip: names for ip, names in found.items() if names}
+
+
+# --- the rules: each returns one path, or None without its evidence --------------------------
+
+
+def _password_spraying(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    evidence, where, anonymous = [], [], set()
+    for ip, h in hosts.items():
+        for source in DOMAIN_SOURCES:
+            if h.users_by.get(source):
+                evidence.append(f"{_n(len(h.users_by[source]), 'account name')} confirmed by "
+                                f"{ip} over {source}, without a password")
+                where.append(ip)
+                if source != "Kerberos":
+                    anonymous.add(source)
+    logins = {ip: [n for p, n in LOGIN_PORTS.items() if p in h.services]
+              for ip, h in hosts.items()}
+    logins = {ip: names for ip, names in logins.items() if names}
+    if not where or not logins:
+        return None
+    evidence += [f"{ip} accepts logons over {', '.join(names)}" for ip, names in logins.items()]
+    steps = [("try a few common passwords against every known account", "T1110.003"),
+             ("log on with an account that was guessed", "T1078.002")]
+    shares = _shares(hosts)
+    if shares:
+        steps.append(("read the file shares that account may open", "T1039"))
+        evidence += [f"{ip} lists shares: {_names(n)}" for ip, n in shares.items()]
+    close = ("Multi-factor authentication where it is possible, a ban on common passwords, and a "
+             "lockout policy that counts per account.")
+    if anonymous:
+        close += f" Turn off account listing over {' and '.join(sorted(anonymous))}."
+    return AttackPath(
+        "password-spraying", "From known account names to a logon", _sorted(where), evidence,
+        steps, ["at least one account has a common password",
+                "no second factor or lockout stops the attempts"],
+        close, "Failed logons for many accounts from one source in a short time (Windows events "
+        "4625 and 4771).")
+
+
+def _smb_relay(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = [ip for ip, h in hosts.items() if h.smb_signing is False]
+    if not where:
+        return None
+    return AttackPath(
+        "smb-relay", "Passing on a logon to a server without SMB signing", _sorted(where),
+        [f"{ip} does not require SMB signing" for ip in _sorted(where)],
+        [("intercept a logon on the network and pass it on to this server", "T1557.001")],
+        ["the attacker can intercept a logon, for example on the same segment",
+         "the intercepted account has rights on this server"],
+        "Require SMB signing on servers and clients; turn off LLMNR and NetBIOS name resolution.",
+        "Logons (Windows event 4624) whose workstation name does not match the source address.")
+
+
+def _smbv1(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = [ip for ip, h in hosts.items() if h.smbv1]
+    if not where:
+        return None
+    return AttackPath(
+        "smbv1", "An outdated file sharing protocol", _sorted(where),
+        [f"{ip} still offers SMBv1" for ip in _sorted(where)],
+        [("abuse a known weakness in the old protocol", "T1210")],
+        ["the host misses security updates"],
+        "Turn off SMBv1. Isolate a device that cannot do without it.",
+        "SMBv1 sessions in network telemetry or in the server's SMB audit log.")
+
+
+def _open_shares(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    shares = _shares(hosts)
+    if not shares:
+        return None
+    return AttackPath(
+        "file-shares", "File shares visible without a logon", _sorted(list(shares)),
+        [f"{ip} lists {_n(len(n), 'share')} without credentials: {_names(n)}"
+         for ip, n in shares.items()],
+        [("collect files from a share", "T1039"),
+         ("look for passwords in those files", "T1552.001")],
+        ["a share can be read without a logon; Dolos saw the names and opened nothing"],
+        "Turn off guest access and anonymous listing; review who may read each share.",
+        "Anonymous logons, and one source opening many files (Windows events 4624 and 5145).")
+
+
+def _nfs_exports(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = {ip: h.exports for ip, h in hosts.items() if h.exports}
+    if not where:
+        return None
+    return AttackPath(
+        "nfs-exports", "NFS exports visible on the network", _sorted(list(where)),
+        [f"{ip} exports {_names(e)}" for ip, e in where.items()],
+        [("mount an export and collect its files", "T1039")],
+        ["the export allows the attacker's address; Dolos mounted nothing"],
+        "Limit each export to named hosts, and use NFSv4 with Kerberos.",
+        "Mount requests from an address that is not a known client.")
+
+
+def _snmp_public(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = [ip for ip, h in hosts.items() if h.snmp]
+    if not where:
+        return None
+    return AttackPath(
+        "snmp-public", "Device information for anyone who asks", _sorted(where),
+        [f"{ip} answers SNMP on the default community 'public'" for ip in _sorted(where)],
+        [("read the device's configuration data to plan further steps", "T1602.001")], [],
+        "Use SNMPv3, or at least another community, limited to the monitoring server.",
+        "SNMP requests from any address other than the monitoring server.")
+
+
+def _zone_transfer(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = {ip: h.zone for ip, h in hosts.items() if h.zone}
+    if not where:
+        return None
+    return AttackPath(
+        "zone-transfer", "The DNS zone as a list of targets", _sorted(list(where)),
+        [f"{ip} handed out its zone: {_n(len(z), 'name')}" for ip, z in where.items()],
+        [("pick targets by name, such as backup or VPN servers", "T1590.002")], [],
+        "Allow zone transfers only to the secondary name servers.",
+        "Zone transfer requests (AXFR) from any other address.")
+
+
+def _wordpress(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = {ip: h for ip, h in hosts.items() if h.wordpress or h.users_by.get("WordPress")}
+    if not where:
+        return None
+    evidence, steps, assumptions = [], [], []
+    if any(h.wordpress for h in where.values()):
+        steps.append(("abuse a weakness in an outdated component", "T1190"))
+        assumptions.append("a component is outdated; Dolos did not check versions against "
+                           "known vulnerabilities")
+    if any(h.users_by.get("WordPress") for h in where.values()):
+        steps.append(("try common passwords on the authors' accounts", "T1110.003"))
+        assumptions.append("an author has a common password and no second factor")
+    for ip, h in where.items():
+        if h.wordpress:
+            evidence.append(f"{ip} shows its WordPress components: {_names(h.wordpress)}")
+        if h.users_by.get("WordPress"):
+            evidence.append(f"{ip} shows {_n(len(h.users_by['WordPress']), 'author account')}")
+    return AttackPath(
+        "wordpress", "The WordPress site as a way in", _sorted(list(where)), evidence, steps,
+        assumptions, "Update the site and its components, remove unused ones, hide author names, "
+        "and put a second factor on the login page.",
+        "Many requests for component paths or the login page from one source.")
+
+
+def _phishing(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = {ip: h.users_by["SMTP"] for ip, h in hosts.items() if h.users_by.get("SMTP")}
+    if not where:
+        return None
+    return AttackPath(
+        "phishing", "Mail to addresses that are known to exist", _sorted(list(where)),
+        [f"{ip} confirmed {len(u)} mail address{'' if len(u) == 1 else 'es'}"
+         for ip, u in where.items()],
+        [("send targeted mail to the confirmed addresses", "T1566")],
+        ["the mail filter lets the message through", "a recipient acts on it"],
+        "Let the mail server answer the same for known and unknown recipients; keep mail "
+        "filtering and awareness up to date.",
+        "Many recipient checks without a message from one source.")
+
+
+def _remote_management(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    evidence, where = [], []
+    for seg in net.get("segments", []):
+        if not seg.get("hops"):     # Dolos's own segment, or a distance that is not known
+            continue
+        for ip in seg["hosts"]:
+            ports = sorted(set(hosts[ip].services) & MANAGEMENT_PORTS) if ip in hosts else []
+            if ports:
+                where.append(ip)
+                evidence.append(f"{ip} in {seg['network']} answers on management port"
+                                f"{'s' if len(ports) > 1 else ''} "
+                                f"{', '.join(map(str, ports))} from another segment")
+    if not where:
+        return None
+    return AttackPath(
+        "remote-management", "Remote management reachable from another segment", _sorted(where),
+        evidence, [("log on remotely and move on from there", "T1021")],
+        ["the attacker has valid credentials for this host"],
+        "Allow management ports only from a management network or a jump host.",
+        "Remote logons that do not come from the management network.")
+
+
+RULES: tuple[Callable[[Hosts, dict[str, Any]], AttackPath | None], ...] = (
+    _password_spraying, _smb_relay, _smbv1, _open_shares, _nfs_exports, _snmp_public,
+    _zone_transfer, _wordpress, _phishing, _remote_management)
+
+
+def attack_paths(hosts: Hosts, network: dict[str, Any]) -> list[dict[str, Any]]:
+    """The paths that follow from these findings: fewest assumptions first, then most hosts."""
+    ordered = {ip: hosts[ip] for ip in sorted(hosts, key=ipaddress.ip_address)}
+    found = [p for rule in RULES if (p := rule(ordered, network)) is not None]
+    found.sort(key=lambda p: (len(p.assumptions), -len(p.hosts)))   # stable: then rule order
+    return [{**asdict(p), "steps": [{"what": w, "technique": t} for w, t in p.steps]}
+            for p in found]

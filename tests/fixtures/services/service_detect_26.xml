@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec 19 13:51:08 2026 as: /usr/bin/nmap -sT -Pn -sV -&#45;version-intensity 5 -T3 -p 25 -oX - 10.66.2.26 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sT -Pn -sV -&#45;version-intensity 5 -T3 -p 25 -oX - 10.66.2.26" start="1797688268" startstr="Sat Dec 19 13:51:08 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="25"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797688268" endtime="1797688282"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.26" addrtype="ipv4"/>
+<hostnames>
+<hostname name="pta-lab-svc-mail-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="25"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" method="probed" conf="10"/></port>
+</ports>
+<times srtt="71" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1797688282" timestr="Sat Dec 19 13:51:22 2026" summary="Nmap done at Sat Dec 19 13:51:22 2026; 1 IP address (1 host up) scanned in 13.83 seconds" elapsed="13.83" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

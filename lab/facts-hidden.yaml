@@ -1,0 +1,8 @@
+# What the hidden-services scenario holds (config/lab-hidden.yaml). `clues` are the services
+# that only another host's page title gives away: outside nmap's top 1000 ports.
+hosts:
+  10.66.2.18: {ports: [80]}
+  10.66.2.19: {ports: [18090]}
+  10.66.2.20: {ports: [28445]}
+  10.66.2.21: {ports: [80]}
+clues: ["10.66.2.19:18090", "10.66.2.20:28445"]

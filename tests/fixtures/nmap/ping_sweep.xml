@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Fri Dec 18 10:57:54 2026 as: nmap -sn -&#45;send-ip -T4 -oX - 10.66.2.8/29 -->
+<nmaprun scanner="nmap" args="nmap -sn -&#45;send-ip -T4 -oX - 10.66.2.8/29" start="1797591474" startstr="Fri Dec 18 10:57:54 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="0"/>
+<debugging level="0"/>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.10" addrtype="ipv4"/>
+<address addr="E6:EF:DC:6A:38:05" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-web-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="45" rttvar="5000" to="100000"/>
+</host>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.11" addrtype="ipv4"/>
+<address addr="92:DA:01:FF:A4:01" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-ssh-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="1760" rttvar="5000" to="100000"/>
+</host>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.12" addrtype="ipv4"/>
+<address addr="DA:57:84:C4:10:CA" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-smb-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="869" rttvar="4018" to="100000"/>
+</host>
+<runstats><finished time="1797591475" timestr="Fri Dec 18 10:57:55 2026" summary="Nmap done at Fri Dec 18 10:57:55 2026; 8 IP addresses (3 hosts up) scanned in 1.49 seconds" elapsed="1.49" exit="success"/><hosts up="3" down="5" total="8"/>
+</runstats>
+</nmaprun>

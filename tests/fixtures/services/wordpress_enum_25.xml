@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec 19 13:51:00 2026 as: /usr/bin/nmap -sT -Pn -T3 -p 80 -&#45;script=http-wordpress-enum,http-wordpress-users -&#45;script-args=http-wordpress-enum.search-limit=100,http-wordpress-users.limit=25 -oX - 10.66.2.25 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sT -Pn -T3 -p 80 -&#45;script=http-wordpress-enum,http-wordpress-users -&#45;script-args=http-wordpress-enum.search-limit=100,http-wordpress-users.limit=25 -oX - 10.66.2.25" start="1797688260" startstr="Sat Dec 19 13:51:00 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="80"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797688260" endtime="1797688260"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.25" addrtype="ipv4"/>
+<hostnames>
+<hostname name="pta-lab-svc-blog-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" method="table" conf="3"/><script id="http-wordpress-enum" output="&#xa;Search limited to top 100 themes/plugins&#xa;  themes&#xa;    twentytwelve 3.1&#xa;  plugins&#xa;    contact-form-7 5.3.1&#xa;    wordfence 7.4.6&#xa;"><table key="twentytwelve">
+<elem key="category">themes</elem>
+<elem key="path">/wp-content/themes/twentytwelve/</elem>
+<elem key="name">twentytwelve</elem>
+<elem key="installation_version">3.1</elem>
+</table>
+<table key="contact-form-7">
+<elem key="category">plugins</elem>
+<elem key="path">/wp-content/plugins/contact-form-7/</elem>
+<elem key="name">contact-form-7</elem>
+<elem key="installation_version">5.3.1</elem>
+</table>
+<table key="wordfence">
+<elem key="category">plugins</elem>
+<elem key="path">/wp-content/plugins/wordfence/</elem>
+<elem key="name">wordfence</elem>
+<elem key="installation_version">7.4.6</elem>
+</table>
+<elem key="title">Search limited to top 100 themes/plugins</elem>
+</script><script id="http-wordpress-users" output="&#xa;Username found: admin&#xa;Username found: editor&#xa;Username found: j.smith&#xa;Search stopped at ID #25. Increase the upper limit if necessary with &apos;http-wordpress-users.limit&apos;"/></port>
+</ports>
+<times srtt="385" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1797688260" timestr="Sat Dec 19 13:51:00 2026" summary="Nmap done at Sat Dec 19 13:51:00 2026; 1 IP address (1 host up) scanned in 0.12 seconds" elapsed="0.12" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

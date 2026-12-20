@@ -1,0 +1,26 @@
+# Residual risks
+
+What remains after the safeguards. Each risk needs an owner who accepts it, or a further
+measure. Likelihood and impact are the maintainer's estimate for a typical office network;
+reassess them for yours.
+
+| # | Risk | Likelihood | Impact | Measures in place | Further measure | Owner |
+|---|---|---|---|---|---|---|
+| R1 | **A fragile device is disrupted** by the first port scan, before the cage recognizes it (old printers, embedded devices, OT on non-standard ports). | Low | Medium to high in OT environments | `-T3` ceiling; fragile-port guard; exclusions; staffed window; approval step | Exclude OT networks and known fragile hosts entirely; run the first time with a system owner present | Authorizer |
+| R2 | **An allowed action upsets a service** (an SMTP server rate-limits, an account-lockout monitor reacts to user enumeration). User enumeration never sends a password, so it cannot lock an account. | Low | Low | Bounded lists (23 names), pacing between invocations | Inform service owners in the window | Operator |
+| R3 | **The SOC mistakes a real intrusion for Dolos**, or escalates Dolos as an incident. | Low | Medium | Source address and window shared; `dolos siem` finds only the run's alerts | Runbook step 4 | SOC lead |
+| R4 | **The Dolos host is compromised or its output stolen**: the output maps weak spots, lists possible attack paths and holds account names. | Low | High | Unprivileged, read-only container; local-only services; `out/` owner-only; retention | Host hardening, restricted login, disk encryption, scheduled purge | Host owner |
+| R5 | **Supply-chain compromise** upstream of the pins, or of a Debian package (verified by signature, not by pinned hash). | Very low | High | Digests, hashed lockfile, SHA-checked binaries, pinned Actions, SBOM, image scan, Dependabot reviewed through CI | Review Dependabot updates before merging; rebuild from a reviewed commit | Maintainer |
+| R6 | **The audit log is rewritten** by someone with write access to the host. The hash chain shows edits but is not keyed. | Very low | Medium (evidence value) | Hash chain, `verify-audit` | Forward the audit log to the SIEM or write-once storage after each run | Operator |
+| R7 | **An operator runs Dolos without proper authorization**, or with a wrong scope. | Low | High | Authorization, reference and period required; recorded in every run | Separate authorizer and operator; review the config against the ticket; restrict host access | Authorizer |
+| R8 | **The AI model makes poor choices**: misses findings or wastes steps. It cannot widen what is possible. | Medium | Low | Cage; step and time limits; scripted fallback | Use the scripted planner where completeness matters; compare with the scorecard | Operator |
+| R9 | **Project maturity**: one maintainer, no independent audit yet, Splunk and Elastic paths tested only by unit tests and Sentinel only in its local emulator. | Present | Medium | Tests, CI, this documentation | Independent code review or penetration test; a second reviewer with branch protection; pilot in a test segment first | CISO |
+| R10 | **Detections differ in your SIEM** from the lab (other parsers, fields, thresholds). | Medium | Low | Rules run against real lab telemetry; thresholds as `let` at the top | Run each query in your own workspace before enabling it | SOC lead |
+
+## Suggested acceptance path
+
+1. Pilot in a test segment with the approval step on, the scripted planner, and the system
+   owners informed.
+2. Independent review of the code and the deployment (R9).
+3. Production in a staffed window, with exclusions agreed and the SOC informed.
+4. Reassess this register after the first three production runs.

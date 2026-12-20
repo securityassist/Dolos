@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Dolos in your own network. Run from anywhere:
+#
+#   ./dolos up         build and start Dolos and the local Kusto emulator
+#   ./dolos init       set the scope for this network (wizard); starts the Zeek sensor
+#   ./dolos model      choose which local model drives LLM runs, and download it [NAME]
+#   ./dolos llm-pull   only download the chosen model [MODEL]
+#   ./dolos start      start a run in the background
+#   ./dolos status     phase, steps, scan results; whether it waits for approval
+#   ./dolos approve    continue after the scan results  [--skip-host IP ...]
+#   ./dolos stop       emergency stop: ends the run and kills the running tool at once
+#   ./dolos purge      list run output older than retention_days; --yes deletes it
+#   ./dolos dashboard  local web dashboard on 127.0.0.1:8765 (Ctrl-C closes it)
+#   ./dolos report     show the last detection report
+#   ./dolos siem       the query that finds the last run's alerts in your SIEM
+#                      [--siem sentinel|splunk|elastic]
+#   ./dolos compare F  compare a CSV export of that query with what the run did
+#   ./dolos logs       follow the run's output
+#   ./dolos down       stop everything (runs, sensor, Kusto)
+set -euo pipefail
+self="$(basename "$0")"
+cd "$(dirname "$0")"
+
+env_args=()
+[ -f config/sensor.env ] && env_args=(--env-file config/sensor.env)
+# An NVIDIA GPU is used when the host has a driver and the NVIDIA Container Toolkit.
+gpu_args=()
+DOLOS_GPU_MB=""
+if [ "${DOLOS_GPU:-1}" != 0 ] && command -v nvidia-smi >/dev/null 2>&1 \
+    && docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
+  DOLOS_GPU_MB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null \
+    | sort -n | tail -1 | tr -dc 0-9 || true)"
+  [ -n "$DOLOS_GPU_MB" ] && gpu_args=(-f docker-compose.yml -f docker-compose.gpu.yml)
+fi
+# The containers run as the owner of this folder, so out/ and config/ stay theirs and no file
+# is ever written as root. Under sudo that is still the folder's owner, not root.
+DOLOS_UID="$(stat -c %u .)"; DOLOS_GID="$(stat -c %g .)"
+[ "$DOLOS_UID" = 0 ] && { DOLOS_UID=10001; DOLOS_GID=10001; }
+export DOLOS_UID DOLOS_GID
+OLLAMA_IMAGE="$(sed -n 's/^ *image: *\(ollama\/ollama[^ ]*\).*/\1/p' docker-compose.yml | head -1)"
+mkdir -p out/run out/field/zeek config
+# Run output maps the network's weak spots and holds account names: owner only.
+chmod 700 out 2>/dev/null || true
+if [ ! -w out ] || [ -n "$(find out config -maxdepth 3 -path out/field -prune -o ! -user "$DOLOS_UID" -print -quit 2>/dev/null)" ]; then
+  echo "note: some files in out/ or config/ belong to another user (an older Dolos ran as root);" >&2
+  echo "      fix once with: sudo chown -R $DOLOS_UID:$DOLOS_GID $(pwd)/out $(pwd)/config" >&2
+fi
+dc() { docker compose "${env_args[@]}" "${gpu_args[@]}" "$@"; }
+tty_flag() { [ -t 0 ] && [ -t 1 ] || echo "-T"; }
+in_dolos() { dc exec $(tty_flag) dolos "$@"; }
+
+# The same, plus what only the host can see; the wizard bases its model advice on it.
+in_dolos_advised() {
+  local have reserve=0
+  have="$(dc --profile llm exec -T ollama ollama list </dev/null 2>/dev/null \
+    | awk 'NR > 1 {print $1}' | tr '\n' ' ' || true)"
+  docker image inspect "$OLLAMA_IMAGE" >/dev/null 2>&1 || reserve=9   # GB, still to download
+  dc exec $(tty_flag) -e DOLOS_GPU_MB="$DOLOS_GPU_MB" -e DOLOS_MODELS="$have" \
+    -e DOLOS_RESERVE_GB="$reserve" dolos "$@"
+}
+
+uses_llm() { grep -qE '^planner: *llm' config/scope.yaml 2>/dev/null; }
+
+chosen_model() {
+  local m
+  m="$(sed -n 's/^  model: *\([^ #]*\).*/\1/p' config/scope.yaml 2>/dev/null | head -1)"
+  echo "${m:-qwen3.5:4b}"
+}
+
+start_ollama() {
+  dc --profile llm up -d --quiet-pull ollama
+  for _ in $(seq 30); do
+    dc --profile llm exec -T ollama ollama list >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  echo "the model server does not answer; see: docker compose --profile llm logs ollama" >&2
+  return 1
+}
+
+pull_model() {
+  echo "downloading $1 (this is the only step that uses the internet)"
+  dc --profile llm exec $(tty_flag) ollama ollama pull "$1"
+}
+
+# Download the chosen model if it is not there yet; ask first when someone is watching.
+offer_model() {
+  local model answer=""
+  model="$(chosen_model)"
+  start_ollama
+  if dc --profile llm exec -T ollama ollama show "$model" </dev/null >/dev/null 2>&1; then
+    echo "model $model is ready"
+  elif [ -t 0 ]; then
+    read -r -p "Download $model now? (Y/n) " answer || true
+    case "$answer" in
+      [nN]*) echo "later: ./dolos llm-pull" ;;
+      *) pull_model "$model" ;;
+    esac
+  else
+    echo "model $model is not downloaded yet: ./dolos llm-pull"
+  fi
+}
+
+ensure_up() {
+  if [ -z "$(dc ps -q --status running dolos 2>/dev/null)" ]; then
+    dc up -d --build --quiet-pull dolos kusto
+  fi
+  if uses_llm && [ -z "$(dc --profile llm ps -q --status running ollama 2>/dev/null)" ]; then
+    dc --profile llm up -d --quiet-pull ollama
+  fi
+}
+
+start_sensor() {
+  if [ -f config/sensor.env ] && ! grep -q '^ZEEK_FILTER=' config/sensor.env; then
+    echo "config/sensor.env has no ZEEK_FILTER (written by an older Dolos): run ./dolos init" >&2
+    echo "again, so the sensor only records this host's own traffic" >&2
+    return 1
+  fi
+  if [ -f config/sensor.env ]; then
+    dc --profile sensor up -d --quiet-pull zeek
+    echo "Zeek sensor listening on $(sed -n 's/^ZEEK_INTERFACE=//p' config/sensor.env)"
+  else
+    echo "no config/sensor.env yet: run ./dolos init" >&2
+  fi
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  up)
+    dc up -d --build --quiet-pull dolos kusto
+    start_sensor || true
+    ;;
+  init)
+    ensure_up
+    in_dolos_advised dolos init "$@"
+    start_sensor
+    if uses_llm; then offer_model; fi
+    ;;
+  model)
+    ensure_up
+    in_dolos_advised dolos model "$@"
+    offer_model
+    ;;
+  llm-pull)
+    start_ollama
+    pull_model "${1:-$(chosen_model)}"
+    ;;
+  start)
+    ensure_up
+    if [ -f config/sensor.env ] && [ -z "$(dc --profile sensor ps -q --status running zeek)" ]; then
+      start_sensor
+    fi
+    in_dolos dolos start "$@"
+    ;;
+  status|approve|stop|purge)
+    in_dolos dolos "$cmd" "$@"
+    ;;
+  dashboard)
+    ensure_up
+    # Runs inside the Dolos container, on this host's network: open the printed URL here, or
+    # tunnel to it. Closing the dashboard does not stop a run.
+    dc exec dolos dolos dashboard "$@"
+    ;;
+  report)
+    cat out/report.md 2>/dev/null || echo "no report yet: it is written when a run ends" >&2
+    ;;
+  siem|sentinel)
+    in_dolos pta siem-query "$@"
+    ;;
+  compare)
+    [ $# -ge 1 ] || { echo "usage: $self compare <siem-export.csv> [--map role=column ...]" >&2; exit 2; }
+    src="$1"; shift
+    # The container sees only out/: bring the export there first.
+    abs="$(realpath -- "$src")"; outdir="$(realpath out)"
+    case "$abs" in
+      "$outdir"/*) rel="out/${abs#"$outdir"/}" ;;
+      *) cp -- "$src" out/siem_export.csv; rel="out/siem_export.csv" ;;
+    esac
+    in_dolos pta compare "$rel" "$@"
+    ;;
+  logs)
+    tail -n 50 -f out/run/run.log
+    ;;
+  down)
+    in_dolos dolos stop >/dev/null 2>&1 || true
+    dc --profile sensor down
+    ;;
+  pta)
+    in_dolos pta "$@"
+    ;;
+  help|-h|--help)
+    sed -n '2,18p' "$self" | sed 's/^# \{0,1\}//'
+    ;;
+  *)
+    echo "unknown command: $cmd (see ./dolos help)" >&2
+    exit 2
+    ;;
+esac

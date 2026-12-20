@@ -1,0 +1,21 @@
+# Proposes updates for everything that is pinned: the Python lockfile, the GitHub Actions
+# (pinned by commit SHA) and the base images (pinned by digest). Each update is a pull request
+# that CI tests before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directories: [/lab/attacker]
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directories: [/deploy, /lab]
+    schedule:
+      interval: weekly

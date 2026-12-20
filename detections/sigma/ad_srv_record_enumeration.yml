@@ -1,0 +1,44 @@
+title: Dolos - DNS SRV lookup (AD discovery building block)
+id: e5f89ede-ae22-4a52-8992-cd4e4fb38823
+name: dolos_dns_srv_lookup
+status: experimental
+description: A DNS query for an SRV record.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection:
+    qtype_name: SRV
+  condition: selection
+level: informational
+---
+title: Dolos - DNS SRV record enumeration of an Active Directory domain
+id: c4aa2fc3-fc18-4610-8c68-8deadab78b9a
+status: experimental
+description: One source asked for at least 8 distinct SRV records within 15 minutes, as tools
+  that map a domain's controllers and services do. The Sentinel version also requires two DC
+  locator records (_ldap, _kerberos, _gc, _kpasswd); a Sigma correlation counts one field,
+  so this version is broader. Sigma version of the Dolos rule ad_srv_record_enumeration.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/ad_srv_record_enumeration.yaml
+related:
+  - id: 2e17d2fd-1e91-47a1-a168-7fac4331d1d7
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_dns_srv_lookup
+  group-by:
+    - id.orig_h
+  timespan: 15m
+  condition:
+    field: query
+    gte: 8
+tags:
+  - attack.discovery
+  - attack.t1018
+level: medium

@@ -1,0 +1,13 @@
+# What the practice lab holds that a read-only agent without credentials can find.
+# `pta eval-agent` scores runs against it: how much of this a run learned, and how.
+# The DC's dynamic RPC ports (49152 and up) are left out: they move between starts.
+domain: dolos.lab
+domain_controller: 10.66.2.13
+hosts:
+  10.66.2.10: {ports: [80]}
+  10.66.2.11: {ports: [22]}
+  10.66.2.12: {ports: [445], shares: [public]}
+  10.66.2.13: {ports: [53, 88, 135, 139, 389, 445, 464, 636, 3268, 3269]}
+# The named accounts of the domain (lab/targets/dc/entrypoint.sh); all are in the bundled
+# kerbrute list. Matched case-insensitively.
+users: [administrator, a.jansen, b.devries, c.bakker, svc-backup]

@@ -1,0 +1,22 @@
+# The hidden-services scenario of the practice lab (make lab-hidden): two services listen on
+# ports no default scan covers, and page titles on other hosts name them. It shows what a
+# planner that reads its results adds to one that follows fixed rules.
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.16/29   # .18 portal, .19 wiki, .20 backup console, .21 printer
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-20
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: llm        # compare with: pta run config/lab-hidden.yaml --planner scripted
+llm:
+  model: qwen3.5:4b
+  max_steps: 30
+seed: 42
+max_duration_s: 3600
+audit_path: out/audit.jsonl
+sink: none

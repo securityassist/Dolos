@@ -1,0 +1,49 @@
+title: Dolos - WordPress plugin or theme probe (enumeration building block)
+id: 8f274c3c-22a7-4853-83a1-993793b3866b
+name: dolos_wordpress_component_probe
+status: experimental
+description: A request for the directory, readme.txt or style.css of a WordPress plugin or
+  theme, or for an author page by number. A browser asks for a few; scanners for hundreds.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  product: zeek
+  service: http
+detection:
+  component:
+    uri|re: '^/wp-content/(plugins|themes)/[^/]+/(readme\.txt|style\.css)?$'
+  author:
+    uri|re: '[?&]author=\d+'
+  condition: component or author
+level: informational
+---
+title: Dolos - WordPress plugin, theme or author enumeration
+id: a8072d06-2d7c-48c1-88e3-f683f186a6fd
+status: experimental
+description: One client probed at least 5 distinct WordPress plugin or theme paths, or author
+  pages, on one web server within 15 minutes, as WPScan, nmap http-wordpress-enum and
+  http-wordpress-users learning a site's plugins, versions and accounts.
+  Sigma version of the Dolos Sentinel rule wordpress_enumeration.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/wordpress_enumeration.yaml
+related:
+  - id: 936eba5b-41b1-46c9-8330-c47771eda521
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_wordpress_component_probe
+  group-by:
+    - id.orig_h
+    - id.resp_h
+  timespan: 15m
+  condition:
+    field: uri
+    gte: 5
+tags:
+  - attack.reconnaissance
+  - attack.t1595.002
+  - attack.t1589.003
+level: medium

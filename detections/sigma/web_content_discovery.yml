@@ -1,0 +1,44 @@
+title: Dolos - Web client error (content discovery building block)
+id: 9c41ca9e-0a5a-40db-80fb-9074e57139af
+name: dolos_web_client_error
+status: experimental
+description: A web request answered with a 4xx client error.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  category: webserver
+detection:
+  selection:
+    sc-status|gte: 400
+  filter_server_error:
+    sc-status|gte: 500
+  condition: selection and not filter_server_error
+level: informational
+---
+title: Dolos - Web content discovery (many client errors)
+id: bc217e72-1955-4893-ad96-091bc877cec6
+status: experimental
+description: One client got 4xx answers for at least 5 distinct paths within 15 minutes, the
+  footprint of directory brute forcing (ffuf, gobuster, dirb).
+  Sigma version of the Dolos Sentinel rule web_content_discovery.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/web_content_discovery.yaml
+related:
+  - id: dae02ede-0ec9-4d79-bac5-b4be748c6cfe
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_web_client_error
+  group-by:
+    - c-ip
+  timespan: 15m
+  condition:
+    field: cs-uri-stem
+    gte: 5
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+level: low

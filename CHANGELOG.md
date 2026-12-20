@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to Dolos. The format follows [Keep a Changelog](https://keepachangelog.com/),
+and versions follow [Semantic Versioning](https://semver.org/): from 1.0.0 on, a change that
+breaks existing configs or the action registry's behaviour needs a new major version.
+Security fixes are marked **Security**.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-20
+
+The first public release.
+
+### Added
+
+- **The cage:** a closed registry of eighteen read-only actions with strict typed
+  parameters, a scope limited to private IPv4 (no wider than /16) with exclusions, a binary
+  allowlist, and a hash-chained audit log of every proposal.
+- **Production safeguards:** `environment: production` by default; an authorization with
+  reference and end date (at most 366 days) and a scan window are required, and the cage
+  refuses every action outside them; nmap timing is capped at `-T3`; a host that shows a
+  printer or industrial-control port is excluded for the rest of the run, in every
+  environment; `dolos purge` deletes run output after `retention_days`.
+- **Planners:** a scripted planner (no AI), and a local LLM agent through Ollama that chooses
+  every step, with a scripted fallback. Cloud models are refused. `./dolos model` advises a
+  model for the machine; qwen3.5:4b is the default.
+- **The report:** the network segments Dolos could see from its position (traceroute only when
+  the configuration turns it on), and possible attack paths, derived from the findings by
+  fixed rules and never tested; a local model may say which to close first.
+- **Reconnaissance:** host discovery over ICMP and TCP, TCP and UDP port scans, version
+  detection, safe NSE scripts, web fingerprinting and content discovery, SMB shares and null
+  sessions, anonymous LDAP, Kerberos user enumeration without passwords, DNS SRV lookups and
+  zone transfers, SMTP user enumeration, NFS export lists, SNMP with the `public` community,
+  and WordPress plugins, themes and authors.
+- **Detections:** sixteen Microsoft Sentinel analytics rules on ASIM, twelve of them also as
+  Sigma rules, tested against real telemetry from the practice lab; an evaluator that
+  reports blind spots per ATT&CK technique; queries and a comparison for Sentinel, Splunk and
+  Elastic (`dolos siem`, `dolos compare`).
+- **Deployment:** `./dolos` with a setup wizard, background runs with an approval step and an
+  emergency stop, and a local dashboard (127.0.0.1, token).
+- **Practice lab:** web, SSH, SMB, a Samba AD domain controller, hidden services, a
+  branch office with WordPress, mail, NFS, DNS and SNMP, and a second segment behind a
+  filtering router; a scorecard against known facts.
+- **Production documentation:** threat model, data protection (GDPR), runbook, client
+  engagements, control mapping (NIS2, ISO/IEC 27001:2022, BIO, GDPR) and residual risks in
+  `docs/production/`; this changelog and `SECURITY.md`.
+
+### Security
+
+- The field container runs unprivileged: no root, every capability dropped except
+  `CAP_NET_RAW` on the nmap binary, read-only root filesystem.
+- Images pinned by digest, Python dependencies installed from a hashed lockfile, tool
+  binaries checked against SHA-256 or built from verified source, GitHub Actions pinned by
+  commit; CI audits the lockfile, writes an SBOM and scans the image.
+- Dolos's own Zeek sensor records only traffic to or from the Dolos host, so it never logs
+  other users' connections. Run output is readable by its owner only.
+
+[1.0.0]: https://github.com/securityassist/Dolos/releases/tag/v1.0.0

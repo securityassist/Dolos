@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec 19 13:51:00 2026 as: /usr/bin/nmap -sT -Pn -T3 -p 25 -&#45;script=smtp-enum-users -&#45;script-args=userdb=/usr/local/lib/python3.12/site-packages/pta/arsenal/users/mail.txt,smtp-enum-users.domain=branch.lab -oX - 10.66.2.26 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sT -Pn -T3 -p 25 -&#45;script=smtp-enum-users -&#45;script-args=userdb=/usr/local/lib/python3.12/site-packages/pta/arsenal/users/mail.txt,smtp-enum-users.domain=branch.lab -oX - 10.66.2.26" start="1797688260" startstr="Sat Dec 19 13:51:00 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="25"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797688260" endtime="1797688268"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.26" addrtype="ipv4"/>
+<hostnames>
+<hostname name="pta-lab-svc-mail-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="25"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" method="table" conf="3"/><script id="smtp-enum-users" output="&#xa;  postmaster&#xa;  root&#xa;  info&#xa;  support&#xa;  helpdesk&#xa;  abuse&#xa;  guest&#xa;  operator&#xa;  j.smith&#xa;"/></port>
+</ports>
+<times srtt="135" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1797688268" timestr="Sat Dec 19 13:51:08 2026" summary="Nmap done at Sat Dec 19 13:51:08 2026; 1 IP address (1 host up) scanned in 7.15 seconds" elapsed="7.15" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

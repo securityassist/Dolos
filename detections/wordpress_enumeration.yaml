@@ -1,0 +1,48 @@
+id: 936eba5b-41b1-46c9-8330-c47771eda521
+name: Dolos - WordPress plugin, theme or author enumeration
+description: |
+  One client asked a web server for the directory, readme.txt or style.css of at least 5
+  different WordPress plugins or themes, or walked the author pages (/?author=1, 2, 3, ...).
+  A browser loads the files of the few plugins a page uses; scanners (WPScan, nmap
+  http-wordpress-enum and http-wordpress-users) try hundreds of names to learn which plugins,
+  versions and accounts a site has.
+  Tune `MinComponents` and `MinAuthors` to your environment.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimWebSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+relevantTechniques:
+  - T1595.002
+  - T1589.003
+query: |
+  let MinComponents = 5;
+  let MinAuthors = 3;
+  _Im_WebSession()
+  | extend Path = tostring(split(UrlOriginal, "?")[0])
+  | extend Component = extract(@"^/wp-content/(?:plugins|themes)/([^/]+)/(?:readme\.txt|style\.css)?$", 1, Path),
+      Author = extract(@"[?&]author=(\d+)", 1, UrlOriginal)
+  | where isnotempty(Component) or isnotempty(Author)
+  | summarize Components = dcountif(Component, isnotempty(Component)),
+      Authors = dcountif(Author, isnotempty(Author)),
+      Sample = make_set(Component, 20),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+  | where Components >= MinComponents or Authors >= MinAuthors
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

@@ -1,0 +1,37 @@
+id: 09e73add-6008-4af2-b98b-a55f3a97b0ac
+name: Dolos - SMB logon without a password (null session)
+description: |
+  A client logged on to an SMB server without a password. Share-enumeration tools do this to
+  list shares anonymously or as a guest. Normal Windows and Samba clients always send
+  credentials. Uses Samba's authentication audit (`auth_json_audit`).
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Samba
+    dataTypes:
+      - ASimAuthenticationEventLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1135
+query: |
+  _Im_Authentication()
+  | where EventProduct == "Samba"
+  | where tostring(AdditionalFields.passwordType) == "No-Password"
+  | summarize Attempts = count(), Users = make_set(TargetUsername, 10), Results = make_set(EventResult),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, TargetIpAddr, TargetHostname
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: TargetHostname
+version: 1.0.0
+kind: Scheduled

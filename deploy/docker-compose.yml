@@ -1,0 +1,85 @@
+# Dolos in your own network: one Linux host with Docker, inside the network you test.
+#
+#   dolos   the simulator (the cage, nmap, curl, smbclient) on the host's network.
+#           Idle until `./dolos start`; it only touches what config/scope.yaml allows.
+#   zeek    Dolos's own sensor on ZEEK_INTERFACE (config/sensor.env, written by
+#           `./dolos init`): this host's interface, or a SPAN/mirror port to see more.
+#   kusto   local Kusto emulator (127.0.0.1 only) for the detection report.
+#   ollama  optional (`planner: llm`): the local model that picks the follow-ups, on
+#           127.0.0.1:11434 only. `./dolos llm-pull` downloads the model once.
+#
+# Starting this file accepts Microsoft's EULA for the Kusto emulator (ACCEPT_EULA below).
+# Use the ./dolos script rather than docker compose directly.
+
+name: dolos
+
+volumes:
+  ollama:
+    name: dolos-ollama   # shared with the practice lab, so a model is downloaded once
+
+services:
+  dolos:
+    build:
+      context: ..
+      dockerfile: lab/attacker/Dockerfile
+    image: dolos
+    network_mode: host        # scans leave from this host, like a real agent on it would
+    # Unprivileged: the owner of this folder (set by ./dolos), never root. Only nmap holds a
+    # capability (CAP_NET_RAW, for the ping sweep and the UDP scan); everything else is dropped.
+    user: "${DOLOS_UID:-10001}:${DOLOS_GID:-10001}"
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    read_only: true           # the image cannot be changed at run time; out/ and config/ can
+    tmpfs: [/tmp]
+    init: true                # reaps background runs started with `dolos start`
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      PTA_KUSTO_URL: http://127.0.0.1:${KUSTO_PORT:-8080}
+      PTA_OLLAMA_URL: http://127.0.0.1:11434
+    volumes:
+      - ./config:/app/config
+      - ./out:/app/out
+      - ../detections:/app/detections:ro
+
+  zeek:
+    image: zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
+    network_mode: host
+    # Packet capture needs these two; every other capability is dropped.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    working_dir: /logs
+    volumes:
+      - ./out/field/zeek:/logs
+      - ./zeek/field.zeek:/opt/dolos/field.zeek:ro
+    # -C: ignore checksums (offloading leaves them unset). -f: IPv4 to or from this host only
+    # (ZEEK_FILTER, written by `dolos init`): Dolos's own traffic, never other users'.
+    command: ["zeek", "-C", "-i", "${ZEEK_INTERFACE:-run-dolos-init-first}",
+              "-f", "${ZEEK_FILTER:-run-dolos-init-first}",
+              "local", "/opt/dolos/field.zeek"]
+    profiles: [sensor]
+
+  ollama:
+    # The local model for `planner: llm`. Prompts and scan results stay on this host: Ollama
+    # only contacts its registry when you pull a model (./dolos llm-pull).
+    image: ollama/ollama:0.40.24@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60
+    profiles: [llm]
+    restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"   # this host only, never the network
+
+  kusto:
+    # Microsoft's free Kusto emulator: the same KQL engine Sentinel runs detections on.
+    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest@sha256:0d7d506f2297f20f4108837bb39c04c4faf49bc040de2e4ac6ffe71fc60dc85d
+    environment:
+      ACCEPT_EULA: "Y"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KUSTO_PORT:-8080}:8080"   # this host only, never the network

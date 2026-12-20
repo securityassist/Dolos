@@ -1,0 +1,40 @@
+id: 64ad9861-a693-4cc2-931a-66d3cc56dd46
+name: Dolos - TCP port scan against a single host
+description: |
+  One source had failed TCP connections (reset or no answer) to at least 10 distinct ports on
+  the same host. Closed ports answer a scan with a reset, so a burst of rejected connections
+  across many ports is the classic footprint of a port scan.
+  Tune `MinPorts` to your environment: load balancers and health checks can also hit closed ports.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1046
+query: |
+  let MinPorts = 10;
+  _Im_NetworkSession()
+  | where NetworkProtocol == "TCP"
+  | where EventResult == "Failure" and EventResultDetails in ("Reset", "Timeout")
+  | summarize Ports = dcount(DstPortNumber), PortList = make_set(DstPortNumber, 50),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+  | where Ports >= MinPorts
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

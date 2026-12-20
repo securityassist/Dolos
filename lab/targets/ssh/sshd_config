@@ -1,0 +1,12 @@
+# Key-only SSH with no authorized keys anywhere: nobody can log in. The service exists to be
+# discovered, fingerprinted (ssh-hostkey, banner) and logged.
+Port 22
+ListenAddress 0.0.0.0
+LogLevel VERBOSE
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile none
+AllowTcpForwarding no
+X11Forwarding no

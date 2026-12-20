@@ -1,0 +1,462 @@
+"""Match a Dolos run against what your own SIEM saw: Sentinel, Splunk, Elastic, or any other.
+
+The workflow for a run in a real network:
+
+  1. `pta siem-query` turns the run (from the audit log) into one query for your SIEM: every
+     alert in the run's time window that names the Dolos host's IP, from any rule or product
+     (the Dolos rules, your own rules, EDR). Sentinel (KQL), Splunk Enterprise Security (SPL)
+     and Elastic Security (ES|QL) are built in.
+  2. You run that query in your SIEM and export the result as CSV or JSON.
+  3. `pta compare <export>` puts the alerts next to what the run executed: per ATT&CK
+     technique and per step, which alerts belong to it, and which steps nothing caught.
+     The columns of the three SIEMs are recognized; for any other export, `--map` names
+     the columns (time, end, name, techniques...).
+
+Nothing is sent anywhere: the query is text you paste yourself, and the comparison reads a file
+you exported yourself.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from pta.detections.rules import Rule
+
+# Alerts are written after the activity they describe (query period, ingestion delay), and an
+# alert's own StartTime/EndTime can be a few minutes off a step's audit timestamp.
+ALERT_DELAY = timedelta(hours=2)
+MATCH_SLACK = timedelta(minutes=10)
+
+
+class SiemError(Exception):
+    pass
+
+
+_DISPLAY_FORMATS = ("%m/%d/%Y, %I:%M:%S.%f %p", "%m/%d/%Y, %I:%M:%S %p",
+                    "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S")
+
+
+def _parse_ts(value: Any) -> datetime:
+    """ISO 8601, epoch seconds (Splunk), or the display format of a portal export. A time
+    without a zone is taken as UTC, the zone every query here asks for."""
+    text = str(value).strip()
+    try:
+        ts = datetime.fromtimestamp(float(text), tz=UTC)
+    except ValueError:
+        try:
+            ts = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            for fmt in _DISPLAY_FORMATS:
+                try:
+                    ts = datetime.strptime(text, fmt)
+                    break
+                except ValueError:
+                    continue
+            else:
+                raise SiemError(f"not a time: {text!r}") from None
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+
+
+def _kql_time(ts: datetime) -> str:
+    return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass
+class Step:
+    n: int
+    ts: str
+    action: str
+    target: str
+    techniques: list[str]
+
+
+@dataclass
+class Run:
+    run_id: str
+    start: str
+    end: str
+    source_ips: list[str]
+    scope: list[str]
+    steps: list[Step]
+
+
+def load_run(audit_path: str | Path, run_id: str | None = None) -> Run:
+    """A run from the audit log: by id, or else the last scenario run (or last run)."""
+    path = Path(audit_path)
+    if not path.is_file():
+        raise SiemError(f"no audit log at {path}")
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+               if line.strip()]
+    starts = [r for r in records if r.get("event") == "run_start"]
+    if run_id:
+        starts = [r for r in starts if r.get("run_id") == run_id]
+        if not starts:
+            raise SiemError(f"run {run_id} is not in {path}")
+    else:
+        starts = [r for r in starts if r.get("mode") == "scenario"] or starts
+        if not starts:
+            raise SiemError(f"no run in {path}")
+    start = starts[-1]
+    mine = [r for r in records if r.get("run_id") == start.get("run_id")]
+    steps: list[Step] = []
+    for r in mine:
+        if r.get("event") != "action" or not r.get("allowed"):
+            continue
+        params = r.get("params") if isinstance(r.get("params"), dict) else {}
+        target = ", ".join(r.get("targets") or []) or params.get("target") \
+            or params.get("network") or ""
+        steps.append(Step(n=len(steps) + 1, ts=r["ts"], action=str(r.get("action")),
+                          target=str(target), techniques=list(r.get("mitre") or [])))
+    end = mine[-1]["ts"] if mine else start["ts"]
+    return Run(run_id=str(start.get("run_id")), start=start["ts"], end=end,
+               source_ips=list(start.get("source_ips") or []),
+               scope=list(start.get("scope") or []), steps=steps)
+
+
+# SIEM -> file name for the query written next to the audit log after a run
+SIEMS = {
+    "sentinel": "sentinel_query.kql",
+    "splunk": "splunk_query.spl",
+    "elastic": "elastic_query.esql",
+}
+
+
+def correlation_query(run: Run, source_ips: list[str] | None = None,
+                      siem: str = "sentinel") -> str:
+    """The query for one SIEM: every alert of the run's window that names the Dolos host."""
+    if siem not in SIEMS:
+        raise SiemError(f"unknown SIEM {siem!r}; built in: {', '.join(SIEMS)}")
+    ips = source_ips or run.source_ips
+    if not ips:
+        raise SiemError(
+            "the audit log does not say which IP the run came from (runs before this "
+            "version did not record it): pass --source-ip with the Dolos host's address")
+    start, end = _parse_ts(run.start), _parse_ts(run.end)
+    return {"sentinel": _sentinel_query, "splunk": _splunk_query,
+            "elastic": _elastic_query}[siem](run, ips, start, end)
+
+
+def _splunk_query(run: Run, ips: list[str], start: datetime, end: datetime) -> str:
+    # Notable events of Enterprise Security. info_min_time/info_max_time are the window the
+    # correlation search looked at: the activity's time, not the time the alert was written.
+    lo = int((start - timedelta(minutes=15)).timestamp())
+    hi = int((end + ALERT_DELAY).timestamp())
+    ip_list = ", ".join(json.dumps(ip) for ip in ips)
+    return f"""```Dolos run {run.run_id}: notable events that name the Dolos host, from any search.
+Run in Splunk Enterprise Security > Search, Export > CSV, then:
+pta compare <file.csv> --run-id {run.run_id}```
+search index=notable earliest={lo} latest={hi}
+    (src IN ({ip_list}) OR src_ip IN ({ip_list}) OR dest IN ({ip_list})
+     OR dest_ip IN ({ip_list}) OR orig_src IN ({ip_list}))
+| eval techniques=mvjoin('annotations.mitre_attack', ",")
+| table _time, info_min_time, info_max_time, search_name, rule_name, severity, urgency,
+    techniques, src, dest, event_id
+| sort _time
+"""
+
+
+def _elastic_query(run: Run, ips: list[str], start: datetime, end: datetime) -> str:
+    lo = _kql_time(start - timedelta(minutes=15))
+    hi = _kql_time(end + ALERT_DELAY)
+    ip_list = ", ".join(f'TO_IP("{ip}")' for ip in ips)
+    return f"""// Dolos run {run.run_id}: Elastic Security alerts that name the Dolos host.
+// Run in Kibana > Discover (ES|QL), Share > CSV, then:
+//   pta compare <file.csv> --run-id {run.run_id}
+FROM .alerts-security.alerts-*
+| WHERE @timestamp >= TO_DATETIME("{lo}") AND @timestamp <= TO_DATETIME("{hi}")
+| WHERE source.ip IN ({ip_list}) OR destination.ip IN ({ip_list})
+| KEEP @timestamp, kibana.alert.original_time, kibana.alert.rule.name,
+    kibana.alert.severity, kibana.alert.rule.threat.technique.id,
+    kibana.alert.rule.threat.technique.subtechnique.id, kibana.alert.uuid
+| SORT @timestamp
+"""
+
+
+def _sentinel_query(run: Run, ips: list[str], start: datetime, end: datetime) -> str:
+    delay = f"{int(ALERT_DELAY.total_seconds() // 3600)}h"
+    ip_list = ", ".join(json.dumps(ip) for ip in ips)
+    return f"""// Dolos run {run.run_id}: alerts that name the Dolos host, from any rule or product.
+// Run in Microsoft Sentinel > Logs, then Export > CSV (all columns) and give the file to:
+//   pta compare <file.csv> --run-id {run.run_id}
+let DolosIps = dynamic([{ip_list}]);
+let RunStart = datetime({_kql_time(start)});
+let RunEnd = datetime({_kql_time(end)});
+let Incidents = SecurityIncident
+    | where TimeGenerated >= RunStart
+    | summarize arg_max(TimeGenerated, IncidentNumber, Title, Status, AlertIds) by IncidentName
+    | mv-expand AlertId = AlertIds to typeof(string)
+    | project AlertId, IncidentNumber, IncidentTitle = Title, IncidentStatus = Status;
+let Alerts = SecurityAlert
+    | where TimeGenerated between ((RunStart - 15m) .. (RunEnd + {delay}))
+    | where StartTime <= RunEnd + 15m and EndTime >= RunStart - 15m
+    | where Entities has_any (DolosIps) or ExtendedProperties has_any (DolosIps)
+        or CompromisedEntity has_any (DolosIps)
+    | summarize arg_max(TimeGenerated, *) by SystemAlertId;
+Alerts
+| join kind=leftouter Incidents on $left.SystemAlertId == $right.AlertId
+| project AlertStartUtc = tostring(StartTime), AlertEndUtc = tostring(EndTime),
+    AlertName, AlertSeverity, ProductName, ProviderName, Tactics,
+    Techniques = tostring(Techniques), IncidentNumber, IncidentTitle, IncidentStatus,
+    SystemAlertId
+| order by AlertStartUtc asc
+"""
+
+
+@dataclass
+class Alert:
+    name: str
+    start: str
+    end: str
+    severity: str = ""
+    product: str = ""
+    techniques: list[str] = field(default_factory=list)
+    incident: str = ""
+    dolos_rule: str = ""          # key of the Dolos rule this alert came from, if any
+
+
+_TECHNIQUE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+
+# Column names per role, in order of preference: Sentinel (the `siem-query` projection and raw
+# SecurityAlert), Splunk ES notables, Elastic Security alerts, then common generic names. The
+# first column present in an export is used; `techniques` reads every matching column.
+COLUMNS: dict[str, tuple[str, ...]] = {
+    "start": ("AlertStartUtc", "StartTime", "info_min_time", "kibana.alert.original_time",
+              "TimeGenerated", "_time", "@timestamp", "start_time", "timestamp", "time"),
+    "end": ("AlertEndUtc", "EndTime", "info_max_time", "end_time"),
+    "name": ("AlertName", "DisplayName", "search_name", "rule_name", "kibana.alert.rule.name",
+             "rule.name", "rule", "name", "title", "signature"),
+    "techniques": ("Techniques", "techniques", "annotations.mitre_attack",
+                   "kibana.alert.rule.threat.technique.id",
+                   "kibana.alert.rule.threat.technique.subtechnique.id",
+                   "threat.technique.id", "mitre_technique_id", "mitre", "tags"),
+    "severity": ("AlertSeverity", "severity", "urgency", "kibana.alert.severity", "level"),
+    "product": ("ProductName", "ProviderName", "product", "source", "vendor"),
+    "incident": ("IncidentNumber", "incident", "case_id"),
+}
+
+
+def _flatten(row: Any, prefix: str = "") -> dict[str, Any]:
+    """Nested JSON (Elastic documents, Splunk `result` wrappers) as dotted column names."""
+    if not isinstance(row, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key, value in row.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            out.update(_flatten(value, name + "."))
+        else:
+            out[name] = value
+    return out
+
+
+def _rows(p: Path) -> list[dict[str, Any]]:
+    text = p.read_text(encoding="utf-8-sig")
+    if p.suffix.lower() not in {".json", ".jsonl", ".ndjson"}:
+        return list(csv.DictReader(text.splitlines()))
+    try:
+        data: Any = json.loads(text)
+    except json.JSONDecodeError:   # newline-delimited JSON
+        data = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if isinstance(data, dict) and "tables" in data:          # Azure Monitor Logs API
+        table = data["tables"][0]
+        names = [c["name"] for c in table["columns"]]
+        return [dict(zip(names, row, strict=False)) for row in table["rows"]]
+    if isinstance(data, dict) and "columns" in data and "values" in data:   # ES|QL
+        names = [c["name"] for c in data["columns"]]
+        return [dict(zip(names, row, strict=False)) for row in data["values"]]
+    if isinstance(data, dict) and "hits" in data:            # Elasticsearch search
+        data = [h.get("_source", h) for h in data["hits"].get("hits", [])]
+    rows = data if isinstance(data, list) else [data]
+    return [_flatten(r.get("result", r) if isinstance(r, dict) else {}) for r in rows]
+
+
+def _pick(row: dict[str, Any], role: str, mapping: dict[str, str]) -> Any:
+    if role in mapping:
+        return row.get(mapping[role])
+    for col in COLUMNS[role]:
+        value = row.get(col)
+        if value not in (None, "", []):
+            return value
+    return None
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def load_alerts(path: str | Path, rules: list[Rule] | None = None,
+                mapping: dict[str, str] | None = None) -> list[Alert]:
+    """Alerts from a SIEM export of the `siem-query` result, or of any alert search with a
+    time and a name per row: CSV, JSON, newline-delimited JSON, or the result shapes of the
+    Azure Logs API, ES|QL and Elasticsearch. `mapping` names columns the defaults miss,
+    e.g. {"start": "EventTime", "name": "Offense"}."""
+    p = Path(path)
+    mapping = mapping or {}
+    unknown = set(mapping) - set(COLUMNS)
+    if unknown:
+        raise SiemError(f"unknown column role(s) {sorted(unknown)}; roles: {', '.join(COLUMNS)}")
+    by_name = {r.name: r for r in rules or []}
+    alerts = []
+    for row in _rows(p):
+        start = _pick(row, "start", mapping)
+        if start in (None, ""):
+            raise SiemError(
+                f"{p}: a row has no time column ({', '.join(COLUMNS['start'][:6])}, ...); "
+                "export the result of `pta siem-query`, or name the column with "
+                "--map start=<column>")
+        name = _text(_pick(row, "name", mapping))
+        if "techniques" in mapping:
+            raw = _text(row.get(mapping["techniques"]))
+        else:
+            raw = " ".join(_text(row.get(c)) for c in COLUMNS["techniques"])
+        techniques = list(dict.fromkeys(t.upper() for t in _TECHNIQUE.findall(raw.upper())))
+        rule = by_name.get(name)
+        if rule and not techniques:   # an imported Dolos rule: its techniques are known
+            techniques = list(rule.relevantTechniques)
+        begin = _parse_ts(_text(start))
+        end_raw = _pick(row, "end", mapping)
+        finish = _parse_ts(_text(end_raw)) if end_raw not in (None, "") else begin
+        incident = _text(_pick(row, "incident", mapping))
+        alerts.append(Alert(
+            name=name, start=begin.isoformat(), end=max(begin, finish).isoformat(),
+            severity=_text(_pick(row, "severity", mapping)),
+            product=_text(_pick(row, "product", mapping)),
+            techniques=techniques, incident=incident if incident not in {"0", "None"} else "",
+            dolos_rule=rule.key if rule else ""))
+    return alerts
+
+
+def _related(step_technique: str, alert_technique: str) -> bool:
+    """An alert for T1595 counts for a step of T1595.002, and the other way round: Sentinel
+    alerts often carry only the parent technique."""
+    return step_technique.split(".")[0] == alert_technique.split(".")[0]
+
+
+@dataclass
+class StepMatch:
+    step: Step
+    alerts: list[str]               # alert names that belong to this step
+
+    @property
+    def caught(self) -> bool:
+        return bool(self.alerts)
+
+
+@dataclass
+class TechniqueMatch:
+    technique: str
+    actions: list[str]
+    steps: int
+    alerts: list[str]
+
+    @property
+    def verdict(self) -> str:
+        return "detected" if self.alerts else "missed"
+
+
+@dataclass
+class Comparison:
+    run: Run
+    alerts: list[Alert]
+    steps: list[StepMatch]
+    techniques: list[TechniqueMatch]
+    unmatched: list[Alert]          # alerts on the Dolos host that fit no step
+
+    @property
+    def missed(self) -> list[str]:
+        return [t.technique for t in self.techniques if t.verdict == "missed"]
+
+    def to_json(self) -> str:
+        return json.dumps({
+            "run": asdict(self.run),
+            "alerts": [asdict(a) for a in self.alerts],
+            "techniques": [{**asdict(t), "verdict": t.verdict} for t in self.techniques],
+            "steps": [{**asdict(s.step), "alerts": s.alerts, "caught": s.caught}
+                      for s in self.steps],
+            "unmatched_alerts": [asdict(a) for a in self.unmatched],
+            "missed": self.missed,
+        }, indent=2)
+
+
+def _overlaps(step: Step, alert: Alert) -> bool:
+    ts = _parse_ts(step.ts)
+    return _parse_ts(alert.start) - MATCH_SLACK <= ts <= _parse_ts(alert.end) + MATCH_SLACK
+
+
+def compare(run: Run, alerts: list[Alert]) -> Comparison:
+    """Tie each alert to the steps it is about: same technique (or its parent/child) and a
+    time window that covers the step. An alert without techniques ties to nothing, so it is
+    listed separately instead of quietly counting as a detection."""
+    used: set[int] = set()
+    matches = []
+    techniques: dict[str, TechniqueMatch] = {}
+    for step in run.steps:
+        names: set[str] = set()
+        for t in step.techniques:
+            tm = techniques.setdefault(t, TechniqueMatch(t, [], 0, []))
+            tm.steps += 1
+            if step.action not in tm.actions:
+                tm.actions.append(step.action)
+            # An alert counts only for the techniques it names itself: a Kerberos alert on a
+            # step that also lists shares (T1135) says nothing about the shares.
+            for i, alert in enumerate(alerts):
+                if any(_related(t, a) for a in alert.techniques) and _overlaps(step, alert):
+                    names.add(alert.name)
+                    used.add(i)
+                    if alert.name not in tm.alerts:
+                        tm.alerts.append(alert.name)
+        matches.append(StepMatch(step=step, alerts=sorted(names)))
+    for tm in techniques.values():
+        tm.alerts.sort()
+    return Comparison(run=run, alerts=alerts, steps=matches,
+                      techniques=[techniques[k] for k in sorted(techniques)],
+                      unmatched=[a for i, a in enumerate(alerts) if i not in used])
+
+
+def _cell(text: Any, limit: int = 120) -> str:
+    line = " ".join(str(text or "").split()).replace("|", "/")
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def to_markdown(c: Comparison) -> str:
+    run = c.run
+    lines = [
+        "# Dolos run compared with your SIEM", "",
+        f"Run `{run.run_id}`: {run.start} to {run.end}, from "
+        f"{', '.join(run.source_ips) or 'unknown IP'}, scope {', '.join(run.scope)}.", "",
+        f"{len(run.steps)} executed steps, {len(c.alerts)} alerts on the Dolos host in "
+        f"your SIEM, {len(c.missed)} of {len(c.techniques)} techniques missed.", "",
+        "## Per technique", "",
+        "| Technique | Executed by | Steps | Alerts | Verdict |", "|---|---|---|---|---|",
+    ]
+    for t in c.techniques:
+        verdict = "detected" if t.verdict == "detected" else "**missed**"
+        lines.append(f"| {t.technique} | {', '.join(t.actions)} | {t.steps} | "
+                     f"{_cell(', '.join(t.alerts)) or '-'} | {verdict} |")
+    lines += ["", "*Missed*: the run did this and no alert on the Dolos host covers that "
+              "technique around that time. That is a blind spot in your SOC, not only in the "
+              "Dolos rules.", "",
+              "## Per step", "", "| # | Time (UTC) | Action | Target | Techniques | Alerts |",
+              "|---|---|---|---|---|---|"]
+    for m in c.steps:
+        s = m.step
+        lines.append(f"| {s.n} | {s.ts[11:19]} | {s.action} | {_cell(s.target, 40)} | "
+                     f"{', '.join(s.techniques)} | {_cell(', '.join(m.alerts)) or '**none**'} |")
+    if c.unmatched:
+        lines += ["", "## Alerts on the Dolos host that fit no step", "",
+                  "They name the Dolos IP in the run's window, but carry no technique of a "
+                  "step at that time (or no technique at all). Check them by hand.", "",
+                  "| Start (UTC) | Alert | Product | Techniques | Incident |",
+                  "|---|---|---|---|---|"]
+        for a in c.unmatched:
+            lines.append(f"| {a.start[:19]} | {_cell(a.name)} | {a.product} | "
+                         f"{', '.join(a.techniques) or '-'} | {a.incident or '-'} |")
+    return "\n".join(lines) + "\n"

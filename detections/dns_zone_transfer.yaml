@@ -1,0 +1,40 @@
+id: 6d24a371-4dad-477b-b1f3-81d0b28a2835
+name: Dolos - DNS zone transfer request
+description: |
+  A host asked a DNS server for a full copy of a zone (AXFR or IXFR). Only secondary DNS
+  servers need that; anyone else asking is mapping the network's host names. `Transferred`
+  says whether the server handed the zone out, which is a misconfiguration to fix.
+  List your secondary DNS servers in `KnownSecondaries`.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimDnsActivityLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+relevantTechniques:
+  - T1590.002
+query: |
+  let KnownSecondaries = dynamic([]);
+  _Im_Dns()
+  | where DnsQueryTypeName in ("AXFR", "IXFR")
+  | where SrcIpAddr !in (KnownSecondaries)
+  | summarize Requests = count(), Zones = make_set(DnsQuery, 20),
+      Transferred = countif(EventResult == "Success" and isnotempty(DnsResponseName)) > 0,
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

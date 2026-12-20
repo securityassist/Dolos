@@ -1,0 +1,35 @@
+Domain:		DOLOS
+Server:		
+Comment:	Provisioned by SAMBA 4.19.9
+Total Users:	8
+Total Groups:	12
+Total Aliases:	5
+Sequence No:	1
+Force Logoff:	18446744073709551615
+Domain Server State:	0x0
+Server Role:	ROLE_DOMAIN_PDC
+Unknown 3:	0x0
+user:[Administrator] rid:[0x1f4]
+user:[Guest] rid:[0x1f5]
+user:[krbtgt] rid:[0x1f6]
+user:[a.jansen] rid:[0x44f]
+user:[b.devries] rid:[0x450]
+user:[c.bakker] rid:[0x451]
+user:[svc-backup] rid:[0x452]
+group:[Enterprise Read-only Domain Controllers] rid:[0x1f2]
+group:[Domain Admins] rid:[0x200]
+group:[Domain Users] rid:[0x201]
+group:[Domain Guests] rid:[0x202]
+group:[Domain Computers] rid:[0x203]
+group:[Domain Controllers] rid:[0x204]
+group:[Schema Admins] rid:[0x206]
+group:[Enterprise Admins] rid:[0x207]
+group:[Group Policy Creator Owners] rid:[0x208]
+group:[Read-only Domain Controllers] rid:[0x209]
+group:[Protected Users] rid:[0x20d]
+group:[DnsUpdateProxy] rid:[0x44e]
+group:[Cert Publishers] rid:[0x205]
+group:[RAS and IAS Servers] rid:[0x229]
+group:[Allowed RODC Password Replication Group] rid:[0x23b]
+group:[Denied RODC Password Replication Group] rid:[0x23c]
+group:[DnsAdmins] rid:[0x44d]

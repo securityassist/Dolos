@@ -1,0 +1,213 @@
+"""Detection rules and the evaluator, without a Kusto engine."""
+
+import json
+import uuid
+
+import pytest
+from pydantic import ValidationError
+
+from pta.detections import load_rules, to_markdown
+from pta.detections.evaluate import (
+    Report,
+    RuleResult,
+    coverage,
+    evaluate,
+    executed_actions,
+)
+from pta.detections.rules import Rule
+from pta.telemetry.kusto import KustoError
+
+RULES = load_rules("detections")
+
+
+def _rule(**over):
+    base = {
+        "key": "x", "id": str(uuid.uuid4()), "name": "x", "description": "x",
+        "severity": "Low", "query": "ASimWebSessionLogs | take 1", "queryFrequency": "5m",
+        "queryPeriod": "15m", "triggerOperator": "gt", "triggerThreshold": 0,
+        "tactics": ["Discovery"], "relevantTechniques": ["T1046"], "kind": "Scheduled",
+        "version": "1.0.0",
+    }
+    return Rule.model_validate({**base, **over})
+
+
+# --- the shipped rules ---------------------------------------------------------------
+
+
+def test_shipped_rules_load_and_cover_every_registry_technique():
+    from pta.cage.actions import REGISTRY
+
+    assert len(RULES) >= 7
+    claimed = {t for r in RULES for t in r.relevantTechniques}
+    executed = {t for spec in REGISTRY.values() for t in spec.mitre}
+    assert executed <= claimed, f"no rule claims {executed - claimed}"
+
+
+def test_shipped_rules_are_named_and_entity_mapped_for_sentinel():
+    for r in RULES:
+        assert r.name.startswith("Dolos - ")
+        assert r.model_extra.get("entityMappings"), f"{r.key} has no entityMappings"
+        assert "SrcIpAddr" in r.query
+
+
+# --- validation ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("over", [
+    {"relevantTechniques": ["Discovery"]},
+    {"tactics": ["Recon"]},
+    {"query": "SecurityEvent | take 1"},
+    {"query": "ASimProcessEventLogs | take 1"},
+    {"queryPeriod": "15 minutes"},
+    {"severity": "Critical"},
+])
+def test_invalid_rules_are_rejected(over):
+    with pytest.raises(ValidationError):
+        _rule(**over)
+
+
+def test_duplicate_ids_are_rejected(tmp_path):
+    text = open("detections/tcp_port_scan.yaml").read()
+    (tmp_path / "a.yaml").write_text(text)
+    (tmp_path / "b.yaml").write_text(text)
+    with pytest.raises(ValueError, match="share an id"):
+        load_rules(tmp_path)
+
+
+def test_trigger_operators():
+    assert _rule(triggerOperator="gt", triggerThreshold=0).fires(1)
+    assert not _rule(triggerOperator="gt", triggerThreshold=0).fires(0)
+    assert _rule(triggerOperator="eq", triggerThreshold=2).fires(2)
+    assert _rule(triggerOperator="lt", triggerThreshold=1).fires(0)
+
+
+def test_a_parent_technique_does_not_cover_its_sub_techniques():
+    broad = _rule(relevantTechniques=["T1595"])
+    assert broad.covers("T1595") and not broad.covers("T1595.002")
+
+
+# --- coverage and the audit window ---------------------------------------------------
+
+
+def _result(key, fired):
+    return RuleResult(key=key, name=key, severity="Low", techniques=[], fired=fired,
+                      rows=int(fired))
+
+
+def test_executed_technique_without_a_firing_rule_is_a_blind_spot():
+    rules = [_rule(key="scan", relevantTechniques=["T1046"]),
+             _rule(key="shares", relevantTechniques=["T1135"])]
+    actions = [{"action": "port_scan", "mitre": ["T1046"]},
+               {"action": "smb_list_shares", "mitre": ["T1135"]}]
+    cov = coverage(rules, [_result("scan", True), _result("shares", False)], actions)
+    report = Report(window=None, rules=[], coverage=cov)
+    assert report.blind_spots == ["T1135"]
+    assert cov[1].rules_silent == ["shares"]
+    assert "**blind spot**" in to_markdown(report)
+
+
+def test_only_allowed_actions_inside_the_telemetry_window_count(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    entries = [
+        {"event": "run_start", "ts": "2026-12-16T19:03:00.000Z"},
+        {"event": "action", "action": "port_scan", "allowed": True, "mitre": ["T1046"],
+         "ts": "2026-12-16T19:03:10.000Z"},
+        {"event": "action", "action": "port_scan", "allowed": False,
+         "ts": "2026-12-16T19:03:11.000Z"},
+        {"event": "action", "action": "ping_sweep", "allowed": True, "mitre": ["T1018"],
+         "ts": "2026-12-16T18:00:00.000Z"},   # an earlier run, long before this telemetry
+    ]
+    audit.write_text("\n".join(json.dumps(e) for e in entries))
+    window = ("2026-12-16T19:03:05.000000Z", "2026-12-16T19:03:30.000000Z")
+    assert [a["action"] for a in executed_actions(audit, window)] == ["port_scan"]
+    assert executed_actions(tmp_path / "missing.jsonl", window) == []
+
+
+class FakeKusto:
+    def __init__(self, answers):
+        self.answers = answers   # substring of the query -> rows or an exception
+
+    def query(self, kql):
+        for needle, rows in self.answers.items():
+            if needle in kql:
+                if isinstance(rows, Exception):
+                    raise rows
+                return rows
+        return []
+
+
+def test_evaluate_reports_rows_errors_and_coverage(tmp_path):
+    rules = [_rule(key="scan", query="ASimNetworkSessionLogs | where A"),
+             _rule(key="broken", query="ASimWebSessionLogs | where B")]
+    kusto = FakeKusto({
+        "summarize First": [{"First": "2026-12-16T19:03:00Z", "Last": "2026-12-16T19:04:00Z"}],
+        "where A": [{"SrcIpAddr": "10.66.2.100"}],
+        "where B": KustoError("syntax error"),
+    })
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text(json.dumps({"event": "action", "action": "port_scan", "allowed": True,
+                                 "mitre": ["T1046"], "ts": "2026-12-16T19:03:30Z"}))
+    report = evaluate(kusto, rules, audit)
+    scan, broken = report.rules
+    assert scan.fired and scan.rows == 1 and scan.sample == [{"SrcIpAddr": "10.66.2.100"}]
+    assert not broken.fired and "syntax error" in broken.error
+    assert report.blind_spots == []
+    assert json.loads(report.to_json())["coverage"][0]["detected"] is True
+
+
+RULE_BY_KEY = {r.key: r for r in RULES}
+
+
+# --- data sources: "no telemetry" is not a blind spot --------------------------------
+
+
+def test_rules_declare_their_data_sources():
+    for rule in RULES:
+        assert rule.requiredDataConnectors, f"{rule.key} declares no data source"
+    zeek_only = {("ASimNetworkSessionLogs", "Zeek"), ("ASimWebSessionLogs", "Zeek")}
+    have = {r.key for r in RULES if r.has_telemetry(zeek_only)}
+    assert have == {"tcp_port_scan", "host_discovery_sweep", "web_sensitive_file_probe",
+                    "web_content_discovery", "ai_agent_recon_burst", "ldap_anonymous_rootdse",
+                    "udp_port_scan", "snmp_default_community", "smtp_address_probing",
+                    "nfs_export_enumeration", "wordpress_enumeration"}
+    # The SRV rule needs Zeek's DNS log; it has no data until that table gets rows.
+    assert not RULE_BY_KEY["ad_srv_record_enumeration"].has_telemetry(zeek_only)
+    assert RULE_BY_KEY["ad_srv_record_enumeration"].has_telemetry(
+        zeek_only | {("ASimDnsActivityLogs", "Zeek")})
+
+
+def test_a_technique_whose_rules_got_no_data_is_not_a_blind_spot():
+    rules = [_rule(key="scan", relevantTechniques=["T1046"]),
+             _rule(key="shares", relevantTechniques=["T1135"]),
+             _rule(key="ssh", relevantTechniques=["T1595.002"])]
+    results = [_result("scan", True),
+               RuleResult(key="shares", name="shares", severity="Low", techniques=[],
+                          fired=False, rows=0, telemetry=False),
+               _result("ssh", False)]
+    actions = [{"action": "port_scan", "mitre": ["T1046"]},
+               {"action": "smb_list_shares", "mitre": ["T1135"]},
+               {"action": "nse_safe", "mitre": ["T1595.002"]}]
+    report = Report(window=None, rules=results, coverage=coverage(rules, results, actions))
+    assert [c.verdict for c in report.coverage] == ["detected", "no telemetry", "blind spot"]
+    assert report.blind_spots == ["T1595.002"] and report.no_telemetry == ["T1135"]
+    md = to_markdown(report)
+    assert "no telemetry from its source" in md and "*No telemetry*" in md
+
+
+def test_evaluate_checks_which_sources_delivered(tmp_path):
+    rule = _rule(key="shares", query="ASimAuthenticationEventLogs | where S",
+                 requiredDataConnectors=[{"connectorId": "Samba",
+                                          "dataTypes": ["ASimAuthenticationEventLogs"]}])
+    kusto = FakeKusto({"summarize Rows": [
+        {"Table": "ASimNetworkSessionLogs", "EventProduct": "Zeek", "Rows": 40}]})
+    assert evaluate(kusto, [rule], tmp_path / "none.jsonl").rules[0].telemetry is False
+    with pytest.raises(ValidationError):
+        _rule(requiredDataConnectors=[{"connectorId": "X", "dataTypes": ["Syslog"]}])
+
+
+def test_shipped_rules_read_asim_through_sentinels_parsers():
+    """In a real workspace the parsers union every source of a schema; a table holds only what
+    Dolos ingested into it. A rule that reads a table directly would see nothing there."""
+    for rule in load_rules():
+        assert rule.portable, f"{rule.key} reads an ASim table directly; use _Im_..."
+        assert "EventProduct ==" not in rule.query or rule.key == "smb_null_session", rule.key

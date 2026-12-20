@@ -1,0 +1,42 @@
+id: 89d90189-7ced-44bd-baad-9c1c62f85ca4
+name: Dolos - SSH fingerprinting (failed handshakes)
+description: |
+  One source opened at least 3 SSH connections that ended in a protocol failure before any
+  login: no common host key type, a broken banner exchange, or a key exchange the client
+  dropped. Real SSH clients finish the handshake; scanners collecting banners and host keys
+  (for example nmap's ssh-hostkey script, which offers one key type per connection) do not.
+  Based on the SSH server's own log.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: OpenSSH
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1046
+  - T1595.002   # harvesting banners and host keys (ATT&CK: "via server banners")
+query: |
+  let MinFailures = 3;
+  _Im_NetworkSession()
+  | where EventType == "EndpointNetworkSession" and NetworkApplicationProtocol == "SSH"
+  | where EventResult == "Failure"
+  | summarize Failures = count(), Reasons = make_set(EventOriginalResultDetails, 10),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr = DvcIpAddr, DvcHostname
+  | where Failures >= MinFailures
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DvcHostname
+version: 1.0.0
+kind: Scheduled

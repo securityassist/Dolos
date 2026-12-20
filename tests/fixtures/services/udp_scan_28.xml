@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Sat Dec 19 13:51:22 2026 as: /usr/bin/nmap -sU -Pn -T4 -p 53,69,123,137,161,500,514,1900 -oX - 10.66.2.28 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sU -Pn -T4 -p 53,69,123,137,161,500,514,1900 -oX - 10.66.2.28" start="1797688282" startstr="Sat Dec 19 13:51:22 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="8" services="53,69,123,137,161,500,514,1900"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<hosthint><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="10.66.2.28" addrtype="ipv4"/>
+<address addr="06:A3:B1:79:1F:77" addrtype="mac"/>
+<hostnames>
+</hostnames>
+</hosthint>
+<host starttime="1797688282" endtime="1797688286"><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="10.66.2.28" addrtype="ipv4"/>
+<address addr="06:A3:B1:79:1F:77" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-svc-infra-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<ports><port protocol="udp" portid="53"><state state="open" reason="udp-response" reason_ttl="64"/><service name="domain" method="table" conf="3"/></port>
+<port protocol="udp" portid="69"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="tftp" method="table" conf="3"/></port>
+<port protocol="udp" portid="123"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="ntp" method="table" conf="3"/></port>
+<port protocol="udp" portid="137"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="netbios-ns" method="table" conf="3"/></port>
+<port protocol="udp" portid="161"><state state="open" reason="udp-response" reason_ttl="64"/><service name="snmp" method="table" conf="3"/></port>
+<port protocol="udp" portid="500"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="isakmp" method="table" conf="3"/></port>
+<port protocol="udp" portid="514"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="syslog" method="table" conf="3"/></port>
+<port protocol="udp" portid="1900"><state state="closed" reason="port-unreach" reason_ttl="64"/><service name="upnp" method="table" conf="3"/></port>
+</ports>
+<times srtt="179" rttvar="612" to="100000"/>
+</host>
+<runstats><finished time="1797688286" timestr="Sat Dec 19 13:51:26 2026" summary="Nmap done at Sat Dec 19 13:51:26 2026; 1 IP address (1 host up) scanned in 4.64 seconds" elapsed="4.64" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

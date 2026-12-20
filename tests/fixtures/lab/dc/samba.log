@@ -1,0 +1,115 @@
+[2026/12/18 12:49:51.611386,  0] ../../source4/samba/server.c:633(binary_smbd_main)
+  samba version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/18 12:49:51.611451,  0] ../../lib/util/become_daemon.c:150(daemon_status)
+  daemon 'samba' : Starting process...
+[2026/12/18 12:49:51.805663,  0] ../../source3/smbd/server.c:1746(main)
+  smbd version 4.19.9 started.
+[2026/12/18 12:49:51.805663,  0] ../../source4/lib/tls/tlscert.c:67(tls_cert_generate)
+  Attempting to autogenerate TLS self-signed keys for https for hostname 'DC.dolos.lab'
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/18 12:49:51.923159,  0] ../../source3/winbindd/winbindd.c:1441(main)
+  winbindd version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/18 12:49:52.603649,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: Traceback (most recent call last):
+[2026/12/18 12:49:52.603718,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:   File "/usr/sbin/samba_dnsupdate", line 298, in check_dns_name
+[2026/12/18 12:49:52.603748,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:     ans = check_one_dns_name(normalised_name, d.type, d)
+[2026/12/18 12:49:52.603765,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[2026/12/18 12:49:52.603778,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:   File "/usr/sbin/samba_dnsupdate", line 274, in check_one_dns_name
+[2026/12/18 12:49:52.603855,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:     return resolver.resolve(name, name_type)
+[2026/12/18 12:49:52.603884,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[2026/12/18 12:49:52.603909,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:   File "/usr/lib/python3.12/site-packages/dns/resolver.py", line 1318, in resolve
+[2026/12/18 12:49:52.604078,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:     (nameserver, tcp, backoff) = resolution.next_nameserver()
+[2026/12/18 12:49:52.604114,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[2026/12/18 12:49:52.604139,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:   File "/usr/lib/python3.12/site-packages/dns/resolver.py", line 763, in next_nameserver
+[2026/12/18 12:49:52.604229,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:     raise NoNameservers(request=self.request, errors=self.errors)
+[2026/12/18 12:49:52.604290,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: dns.resolver.NoNameservers: All nameservers failed to answer the query dc.dolos.lab. IN A: Server Do53:127.0.0.11@53 answered SERVFAIL
+[2026/12/18 12:49:52.604323,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: 
+[2026/12/18 12:49:52.604353,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: During handling of the above exception, another exception occurred:
+[2026/12/18 12:49:52.604377,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: 
+[2026/12/18 12:49:52.604401,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: Traceback (most recent call last):
+[2026/12/18 12:49:52.604426,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:   File "/usr/sbin/samba_dnsupdate", line 848, in <module>
+[2026/12/18 12:49:52.604451,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:     elif not check_dns_name(d):
+[2026/12/18 12:49:52.604495,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:              ^^^^^^^^^^^^^^^^^
+[2026/12/18 12:49:52.604541,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:   File "/usr/sbin/samba_dnsupdate", line 302, in check_dns_name
+[2026/12/18 12:49:52.604645,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate:     raise Exception("Unable to contact a working DNS server while looking for %s as %s" % (d, normalised_name))
+[2026/12/18 12:49:52.604683,  0] ../../lib/util/util_runcmd.c:355(samba_runcmd_io_handler)
+  /usr/sbin/samba_dnsupdate: Exception: Unable to contact a working DNS server while looking for A dc.dolos.lab 10.66.2.13 as dc.dolos.lab.
+[2026/12/18 12:49:52.631069,  0] ../../source4/dsdb/dns/dns_update.c:85(dnsupdate_nameupdate_done)
+  dnsupdate_nameupdate_done: Failed DNS update with exit code 1
+[2026/12/18 12:49:52.634883,  0] ../../source4/lib/tls/tlscert.c:154(tls_cert_generate)
+  TLS self-signed keys generated OK
+[2026/12/18 12:50:13.013628,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:13.017986,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_dcerpc_payload: ndr_pull_error(Bad Switch): Bad switch value 77 at librpc/gen_ndr/ndr_dcerpc.c:3261 at librpc/gen_ndr/ndr_dcerpc.c:3261
+[2026/12/18 12:50:18.016841,  0] ../../source3/smbd/smb2_process.c:113(read_packet_remainder)
+  read_fd_with_timeout failed for client 10.66.2.100 read error = NT_STATUS_END_OF_FILE.
+[2026/12/18 12:50:33.055885,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:33.056406,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:38.062220,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:38.062488,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:38.065319,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:38.065786,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:50.568440,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:55.575900,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:50:55.576580,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_uint32: ndr_pull_error(Buffer Size Error): Pull bytes 4 (../../librpc/ndr/ndr_basic.c:193) at ../../librpc/ndr/ndr_basic.c:193
+[2026/12/18 12:51:00.581971,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_dcerpc_payload: ndr_pull_error(Bad Switch): Bad switch value 77 at librpc/gen_ndr/ndr_dcerpc.c:3261 at librpc/gen_ndr/ndr_dcerpc.c:3261
+[2026/12/18 12:51:05.585077,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_dcerpc_payload: ndr_pull_error(Bad Switch): Bad switch value 77 at librpc/gen_ndr/ndr_dcerpc.c:3261 at librpc/gen_ndr/ndr_dcerpc.c:3261
+[2026/12/18 12:51:05.584966,  1] ../../librpc/ndr/ndr.c:639(_ndr_pull_error)
+  ndr_pull_dcerpc_payload: ndr_pull_error(Bad Switch): Bad switch value 77 at librpc/gen_ndr/ndr_dcerpc.c:3261 at librpc/gen_ndr/ndr_dcerpc.c:3261
+  {"timestamp": "2026-12-18T12:52:12.303100+0000", "type": "Authentication", "Authentication": {"version": {"major": 1, "minor": 3}, "eventId": 4625, "logonId": "0", "logonType": 3, "status": "NT_STATUS_NO_SUCH_USER", "localAddress": "ipv4:10.66.2.13:445", "remoteAddress": "ipv4:10.66.2.100:55662", "serviceDescription": "SMB2", "authDescription": "NTLMSSP", "clientDomain": "WORKGROUP", "clientAccount": "root", "workstation": "ATTACKER", "becameAccount": null, "becameDomain": null, "becameSid": null, "mappedAccount": "root", "mappedDomain": "WORKGROUP", "netlogonComputer": null, "netlogonTrustAccount": null, "netlogonNegotiateFlags": "0x00000000", "netlogonSecureChannelType": 0, "netlogonTrustAccountSid": null, "passwordType": "No-Password", "clientPolicyAccessCheck": null, "serverPolicyAccessCheck": null, "duration": 7734}}
+[2026/12/18 12:52:12.383001,  0] ../../source3/rpc_server/rpc_host.c:2843(main)
+  samba-dcerpcd version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/18 12:52:12.622641,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 483
+[2026/12/18 12:52:12.646592,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 482
+[2026/12/18 12:52:12.663324,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 484
+[2026/12/18 12:52:12.668973,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 488
+[2026/12/18 12:52:12.702924,  0] ../../source3/rpc_server/rpc_worker.c:1127(rpc_worker_main)
+  rpcd_classic version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/18 12:52:12.833669,  0] ../../source3/rpc_server/rpc_worker.c:1127(rpc_worker_main)
+  rpcd_winreg version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/18 12:52:12.999111,  1] ../../source3/printing/printer_list.c:244(printer_list_get_last_refresh)
+  Failed to fetch record!
+[2026/12/18 12:52:12.999133,  1] ../../source3/smbd/server_reload.c:73(delete_and_reload_printers)
+  pcap cache not loaded

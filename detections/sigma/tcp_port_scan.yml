@@ -1,0 +1,51 @@
+title: Dolos - Rejected TCP connection (port scan building block)
+id: 394f3fa3-2416-409b-8e4a-8752a8cd5081
+name: dolos_tcp_connection_rejected
+status: experimental
+description: A TCP connection attempt that was refused or never answered. On its own this is
+  noise; the correlation below turns many of them against one host into a port scan.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    proto: tcp
+    conn_state:
+      - REJ      # SYN answered with RST: a closed port
+      - S0       # SYN sent, no reply
+      - RSTOS0
+      - RSTRH
+  condition: selection
+level: informational
+---
+title: Dolos - TCP port scan against a single host
+id: 2b8315f4-77b9-4791-b2fd-06dbbe368f8a
+status: experimental
+description: One source had refused or unanswered TCP connections to at least 10 distinct
+  ports on the same host within 15 minutes, the footprint of a port scan. Tune the threshold
+  to your environment; load balancers and health checks can also hit closed ports.
+  Sigma version of the Dolos Sentinel rule tcp_port_scan.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/tcp_port_scan.yaml
+related:
+  - id: 64ad9861-a693-4cc2-931a-66d3cc56dd46
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_tcp_connection_rejected
+  group-by:
+    - id.orig_h
+    - id.resp_h
+  timespan: 15m
+  condition:
+    field: id.resp_p
+    gte: 10
+tags:
+  - attack.discovery
+  - attack.t1046
+level: medium

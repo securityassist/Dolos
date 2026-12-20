@@ -1,0 +1,3 @@
+Disk|public|Public documents
+IPC|IPC$|IPC Service (Example Corp file server)
+SMB1 disabled -- no workgroup available

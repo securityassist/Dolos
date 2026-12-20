@@ -1,0 +1,19 @@
+# Run configuration for the bundled practice lab (lab/docker-compose.yml).
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  # Only the targets (.10 web, .11 ssh, .12 smb). Deliberately NOT the whole /24:
+  # 10.66.2.1 is the Docker bridge gateway, i.e. your own host, and must stay out of reach.
+  - 10.66.2.8/29
+exclude: []
+# The demo and CI run unattended: go straight from the scan results to the follow-ups.
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-20
+  note: Bundled Docker lab; the only targets are its own containers.
+seed: 42
+max_duration_s: 600
+audit_path: out/audit.jsonl
+sink: none

@@ -1,0 +1,40 @@
+id: 1e7f22ae-cff9-4b0c-a86f-7fb76fb15b09
+name: Dolos - UDP port scan against a single host
+description: |
+  One source sent UDP to at least 5 distinct ports on the same host. Clients talk to a server
+  over one or two UDP services (DNS, NTP); probing a list of them (DNS, NTP, SNMP, TFTP, IKE,
+  syslog, SSDP) is how a scanner finds what a TCP port scan cannot see.
+  Tune `MinPorts` to your environment: monitoring systems may poll several UDP services.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1046
+query: |
+  let MinPorts = 5;
+  _Im_NetworkSession()
+  | where NetworkProtocol == "UDP"
+  | summarize Ports = dcount(DstPortNumber), PortList = make_set(DstPortNumber, 50),
+      Unanswered = countif(EventResult == "Failure"),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+  | where Ports >= MinPorts
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

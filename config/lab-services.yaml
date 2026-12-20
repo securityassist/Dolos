@@ -1,0 +1,24 @@
+# The services scenario of the practice lab (make lab-services): what a read-only agent learns
+# from the services around a domain. A WordPress site, a mail server that confirms addresses,
+# an NFS export, a DNS server that hands out its zone, and SNMP on the default community.
+# Some of it only shows up by combining steps: the mail server's greeting names the domain
+# that the DNS server will transfer, and SNMP only shows up in a UDP scan.
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.24/29   # .25 blog, .26 mail, .27 files, .28 ns1
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-20
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: scripted   # or: pta run config/lab-services.yaml --planner llm
+llm:
+  model: qwen3.5:4b
+  max_steps: 40
+seed: 42
+max_duration_s: 3600
+audit_path: out/audit.jsonl
+sink: none

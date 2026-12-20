@@ -1,0 +1,44 @@
+title: Dolos - ICMP echo request (host discovery building block)
+id: 519b5f9a-ec41-41e1-82ca-9d9270db9bd4
+name: dolos_icmp_echo_request
+status: experimental
+description: An ICMP echo request (ping). Zeek puts the ICMP type in the originator port field.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    proto: icmp
+    id.orig_p: 8
+  condition: selection
+level: informational
+---
+title: Dolos - ICMP host discovery sweep
+id: f4750209-811b-4516-acdc-71f95249cc19
+status: experimental
+description: One source pinged at least 3 distinct hosts within 15 minutes. The threshold is
+  set for the Dolos practice lab; raise it for a real network, where monitoring pings too.
+  Sigma version of the Dolos Sentinel rule host_discovery_sweep.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/host_discovery_sweep.yaml
+related:
+  - id: dc0db4b6-49d0-4b5f-a87e-44eabd26a8e4
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_icmp_echo_request
+  group-by:
+    - id.orig_h
+  timespan: 15m
+  condition:
+    field: id.resp_h
+    gte: 3
+tags:
+  - attack.discovery
+  - attack.t1018
+level: low

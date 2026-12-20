@@ -1,0 +1,57 @@
+dn:
+configurationNamingContext: CN=Configuration,DC=dolos,DC=lab
+defaultNamingContext: DC=dolos,DC=lab
+rootDomainNamingContext: DC=dolos,DC=lab
+schemaNamingContext: CN=Schema,CN=Configuration,DC=dolos,DC=lab
+subschemaSubentry: CN=Aggregate,CN=Schema,CN=Configuration,DC=dolos,DC=lab
+supportedCapabilities: 1.2.840.113556.1.4.800
+supportedCapabilities: 1.2.840.113556.1.4.1670
+supportedCapabilities: 1.2.840.113556.1.4.1791
+supportedCapabilities: 1.2.840.113556.1.4.1935
+supportedCapabilities: 1.2.840.113556.1.4.2080
+supportedLDAPVersion: 2
+supportedLDAPVersion: 3
+vendorName: Samba Team (https://www.samba.org)
+isSynchronized: TRUE
+dsServiceName: CN=NTDS Settings,CN=DC,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=dolos,DC=lab
+serverName: CN=DC,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=dolos,DC=lab
+dnsHostName: dc.dolos.lab
+ldapServiceName: dolos.lab:dc$@DOLOS.LAB
+currentTime: 20261218161211.0Z
+supportedControl: 1.2.840.113556.1.4.1413
+supportedControl: 1.2.840.113556.1.4.1413
+supportedControl: 1.2.840.113556.1.4.1413
+supportedControl: 1.2.840.113556.1.4.1413
+supportedControl: 1.2.840.113556.1.4.1413
+supportedControl: 1.2.840.113556.1.4.528
+supportedControl: 1.2.840.113556.1.4.841
+supportedControl: 1.2.840.113556.1.4.319
+supportedControl: 2.16.840.1.113730.3.4.9
+supportedControl: 1.2.840.113556.1.4.473
+supportedControl: 1.2.840.113556.1.4.1504
+supportedControl: 1.2.840.113556.1.4.801
+supportedControl: 1.2.840.113556.1.4.801
+supportedControl: 1.2.840.113556.1.4.801
+supportedControl: 1.2.840.113556.1.4.805
+supportedControl: 1.2.840.113556.1.4.1338
+supportedControl: 1.2.840.113556.1.4.529
+supportedControl: 1.2.840.113556.1.4.417
+supportedControl: 1.2.840.113556.1.4.2064
+supportedControl: 1.2.840.113556.1.4.1339
+supportedControl: 1.2.840.113556.1.4.1340
+supportedControl: 1.2.840.113556.1.4.1413
+supportedControl: 1.2.840.113556.1.4.1341
+namingContexts: DC=dolos,DC=lab
+namingContexts: CN=Configuration,DC=dolos,DC=lab
+namingContexts: CN=Schema,CN=Configuration,DC=dolos,DC=lab
+namingContexts: DC=DomainDnsZones,DC=dolos,DC=lab
+namingContexts: DC=ForestDnsZones,DC=dolos,DC=lab
+supportedSASLMechanisms: GSS-SPNEGO
+supportedSASLMechanisms: GSSAPI
+supportedSASLMechanisms: NTLM
+highestCommittedUSN: 4207
+domainFunctionality: 4
+forestFunctionality: 4
+domainControllerFunctionality: 4
+isGlobalCatalogReady: TRUE
+

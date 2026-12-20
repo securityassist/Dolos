@@ -1,0 +1,45 @@
+title: Dolos - Kerberos AS request (user enumeration building block)
+id: ec970031-145d-4cca-a22e-2877ec6c1d02
+name: dolos_kerberos_as_request
+status: experimental
+description: A Kerberos AS-REQ seen on the wire.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  product: zeek
+  service: kerberos
+detection:
+  selection:
+    request_type: AS
+  condition: selection
+level: informational
+---
+title: Dolos - Kerberos username enumeration (AS-REQ sweep)
+id: 888f3f47-29c7-4d82-967e-ba6208fe390e
+status: experimental
+description: One source sent Kerberos AS requests for at least 5 distinct principals to the
+  same KDC within 15 minutes. Tools such as kerbrute send one AS-REQ per candidate name
+  without a password; a normal client authenticates as one account.
+  Sigma version of the Dolos Sentinel rule kerberos_user_enumeration.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/kerberos_user_enumeration.yaml
+related:
+  - id: 07f56c9e-8a1b-48b7-992e-400efe232be1
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_kerberos_as_request
+  group-by:
+    - id.orig_h
+    - id.resp_h
+  timespan: 15m
+  condition:
+    field: client
+    gte: 5
+tags:
+  - attack.discovery
+  - attack.t1087.002
+level: medium

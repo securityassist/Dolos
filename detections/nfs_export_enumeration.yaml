@@ -1,0 +1,43 @@
+id: d635483b-95a5-48f3-a38d-e0f783e95003
+name: Dolos - NFS export list requested
+description: |
+  A host asked an NFS server's mount daemon which directories it exports (MOUNT procedure
+  EXPORT, or DUMP for who has them mounted): what `showmount -e` and nmap's nfs-showmount do.
+  Clients that mount a known share never need the list. Needs the Dolos Zeek script, which
+  switches on Zeek's portmapper and mount analyzers and writes rpc.log.
+  List automounters that browse exports (autofs -hosts maps) in `KnownNfsClients`.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1135
+query: |
+  let KnownNfsClients = dynamic([]);
+  _Im_NetworkSession()
+  | where EventOriginalType == "rpc"
+  | where toint(AdditionalFields.RpcProgram) == 100005
+      and toint(AdditionalFields.RpcProcedure) in (2, 5)    // DUMP, EXPORT
+  | where SrcIpAddr !in (KnownNfsClients)
+  | summarize Requests = count(),
+      Procedures = make_set(tostring(AdditionalFields.RpcProcedureName)),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

@@ -1,0 +1,28 @@
+title: Dolos - DNS zone transfer request
+id: 60f26045-02f1-40a5-a1a6-43d00eeb4672
+status: experimental
+description: A host asked a DNS server for a full copy of a zone (AXFR or IXFR). Only
+  secondary DNS servers need that; anyone else is mapping the network's host names.
+  Sigma version of the Dolos Sentinel rule dns_zone_transfer.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/dns_zone_transfer.yaml
+related:
+  - id: 6d24a371-4dad-477b-b1f3-81d0b28a2835
+    type: derived
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection:
+    qtype_name:
+      - AXFR
+      - IXFR
+  condition: selection
+falsepositives:
+  - Your secondary DNS servers; list them
+tags:
+  - attack.reconnaissance
+  - attack.t1590.002
+level: medium

@@ -1,0 +1,44 @@
+id: de6aaaf7-ad22-42d5-99b3-392ace67748e
+name: Dolos - SNMP read with a default community
+description: |
+  An SNMP agent answered requests sent with a default community ("public" or "private"). That
+  hands the system description (OS and version), interfaces and addresses to anyone on the
+  network, and recon tools try it first. Seen on the wire by Zeek's SNMP analyzer; the Dolos
+  pipeline records only whether the community was a default one, never the community itself.
+  List your monitoring servers in `KnownSnmpManagers`, and move them off the defaults.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Collection
+  - Discovery
+relevantTechniques:
+  - T1602.001
+query: |
+  let KnownSnmpManagers = dynamic([]);
+  _Im_NetworkSession()
+  | where EventOriginalType == "snmp" and NetworkApplicationProtocol == "SNMP"
+  | where tobool(AdditionalFields.SnmpDefaultCommunity) == true
+      and toint(AdditionalFields.SnmpResponses) > 0
+  | where SrcIpAddr !in (KnownSnmpManagers)
+  | summarize Exchanges = count(), Requests = sum(toint(AdditionalFields.SnmpGetRequests))
+      + sum(toint(AdditionalFields.SnmpGetBulkRequests)),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

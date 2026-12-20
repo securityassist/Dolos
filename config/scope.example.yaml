@@ -1,0 +1,64 @@
+# Dolos run configuration. `dolos init` writes one for your own network (config/scope.yaml).
+# This file can only say WHERE the simulator may look, never WHAT it may do:
+# the list of actions is fixed in code (src/pta/cage/actions.py). Unknown keys are rejected.
+
+# production (the default) requires an authorization with reference and end date, and a
+# scan window, and caps nmap timing at -T3. lab is for the bundled practice lab only.
+environment: production
+
+# Networks the simulator may touch. Private (RFC1918) IPv4 only, no wider than /16.
+scope:
+  - 10.66.2.8/29        # the bundled practice lab's targets (see config/lab.yaml)
+
+# Addresses or CIDRs inside the scope that are never touched: the gateway, critical servers,
+# the Dolos host itself. Ping sweeps skip them (nmap --exclude); the cage refuses them.
+exclude:
+  - 10.66.2.12
+
+# After the nmap scan (ping sweep, port scan, versions): wait for `dolos approve` before the
+# follow-up steps (true), or go straight on (false).
+approve_followups: true
+
+# Who confirmed that Dolos may scan this scope, under which engagement or change, and for
+# which period (at most 366 days). Written to the audit log of every run. The cage refuses
+# every action before `date` and after `valid_until`.
+authorization:
+  by: Jane Doe, CISO
+  date: 2026-12-20
+  reference: CHG-1234
+  valid_until: 2027-03-31
+  note: Quarterly recon simulation, SOC informed
+
+# When Dolos may act, in local time. An end before the start crosses midnight; "24:00" is
+# midnight. Outside the window the cage refuses every action and a running run stops.
+window:
+  days: [mon, tue, wed, thu, fri]
+  start: "19:00"
+  end: "23:00"
+  timezone: Europe/Amsterdam
+
+# Days to keep run output (audit log, results, reports, sensor logs); `dolos purge`
+# deletes older files. They contain host and account names, which can be personal data.
+retention_days: 90
+
+# Every report shows the network segments Dolos could see from here. traceroute: true also
+# traces the route to the hosts found, so the routers between segments show; they answer the
+# probes and may log them. Off unless the engagement agrees.
+segments:
+  traceroute: false
+
+# The report lists possible attack paths: analysis of the findings, nothing is tested.
+# false leaves them out, for example when the report goes to a wider audience.
+attack_paths: true
+
+# Fix the seed to replay the exact same run; leave empty for a fresh variation every time.
+seed: 42
+
+# Hard stop for a run, in seconds (the approval wait counts too).
+max_duration_s: 600
+
+# Hash-chained log of every proposed action (allowed or denied).
+audit_path: out/audit.jsonl
+
+# Where normalized telemetry goes: none | kusto (local emulator) | sentinel
+sink: kusto

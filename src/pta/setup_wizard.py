@@ -1,0 +1,430 @@
+"""`dolos init`: write config/scope.yaml for your own network.
+
+It looks at this host's interfaces (`ip -j`), proposes the subnet of the default route as the
+scope, keeps this host and the default gateway out of reach, asks for more exclusions and an
+explicit confirmation that you are authorized to scan, then validates and writes the config.
+Interface detection runs only here, never as a cage action.
+
+Everything can be given as flags too (`--yes` for no questions), for scripted installs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import ipaddress
+import json
+import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from pta import models
+from pta.cage.scope import MAX_SCOPE_PREFIX, ScopeError, format_network, parse_exclusion
+from pta.config import LlmSettings, RunConfig, load_config
+
+# Interfaces that belong to containers or VMs on this host, not to the network to test.
+VIRTUAL_PREFIXES = ("lo", "docker", "br-", "veth", "virbr", "cni", "flannel", "tailscale", "wg")
+
+
+@dataclass
+class Interface:
+    name: str
+    addresses: list[ipaddress.IPv4Interface] = field(default_factory=list)
+
+
+@dataclass
+class HostNetwork:
+    interfaces: list[Interface]
+    gateway: str | None = None
+    gateway_dev: str | None = None
+
+    def own_ips(self) -> list[str]:
+        return [str(a.ip) for i in self.interfaces for a in i.addresses]
+
+
+Run = Callable[[list[str]], str]
+
+
+def sensor_filter(net: HostNetwork, interface: str | None) -> str:
+    """The capture filter for Dolos's own sensor: only traffic to or from this host.
+
+    Dolos needs to see its own scans, nothing else. Without a filter, a sensor on a SPAN port
+    would log every user's connections, DNS queries and URLs: personal data Dolos has no
+    use for. The address is the one on the sensor's interface, or, for a mirror port without
+    an address, the one on the default route."""
+    by_name = {i.name: i for i in net.interfaces}
+    for name in (interface, net.gateway_dev):
+        iface = by_name.get(name or "")
+        if iface and iface.addresses:
+            ips = [str(a.ip) for a in iface.addresses]
+            break
+    else:
+        ips = net.own_ips()
+    if not ips:
+        raise ValueError("no address of this host found for the sensor filter")
+    return "ip and (" + " or ".join(f"host {ip}" for ip in ips) + ")"
+
+
+def _run_ip(argv: list[str]) -> str:
+    exe = shutil.which("ip")
+    if exe is None:
+        # Without it the wizard cannot see this host's own addresses and gateway, and so
+        # cannot keep them out of the scope. Stop rather than write a config without them.
+        raise SystemExit("cannot read this host's network interfaces: `ip` (iproute2) is "
+                         "missing; rebuild the image")
+    proc = subprocess.run(  # noqa: S603 - fixed argv
+        [exe, *argv[1:]], capture_output=True, text=True, check=False, timeout=10)
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def detect(run: Run = _run_ip) -> HostNetwork:
+    """This host's private IPv4 interfaces and its default gateway."""
+    interfaces = []
+    for entry in json.loads(run(["ip", "-j", "-4", "addr", "show"]) or "[]"):
+        name = entry.get("ifname", "")
+        if name.startswith(VIRTUAL_PREFIXES):
+            continue
+        iface = Interface(name)
+        for info in entry.get("addr_info", []):
+            if info.get("family") != "inet":
+                continue
+            addr = ipaddress.IPv4Interface(f"{info['local']}/{info['prefixlen']}")
+            if addr.ip.is_private and not addr.ip.is_loopback and not addr.ip.is_link_local:
+                iface.addresses.append(addr)
+        if iface.addresses:
+            interfaces.append(iface)
+    routes = json.loads(run(["ip", "-j", "-4", "route", "show", "default"]) or "[]")
+    gateway = routes[0].get("gateway") if routes else None
+    gateway_dev = routes[0].get("dev") if routes else None
+    return HostNetwork(interfaces, gateway, gateway_dev)
+
+
+def propose_scope(net: HostNetwork) -> tuple[list[str], str | None]:
+    """The subnet of the default-route interface (or the first one); narrowed to the /24
+    around this host when the subnet is wider than Dolos allows. Returns (scope, interface)."""
+    ifaces = sorted(net.interfaces, key=lambda i: i.name != net.gateway_dev)
+    if not ifaces:
+        return [], None
+    addr = ifaces[0].addresses[0]
+    network = addr.network
+    if network.prefixlen < MAX_SCOPE_PREFIX:
+        network = ipaddress.IPv4Network(f"{addr.ip}/24", strict=False)
+    return [str(network)], ifaces[0].name
+
+
+def propose_exclude(net: HostNetwork, scope: list[str]) -> list[str]:
+    """This host's own addresses and the gateway, where they fall inside the scope."""
+    nets = [ipaddress.IPv4Network(s) for s in scope]
+    out = []
+    for ip in [*net.own_ips(), *([net.gateway] if net.gateway else [])]:
+        if any(ipaddress.IPv4Address(ip) in n for n in nets) and ip not in out:
+            out.append(ip)
+    return out
+
+
+def count_targets(scope: list[str], exclude: list[str]) -> int:
+    """Addresses Dolos may touch: usable hosts in the scope minus the exclusions."""
+    excluded = [parse_exclusion(e) for e in exclude]
+    return sum(
+        1
+        for s in scope
+        for host in ipaddress.IPv4Network(s).hosts()
+        if not any(host in ex for ex in excluded)
+    )
+
+
+def render(cfg: RunConfig, interface: str | None) -> str:
+    auth = cfg.authorization
+    if auth is None:
+        raise ValueError("a config written by `dolos init` always records the authorization")
+    lines = [
+        "# Dolos run configuration for your own network, written by `dolos init`.",
+        "# This file can only say WHERE Dolos may look, never WHAT it may do: the actions are",
+        "# fixed in code. Unknown keys are rejected. Re-run `dolos init` or edit by hand.",
+        "",
+        "# Networks Dolos may touch. Private IPv4 only, no wider than /16.",
+        "scope:",
+        *[f"  - {s}" for s in cfg.scope],
+        "",
+        "# Never touched: this host, the gateway, and anything else you named.",
+        "exclude:" + ("" if cfg.exclude else " []"),
+        *[f"  - {e}" for e in cfg.exclude],
+        "",
+        "# After the nmap scan: wait for `dolos approve` (true) or go straight on (false).",
+        f"approve_followups: {'true' if cfg.approve_followups else 'false'}",
+        "",
+        "# Who drives the run: scripted (no AI), or llm (a local model via Ollama; nothing",
+        "# leaves this host). Another model: ./dolos model",
+        f"planner: {cfg.planner}",
+        "llm:",
+        f"  model: {cfg.llm.model}",
+        f"  max_steps: {cfg.llm.max_steps}",
+        "",
+        "# production: authorization period, scan window and nmap timing up to -T3 enforced.",
+        f"environment: {cfg.environment}",
+        "",
+        "# Who confirmed that Dolos may scan this scope, under which engagement or change, and",
+        "# until when. Written to the audit log of every run; the cage refuses every action",
+        "# outside this period.",
+        "authorization:",
+        f"  by: {json.dumps(auth.by)}",
+        f"  date: {auth.date.isoformat()}",
+        f"  reference: {json.dumps(auth.reference)}",
+        *([f"  valid_until: {auth.valid_until.isoformat()}"] if auth.valid_until else []),
+        f"  note: {json.dumps(auth.note)}",
+        "",
+        "# When Dolos may act, in local time. Outside it the cage refuses every action and a",
+        "# running run stops. An end before the start crosses midnight; \"24:00\" is midnight.",
+        *(["window:",
+           f"  days: [{', '.join(cfg.window.days)}]",
+           f"  start: \"{cfg.window.start}\"",
+           f"  end: \"{cfg.window.end}\"",
+           f"  timezone: {cfg.window.timezone}"] if cfg.window else []),
+        "",
+        "# Every report shows the network segments Dolos could see from here. traceroute:",
+        "# true also traces the route to the hosts found, so the routers between segments",
+        "# show; they answer the probes and may log them. Off unless agreed.",
+        "segments:",
+        f"  traceroute: {'true' if cfg.segments.traceroute else 'false'}",
+        "",
+        "# The report lists possible attack paths: analysis of the findings, nothing is tested.",
+        "# false leaves them out, for example when the report goes to a wider audience.",
+        f"attack_paths: {'true' if cfg.attack_paths else 'false'}",
+        "",
+        "# Days to keep run output (it holds host and account names): ./dolos purge",
+        f"retention_days: {cfg.retention_days}",
+        "",
+        "# Hard stop for a run, in seconds (approval wait included).",
+        f"max_duration_s: {cfg.max_duration_s}",
+        "",
+        "# Empty: a fresh variation every run. A number replays the same run.",
+        "seed:" + (f" {cfg.seed}" if cfg.seed is not None else ""),
+        "",
+        "audit_path: out/audit.jsonl",
+        "# kusto: after a run, load Dolos's own Zeek telemetry into the local Kusto emulator",
+        "# and write the detection report to out/report.md.",
+        f"sink: {cfg.sink}",
+    ]
+    if interface:
+        lines += ["", f"# Zeek listens on: {interface} (see config/sensor.env)"]
+    return "\n".join(lines) + "\n"
+
+
+# --- interaction --------------------------------------------------------------------
+
+
+Ask = Callable[[str], str]
+
+
+def _ask(ask: Ask, question: str, default: str = "") -> str:
+    shown = f" [{default}]" if default else ""
+    answer = ask(f"{question}{shown}: ").strip()
+    return answer or default
+
+
+def _split(text: str) -> list[str]:
+    return [x for x in text.replace(",", " ").split() if x]
+
+
+def _yes(text: str) -> bool:
+    return text.strip().lower() in {"y", "yes", "j", "ja"}
+
+
+def ask_model(ask: Ask, current: str | None = None) -> str:
+    """Show the models next to what this machine has, and let the operator pick."""
+    machine = models.detect_machine()
+    print("\n" + models.menu(machine))
+    while True:
+        answer = _ask(ask, "Which model? (number or name)",
+                      current or models.recommend(machine).name)
+        try:
+            name = LlmSettings(model=models.resolve(answer)).model
+        except ValueError as exc:   # pydantic's ValidationError is a ValueError
+            errors = exc.errors() if isinstance(exc, ValidationError) else []
+            print(f"  {errors[0]['msg'] if errors else exc}")
+            continue
+        for warning in models.warnings(name, machine):
+            print(f"  note: {warning}")
+        return name
+
+
+# Office hours by default: the point of a run is to see whether the SOC notices it, so run it
+# while the SOC is there to notice.
+DEFAULT_WINDOW = "mon-fri 09:00-17:00"
+DEFAULT_TIMEZONE = "Europe/Amsterdam"
+DEFAULT_VALID_DAYS = 30
+
+
+def parse_window(text: str, timezone: str = DEFAULT_TIMEZONE) -> dict:
+    """'mon-fri 09:00-17:00' or 'mon,wed,sat 19:00-07:00' -> the config's window mapping."""
+    from pta.cage.policy import WEEKDAYS
+
+    try:
+        days_part, hours = text.lower().split()
+        start, end = hours.split("-")
+    except ValueError as exc:
+        raise ValueError(f"window {text!r}: expected e.g. 'mon-fri 09:00-17:00'") from exc
+    days: list[str] = []
+    for part in days_part.split(","):
+        if "-" in part:
+            first, last = part.split("-")
+            if first not in WEEKDAYS or last not in WEEKDAYS:
+                raise ValueError(f"window {text!r}: unknown day in {part!r}")
+            i, j = WEEKDAYS.index(first), WEEKDAYS.index(last)
+            days += [WEEKDAYS[(i + k) % 7] for k in range((j - i) % 7 + 1)]
+        else:
+            if part not in WEEKDAYS:
+                raise ValueError(f"window {text!r}: unknown day {part!r}")
+            days.append(part)
+    return {"days": [d for d in WEEKDAYS if d in days], "start": start, "end": end,
+            "timezone": timezone}
+
+
+def _default_duration(planner: str, model: str) -> int:
+    """A model thinks per step (a lab run took qwen3.5:4b over 30 minutes on a CPU); give it
+    the longest run Dolos allows."""
+    return 3600 if planner == "llm" else 1800
+
+
+def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) -> tuple[
+        RunConfig, str | None]:
+    """Combine flags, detection and answers into a validated config."""
+    proposed_scope, proposed_iface = propose_scope(net)
+    scope = args.scope or proposed_scope
+    interface = args.interface or proposed_iface
+
+    if ask:
+        if net.interfaces:
+            print("This host:")
+            for i in net.interfaces:
+                print(f"  {i.name:<10} {', '.join(str(a) for a in i.addresses)}")
+            print(f"  gateway    {net.gateway or 'none found'}\n")
+        else:
+            print("Could not detect this host's network (no `ip` command?). Enter it by hand.\n")
+        scope = _split(_ask(ask, "Networks to scan (CIDR, space separated)", " ".join(scope)))
+
+    if not scope:
+        raise SystemExit("no scope: give --scope 192.168.1.0/24")
+
+    exclude = list(args.exclude or [])
+    for ip in propose_exclude(net, scope):
+        if ip not in exclude:
+            exclude.append(ip)
+    if ask:
+        print(f"Kept out of reach automatically: {', '.join(exclude) or 'nothing'}"
+              "  (this host and the gateway)")
+        more = _split(_ask(ask, "Other addresses or CIDRs to never touch (critical servers)"))
+        exclude += [m for m in more if m not in exclude]
+        approve_followups = not _ask(ask, "Wait for your approval after the nmap scan? (Y/n)",
+                                     "y").lower().startswith("n")
+        planner = "llm" if _ask(
+            ask, "Who drives the run: scripted (no AI) or a local LLM agent? (scripted/llm)",
+            args.planner).lower().startswith("l") else "scripted"
+        llm_model = args.llm_model or models.DEFAULT
+        if planner == "llm":
+            llm_model = ask_model(ask, args.llm_model)
+        max_duration = int(_ask(ask, "Maximum run time in seconds",
+                                str(args.max_duration or _default_duration(planner, llm_model))))
+        interface = _ask(ask, "Interface for the Zeek sensor", interface or "")
+        traceroute = _yes(_ask(
+            ask, "Trace the route to the hosts found, to show the network segments in between?"
+            " Routers on the way answer, and may log it (yes/no)",
+            "yes" if args.traceroute else "no"))
+        print("\nDolos scans and probes the networks above (read-only). Only do this on "
+              "networks you are authorized to test.")
+        if not _yes(_ask(ask, "Are you authorized to test these networks? (yes/no)")):
+            raise SystemExit("not authorized: nothing written")
+        by = _ask(ask, "Your name (recorded as the person who authorized the scan)",
+                  args.authorized_by or "")
+        reference = ""
+        while not reference:
+            reference = _ask(ask, "Reference of the engagement letter or change ticket",
+                             args.reference or "")
+        valid_until = dt.date.fromisoformat(_ask(
+            ask, "Authorization valid until (YYYY-MM-DD)",
+            args.valid_until or (dt.date.today()
+                                 + dt.timedelta(days=DEFAULT_VALID_DAYS)).isoformat()))
+        window = parse_window(_ask(ask, "Scan window (days and local hours)",
+                                   args.window or DEFAULT_WINDOW),
+                              _ask(ask, "Time zone", args.timezone or DEFAULT_TIMEZONE))
+        note = _ask(ask, "Note (SOC informed, contact, ...)", args.note or "")
+    else:
+        if not args.authorized_by or not args.reference:
+            raise SystemExit("--yes needs --authorized-by NAME and --reference TICKET: "
+                             "confirm you are authorized, and under which engagement")
+        reference = args.reference
+        valid_until = (dt.date.fromisoformat(args.valid_until) if args.valid_until
+                       else dt.date.today() + dt.timedelta(days=DEFAULT_VALID_DAYS))
+        window = parse_window(args.window or DEFAULT_WINDOW, args.timezone or DEFAULT_TIMEZONE)
+        approve_followups = not args.no_approve
+        traceroute = bool(args.traceroute)
+        planner = args.planner
+        llm_model = args.llm_model or models.DEFAULT
+        max_duration = args.max_duration or _default_duration(planner, llm_model)
+        by, note = args.authorized_by, args.note or ""
+
+    cfg = RunConfig.model_validate({
+        "scope": scope,
+        "exclude": [format_network(parse_exclusion(e)) for e in exclude],
+        "approve_followups": approve_followups,
+        "planner": planner,
+        "llm": {"model": llm_model},
+        "authorization": {"by": by, "date": dt.date.today(), "reference": reference,
+                          "valid_until": valid_until, "note": note},
+        "window": window,
+        "segments": {"traceroute": traceroute},
+        "max_duration_s": max_duration,
+        "seed": None,
+        "audit_path": "out/audit.jsonl",
+        "sink": "kusto",
+    })
+    return cfg, interface or None
+
+
+def main(args: argparse.Namespace, ask: Ask | None = input, run: Run = _run_ip) -> int:
+    net = detect(run)
+    try:
+        cfg, interface = build_config(args, net, None if args.yes else ask)
+    except (ValidationError, ScopeError, ValueError) as exc:
+        print(f"invalid configuration:\n{exc}")
+        return 2
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render(cfg, interface), encoding="utf-8")
+    print(f"\nwrote {out}")
+    if interface:
+        env = Path(args.sensor_env)
+        capture = sensor_filter(net, interface)
+        env.write_text(f"ZEEK_INTERFACE={interface}\nZEEK_FILTER={capture}\n", encoding="utf-8")
+        print(f"wrote {env} (Zeek listens on {interface}, only for {capture})")
+    print(f"scope {', '.join(cfg.scope)}: up to {count_targets(cfg.scope, cfg.exclude)} "
+          f"addresses; excluded {', '.join(cfg.exclude) or 'nothing'}")
+    print("next: `dolos start`")
+    return 0
+
+
+def model_main(args: argparse.Namespace, ask: Ask | None = input) -> int:
+    """`dolos model [NAME]`: choose another local model for an existing config."""
+    path = Path(args.config)
+    try:
+        cfg = load_config(str(path))
+        name = models.resolve(args.name) if args.name else ask_model(ask, cfg.llm.model)
+        models.set_model(path, name)
+    except FileNotFoundError:
+        print(f"no config at {path}: run `dolos init` first")
+        return 2
+    except ValueError as exc:
+        print(f"not changed: {exc}")
+        return 2
+    print(f"{path}: llm.model is now {name}")
+    if cfg.planner != "llm":
+        print("the config's planner is still scripted: use `dolos start --planner llm`, or set "
+              "`planner: llm`")
+    if cfg.max_duration_s < _default_duration("llm", name):
+        print(f"a larger model may need more time than max_duration_s: {cfg.max_duration_s} "
+              "(at most 3600)")
+    return 0

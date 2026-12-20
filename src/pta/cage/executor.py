@@ -1,0 +1,301 @@
+"""The execution layer: the only path from a planner's proposal to a running process.
+
+A planner (scripted now, an LLM later) may propose anything. The executor accepts a proposal
+only if: the action exists in the registry, its parameters validate against the action's
+strict schema, every target is inside scope, and every argv starts with an allowed binary.
+Anything else is refused *before* a process starts, and the refusal is audited.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import ValidationError
+
+from pta.cage.actions import ALLOWED_BINARIES, REGISTRY, registry_fingerprint
+from pta.cage.audit import AuditLog
+from pta.cage.policy import Policy
+from pta.cage.scope import Scope, ScopeError
+
+
+@dataclass
+class ProcResult:
+    argv: list[str]
+    returncode: int
+    stdout: str
+    stderr: str
+    duration_s: float
+
+
+@dataclass
+class Outcome:
+    action: str
+    allowed: bool
+    reason: str = ""
+    results: list[ProcResult] = field(default_factory=list)
+    fragile_hosts: list[str] = field(default_factory=list)   # excluded by the policy just now
+
+
+Runner = Callable[[list[str], float], ProcResult]
+
+
+def local_source_ips(networks: list[ipaddress.IPv4Network]) -> list[str]:
+    """The address this host sends from towards each scope network: the IP a sensor or a
+    SIEM sees as the source of the run, and the key for finding its alerts in Sentinel.
+
+    A UDP socket that is connected but never sent on asks the kernel for the route without a
+    single packet leaving the machine.
+    """
+    found: list[str] = []
+    for net in networks:
+        probe = str(net.network_address + 1) if net.num_addresses > 1 else str(net.network_address)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect((probe, 9))
+                ip = sock.getsockname()[0]
+        except OSError:
+            continue
+        if ip not in found and ip != "0.0.0.0":  # noqa: S104 - a value compared, not bound
+            found.append(ip)
+    return found
+
+
+def subprocess_runner(argv: list[str], timeout_s: float) -> ProcResult:
+    exe = shutil.which(argv[0])
+    if exe is None:
+        raise FileNotFoundError(f"{argv[0]} is not installed")
+    start = time.monotonic()
+    try:
+        proc = subprocess.run(  # noqa: S603 - argv list from validated models, never a shell
+            [exe, *argv[1:]],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            shell=False,
+            check=False,
+        )
+        return ProcResult(argv, proc.returncode, proc.stdout, proc.stderr,
+                          time.monotonic() - start)
+    except subprocess.TimeoutExpired as exc:
+        return ProcResult(argv, -1, exc.stdout or "", f"timeout after {timeout_s}s",
+                          time.monotonic() - start)
+
+
+def interruptible_runner(argv: list[str], timeout_s: float) -> ProcResult:
+    """Like subprocess_runner, but the tool runs in its own process group.
+
+    If anything interrupts the wait (an operator's stop arrives as an exception from the
+    signal handler), the whole group is killed before the exception travels on, so no nmap
+    keeps scanning after Dolos was told to stop.
+    """
+    exe = shutil.which(argv[0])
+    if exe is None:
+        raise FileNotFoundError(f"{argv[0]} is not installed")
+    start = time.monotonic()
+    proc = subprocess.Popen(  # noqa: S603 - argv list from validated models, never a shell
+        [exe, *argv[1:]],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        shell=False,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        return ProcResult(argv, proc.returncode, out, err, time.monotonic() - start)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        out, _ = proc.communicate()
+        return ProcResult(argv, -1, out or "", f"timeout after {timeout_s}s",
+                          time.monotonic() - start)
+    except BaseException:
+        _kill_group(proc)
+        raise
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+class CageExecutor:
+    def __init__(
+        self,
+        scope: Scope,
+        audit: AuditLog,
+        runner: Runner = subprocess_runner,
+        timeout_s: float = 300.0,
+        sleep: Callable[[float], None] = time.sleep,
+        source_ips: Callable[[list[ipaddress.IPv4Network]], list[str]] = local_source_ips,
+        policy: Policy | None = None,
+    ):
+        self.scope = scope
+        self.policy = policy or Policy()
+        self.fragile: dict[str, list[int]] = {}
+        self.audit = audit
+        self.runner = runner
+        self.timeout_s = timeout_s
+        self.sleep = sleep
+        self.source_ips = source_ips
+        self.fingerprint = registry_fingerprint()
+
+    def exclude_hosts(self, hosts: list[str]) -> None:
+        """Narrow the scope for the rest of the run (hosts the operator skipped): from now
+        on the cage refuses them like any other exclusion. It can only ever shrink."""
+        if hosts:
+            self.scope = Scope([str(n) for n in self.scope.networks],
+                               [str(n) for n in self.scope.excluded] + list(hosts))
+
+    def start_run(self, **meta: Any) -> None:
+        self.audit.record(
+            "run_start",
+            registry_sha256=self.fingerprint,
+            scope=[str(n) for n in self.scope.networks],
+            exclude=[str(n) for n in self.scope.excluded],
+            source_ips=self.source_ips(list(self.scope.networks)),
+            policy=self._policy_record(),
+            **meta,
+        )
+
+    def _policy_record(self) -> dict[str, Any]:
+        p = self.policy
+        return {
+            "environment": p.environment,
+            "max_timing": p.max_timing,
+            **({"valid_from": p.valid_from.isoformat()} if p.valid_from else {}),
+            **({"valid_until": p.valid_until.isoformat()} if p.valid_until else {}),
+            **({"window": p.window.describe()} if p.window else {}),
+            "traceroute": p.traceroute,
+            "fragile_ports": sorted(p.fragile_ports),
+        }
+
+    def end_run(self, **meta: Any) -> None:
+        self.audit.record("run_end", **meta)
+
+    def _deny(self, action: str, params: Any, reason: str, note: str | None,
+              thought: str | None = None) -> Outcome:
+        self.audit.record("action", action=action, params=params, allowed=False, reason=reason,
+                          **({"planner_note": note} if note else {}),
+                          **({"thought": thought} if thought else {}))
+        return Outcome(action=action, allowed=False, reason=reason)
+
+    def execute(
+        self, action: str, params: Mapping[str, Any], note: str | None = None,
+        thought: str | None = None,
+    ) -> Outcome:
+        """Run one proposal if the cage allows it.
+
+        `note` is the planner's reason for the step; `thought` is an LLM agent's own reasoning
+        for it. Both are written to the audit log and never used to build a command line.
+        """
+        raw_params = dict(params) if isinstance(params, Mapping) else repr(params)
+        note = str(note)[:500] if note else None
+        thought = str(thought)[:500] if thought else None
+
+        spec = REGISTRY.get(action) if isinstance(action, str) else None
+        if spec is None:
+            return self._deny(str(action), raw_params, "unknown action", note, thought)
+
+        try:
+            model = spec.params.model_validate(raw_params)
+        except ValidationError as exc:
+            errors = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+            return self._deny(action, raw_params, f"invalid parameters: {errors}", note, thought)
+
+        blocked = self.policy.blocked()
+        if blocked:
+            return self._deny(action, raw_params, f"policy: {blocked}", note, thought)
+
+        if getattr(model, "traceroute", False) and not self.policy.traceroute:
+            return self._deny(action, raw_params,
+                              "policy: traceroute is off in this configuration", note, thought)
+
+        try:
+            for target in model.scope_targets():
+                self.scope.check(target, model.scope_skips())
+        except ScopeError as exc:
+            return self._deny(action, raw_params, f"scope: {exc}", note, thought)
+
+        capped: dict[str, list[int]] = {}
+        timing = getattr(model, "timing", None)
+        if isinstance(timing, int) and timing > self.policy.max_timing:
+            model = model.model_copy(update={"timing": self.policy.max_timing})
+            capped["timing"] = [timing, self.policy.max_timing]
+
+        argvs = spec.build(model)
+        for argv in argvs:
+            if not argv or argv[0] not in ALLOWED_BINARIES:
+                return self._deny(action, raw_params, f"binary not allowed: {argv[:1]}",
+                                  note, thought)
+
+        outcome = Outcome(action=action, allowed=True)
+        interrupted = False
+        try:
+            for i, argv in enumerate(argvs):
+                if i and spec.pacing_s:
+                    self.sleep(spec.pacing_s)
+                try:
+                    res = self.runner(argv, self.timeout_s)
+                except FileNotFoundError as exc:
+                    res = ProcResult(argv, 127, "", str(exc), 0.0)
+                outcome.results.append(res)
+        except BaseException:
+            # Stopped mid-action (operator stop, Ctrl-C): the part that ran is still audited.
+            interrupted = True
+            raise
+        finally:
+            self.audit.record(
+                "action",
+                action=action,
+                params=model.model_dump(),
+                allowed=True,
+                mitre=list(spec.mitre),
+                targets=model.scope_targets(),
+                **({"planner_note": note} if note else {}),
+                **({"thought": thought} if thought else {}),
+                **({"interrupted": True} if interrupted else {}),
+                **({"capped": capped} if capped else {}),
+                invocations=[
+                    {"argv": r.argv, "returncode": r.returncode,
+                     "duration_s": round(r.duration_s, 3)}
+                    for r in outcome.results
+                ],
+            )
+        self._guard_fragile(outcome)
+        return outcome
+
+    def _in_scope(self, ip: str) -> bool:
+        try:
+            self.scope.check_host(ip)
+        except ScopeError:
+            return False
+        return True
+
+    def _guard_fragile(self, outcome: Outcome) -> None:
+        """A host that showed a printer or industrial-control port gets nothing more."""
+        new: dict[str, list[int]] = {}
+        for res in outcome.results:
+            for ip, ports in self.policy.fragile_in(res.stdout or "").items():
+                if ip not in self.fragile and self._in_scope(ip):
+                    new[ip] = sorted(set(new.get(ip, []) + ports))
+        if not new:
+            return
+        self.fragile.update(new)
+        self.exclude_hosts(sorted(new))
+        outcome.fragile_hosts = sorted(new)
+        for ip, ports in sorted(new.items()):
+            self.audit.record("fragile_host", ip=ip, ports=ports,
+                              kinds=[self.policy.fragile_ports[p] for p in ports],
+                              reason="fragile device: excluded for the rest of the run")

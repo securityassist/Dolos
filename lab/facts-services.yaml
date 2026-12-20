@@ -1,0 +1,19 @@
+# What the services scenario holds (profile services, config/lab-services.yaml) that a
+# read-only agent without credentials can find. `pta eval-agent --facts lab/facts-services.yaml`
+# scores runs against it. There is no domain controller here: the domain, branch.lab, is
+# named by the mail server's greeting and the DNS server holds its zone.
+domain: branch.lab
+domain_controller: null
+hosts:
+  10.66.2.25: {ports: [80], wordpress: [contact-form-7, wordfence, twentytwelve]}
+  10.66.2.26: {ports: [25]}
+  10.66.2.27: {ports: [111, 2049], shares: [/srv/backup]}
+  10.66.2.28:
+    ports: [53]
+    udp: [53, 161]
+    snmp: true
+    zone: [branch.lab, blog.branch.lab, mail.branch.lab, files.branch.lab, ns1.branch.lab,
+           intranet.branch.lab, vpn.branch.lab, backup.branch.lab]
+# WordPress authors (/?author=N) and the addresses the mail server accepts from the bundled
+# mail list. Matched case-insensitively.
+users: [admin, editor, j.smith, postmaster, root, info, support, helpdesk, abuse, guest, operator]

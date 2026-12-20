@@ -1,0 +1,28 @@
+title: Dolos - LDAP RootDSE read over TCP (domain controller reconnaissance)
+id: 5fe9610c-9db6-4605-a393-b865b0874697
+status: experimental
+description: A base-scope LDAP search of the empty base object (the RootDSE), which names the
+  directory's domain. Recon tools read it over TCP; Windows clients locate a DC with a UDP
+  LDAP ping instead. Needs Zeek's LDAP analyzer (the ldap_search log).
+  Sigma version of the Dolos Sentinel rule ldap_anonymous_rootdse.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/ldap_anonymous_rootdse.yaml
+related:
+  - id: edf27909-2b02-43ab-b3ae-6fd1bdae6cfc
+    type: derived
+logsource:
+  product: zeek
+  service: ldap_search
+detection:
+  selection:
+    scope: base
+    base_object: null    # Zeek leaves it out when empty
+  condition: selection
+falsepositives:
+  - Management tools and some Linux LDAP clients; list them as known clients
+tags:
+  - attack.discovery
+  - attack.t1018
+level: low

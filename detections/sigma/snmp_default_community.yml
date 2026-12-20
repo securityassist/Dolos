@@ -1,0 +1,30 @@
+title: Dolos - SNMP read with a default community
+id: 95e96334-f351-4c2e-b551-069ed07775a1
+status: experimental
+description: An SNMP agent answered requests sent with a default community ("public" or
+  "private"), handing its system description, interfaces and addresses to anyone on the
+  network. Needs Zeek's SNMP analyzer (snmp.log, on by default).
+  Sigma version of the Dolos Sentinel rule snmp_default_community.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/snmp_default_community.yaml
+related:
+  - id: de6aaaf7-ad22-42d5-99b3-392ace67748e
+    type: derived
+logsource:
+  product: zeek
+  service: snmp
+detection:
+  selection:
+    community:
+      - public
+      - private
+    get_responses|gte: 1
+  condition: selection
+falsepositives:
+  - Monitoring servers still on a default community; list them, and move them off it
+tags:
+  - attack.collection
+  - attack.t1602.001
+level: medium

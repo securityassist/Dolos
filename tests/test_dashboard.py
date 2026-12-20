@@ -1,0 +1,156 @@
+"""The local web dashboard: its guards, its API, and that it never renders HTML from data."""
+
+import http.client
+import json
+import re
+import threading
+from pathlib import Path
+
+import pytest
+
+from pta import control
+from pta.dashboard import make_server
+
+TOKEN = "test-token-123"
+STATIC = Path("src/pta/dashboard/static")
+
+
+@pytest.fixture
+def dash(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # out/report.json etc. are relative paths
+    cfg = tmp_path / "scope.yaml"
+    cfg.write_text("environment: lab\nscope: [10.66.2.8/29]\nexclude: [10.66.2.12]\n"
+                   "authorization: {by: Jane Doe, date: 2026-12-18}\n")
+    server, dashboard = make_server(str(cfg), run_dir=str(tmp_path / "run"), port=0,
+                                    token=TOKEN)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1], dashboard
+    server.shutdown()
+    server.server_close()
+
+
+def call(port, method, path, body=None, headers=None, token=TOKEN, host=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    hdrs = {"Host": host or f"127.0.0.1:{port}"}
+    if token is not None:
+        hdrs["X-Dolos-Token"] = token
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        hdrs["Content-Type"] = "application/json"
+    hdrs.update(headers or {})
+    conn.request(method, path, body=data, headers=hdrs)
+    res = conn.getresponse()
+    raw = res.read()
+    conn.close()
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):   # a page, a stylesheet, an image
+        payload = raw.decode(errors="replace")
+    return res.status, payload, dict(res.getheaders())
+
+
+def test_the_page_is_served_with_a_strict_policy(dash):
+    port, _ = dash
+    status, body, headers = call(port, "GET", "/", token=None)
+    assert status == 200 and "Dolos dashboard" in body
+    csp = headers["Content-Security-Policy"]
+    assert "default-src 'none'" in csp and "script-src 'self'" in csp
+    assert headers["X-Frame-Options"] == "DENY" and headers["Referrer-Policy"] == "no-referrer"
+    for asset in ("/app.js", "/app.css", "/logo.png", "/mark.png"):
+        assert call(port, "GET", asset, token=None)[0] == 200
+
+
+def test_the_api_needs_the_token(dash):
+    port, _ = dash
+    assert call(port, "GET", "/api/state", token=None)[0] == 401
+    assert call(port, "GET", "/api/state", token="wrong")[0] == 401
+    assert call(port, "POST", "/api/stop", {}, token=None)[0] == 401
+    status, body, _ = call(port, "GET", "/api/state")
+    assert status == 200
+    assert body["config"]["scope"] == ["10.66.2.8/29"]
+    assert body["config"]["authorization"]["by"] == "Jane Doe"
+    assert body["active"] is False
+
+
+def test_dns_rebinding_and_cross_site_requests_are_refused(dash):
+    port, _ = dash
+    assert call(port, "GET", "/", host="evil.example:80", token=None)[0] == 403
+    assert call(port, "GET", "/api/state", host=f"evil.example:{port}")[0] == 403
+    status, _, _ = call(port, "POST", "/api/stop", {},
+                        headers={"Origin": "https://evil.example"})
+    assert status == 403
+    status, _, _ = call(port, "POST", "/api/stop", {},
+                        headers={"Origin": f"http://localhost:{port}"})
+    assert status == 200
+
+
+def test_posts_must_be_json(dash):
+    port, _ = dash
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/api/stop", body="a=1", headers={
+        "Host": f"127.0.0.1:{port}", "X-Dolos-Token": TOKEN,
+        "Content-Type": "application/x-www-form-urlencoded"})
+    assert conn.getresponse().status == 415
+    conn.close()
+    assert call(port, "POST", "/api/start", ["not", "an", "object"])[0] == 400
+
+
+def test_start_approve_and_stop_go_through_control(dash, monkeypatch):
+    port, dashboard = dash
+    seen = {}
+
+    def fake_start(config, run_dir, run_args):
+        seen["start"] = run_args
+        return 4242
+
+    monkeypatch.setattr(control, "start", fake_start)
+    status, body, _ = call(port, "POST", "/api/start", {"seed": 7})
+    assert status == 200 and body == {"started": 4242}
+    assert seen["start"] == ["--speed", "1.0", "--seed", "7"]
+    status, _, _ = call(port, "POST", "/api/start", {"planner": "llm"})
+    assert status == 200 and seen["start"] == ["--speed", "1.0", "--planner", "llm"]
+    assert call(port, "POST", "/api/start", {"planner": "gpt-4"})[0] == 409
+    assert call(port, "POST", "/api/start", {"seed": "7; rm -rf /"})[0] == 409
+
+    # approve needs a run that waits; mimic one
+    monkeypatch.setattr(control, "is_alive", lambda pid: True)
+    dashboard.run_dir.update_state(status="awaiting_approval", pid=1)
+    status, body, _ = call(port, "POST", "/api/approve", {"skip_hosts": ["10.66.2.11"]})
+    assert status == 200
+    approval = json.loads(dashboard.run_dir.approve_file.read_text())
+    assert approval["skip_hosts"] == ["10.66.2.11"] and "dashboard" in approval["by"]
+    assert call(port, "POST", "/api/approve", {"skip_hosts": ["<script>"]})[0] == 409
+    assert call(port, "POST", "/api/approve", {"skip_hosts": "10.66.2.11"})[0] == 409
+
+
+def test_start_without_authorization_is_refused(tmp_path, monkeypatch):
+    cfg = tmp_path / "scope.yaml"
+    cfg.write_text("environment: lab\nscope: [10.66.2.8/29]\n")
+    with pytest.raises(control.ControlError, match="authorization"):
+        control.start_checked(str(cfg), control.RunDir(tmp_path / "run"))
+
+
+def test_binding_to_every_interface_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="0.0.0.0"):
+        make_server("x.yaml", bind="0.0.0.0", port=0)
+
+
+def test_the_page_never_renders_data_as_html():
+    js = "\n".join(line for line in (STATIC / "app.js").read_text().splitlines()
+                   if not line.lstrip().startswith("//"))   # code only, not the comments
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert sink not in js, sink
+    html = (STATIC / "index.html").read_text()
+    assert not re.search(r"<script>|\son[a-z]+=|https?://", html), "inline script or remote asset"
+
+
+def test_a_report_from_an_earlier_run_is_not_shown(dash):
+    port, dashboard = dash
+    Path("out").mkdir()
+    Path("out/report.json").write_text(json.dumps({"rules": [], "coverage": []}))
+    dashboard.run_dir.update_state(status="finished", started="2000-01-01T00:00:00Z")
+    assert call(port, "GET", "/api/state")[1]["report"]["path"] == "out/report.md"
+    dashboard.run_dir.update_state(status="running", started="2999-01-01T00:00:00Z")
+    assert call(port, "GET", "/api/state")[1]["report"] is None

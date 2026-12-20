@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: pytest -q
+
+  dependencies:
+    # The Python packages the image installs, from the hashed lockfile, against the PyPA
+    # advisory database. Fails on any known vulnerability.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit==2.10.1
+      - run: pip-audit --require-hashes --disable-pip -r requirements.lock
+
+  lab:
+    # `make demo` first, from nothing, the way a new user runs it. Then the smoke test on the
+    # running lab: every sensor sees each action, the cage refuses out-of-scope targets, the
+    # attacker cannot reach Kusto, and the expected detections fire.
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - run: make demo
+      - run: make lab-smoke
+      # The image that runs in your network: its software bill of materials, kept with the
+      # run, and a scan that fails on a critical vulnerability with a fix available.
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          image: pta-lab-attacker
+          format: cyclonedx-json
+          artifact-name: dolos-sbom.cdx.json
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
+        with:
+          image: pta-lab-attacker
+          severity-cutoff: critical
+          only-fixed: true
+          output-format: table
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          docker compose -f lab/docker-compose.yml logs
+          sudo tail -n 20 out/lab/*/*.log out/lab/web/access.json || true
+      - run: make lab-down
+        if: always()

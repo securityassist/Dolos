@@ -1,0 +1,23 @@
+Dec 16 19:03:07 ssh syslog.info syslogd started: BusyBox v1.36.1
+Dec 16 19:03:07 ssh auth.info sshd[1]: Server listening on 0.0.0.0 port 22.
+Dec 16 19:03:20 ssh auth.info sshd[61]: Connection from 10.66.2.100 port 54552 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[60]: Connection from 10.66.2.100 port 54544 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[60]: kex_exchange_identification: Connection closed by remote host
+Dec 16 19:03:20 ssh auth.info sshd[60]: Connection closed by 10.66.2.100 port 54544
+Dec 16 19:03:20 ssh auth.info sshd[61]: kex_exchange_identification: Connection closed by remote host
+Dec 16 19:03:20 ssh auth.info sshd[61]: Connection closed by 10.66.2.100 port 54552
+Dec 16 19:03:20 ssh auth.info sshd[62]: Connection from 10.66.2.100 port 54568 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.err sshd[62]: error: Protocol major versions differ: 2 vs. 1
+Dec 16 19:03:20 ssh auth.info sshd[62]: banner exchange: Connection from 10.66.2.100 port 54568: could not read protocol version
+Dec 16 19:03:20 ssh auth.info sshd[63]: Connection from 10.66.2.100 port 54572 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[63]: Unable to negotiate with 10.66.2.100 port 54572: no matching host key type found. Their offer: ssh-dss [preauth]
+Dec 16 19:03:20 ssh auth.info sshd[65]: Connection from 10.66.2.100 port 54582 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[65]: Unable to negotiate with 10.66.2.100 port 54582: no matching host key type found. Their offer: ssh-rsa [preauth]
+Dec 16 19:03:20 ssh auth.info sshd[67]: Connection from 10.66.2.100 port 54594 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[67]: Connection closed by 10.66.2.100 port 54594 [preauth]
+Dec 16 19:03:20 ssh auth.info sshd[69]: Connection from 10.66.2.100 port 54610 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[69]: Unable to negotiate with 10.66.2.100 port 54610: no matching host key type found. Their offer: ecdsa-sha2-nistp384 [preauth]
+Dec 16 19:03:20 ssh auth.info sshd[71]: Connection from 10.66.2.100 port 54620 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[71]: Unable to negotiate with 10.66.2.100 port 54620: no matching host key type found. Their offer: ecdsa-sha2-nistp521 [preauth]
+Dec 16 19:03:20 ssh auth.info sshd[73]: Connection from 10.66.2.100 port 54624 on 10.66.2.11 port 22 rdomain ""
+Dec 16 19:03:20 ssh auth.info sshd[73]: Connection closed by 10.66.2.100 port 54624 [preauth]

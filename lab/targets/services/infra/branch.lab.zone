@@ -1,0 +1,11 @@
+$TTL 3600
+@         IN SOA  ns1.branch.lab. hostmaster.branch.lab. ( 2026121901 3600 600 604800 300 )
+          IN NS   ns1.branch.lab.
+          IN MX   10 mail.branch.lab.
+ns1       IN A    10.66.2.28
+blog      IN A    10.66.2.25
+mail      IN A    10.66.2.26
+files     IN A    10.66.2.27
+intranet  IN A    10.66.2.40
+vpn       IN A    10.66.2.41
+backup    IN CNAME files

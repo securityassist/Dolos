@@ -1,0 +1,33 @@
+title: Dolos - Probe for sensitive files on a web server
+id: d4f6d13c-e550-4901-95ad-4bf502cfe269
+status: experimental
+description: A request for a file that should never be served (environment files, Git
+  metadata, server status pages, admin and backup paths). Recon tools ask for these first.
+  Sigma version of the Dolos Sentinel rule web_sensitive_file_probe.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/web_sensitive_file_probe.yaml
+related:
+  - id: f5d42c2d-0262-450d-bf5b-d5315d3f40c7
+    type: derived
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-uri-stem:
+      - /.env
+      - /.git/HEAD
+      - /.git/config
+      - /server-status
+      - /backup
+      - /wp-login.php
+      - /phpinfo.php
+      - /.DS_Store
+  condition: selection
+falsepositives:
+  - Vulnerability scanners run by your own team
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+level: medium

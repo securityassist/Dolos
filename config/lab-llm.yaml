@@ -1,0 +1,21 @@
+# The practice lab with the local LLM agent: a model served by Ollama inside the lab chooses
+# every step, the sweep included (make lab-llm-pull, then make lab-llm).
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.8/29
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-20
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: llm
+llm:
+  model: qwen3.5:4b
+  max_steps: 30
+seed: 42
+max_duration_s: 3600   # a CPU-only model needs time to think
+audit_path: out/audit.jsonl
+sink: none

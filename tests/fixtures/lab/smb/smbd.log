@@ -1,0 +1,23 @@
+[2026/12/16 19:03:07.648571,  0] ../../source3/smbd/server.c:1746(main)
+  smbd version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/16 19:03:07.693059,  1] ../../source3/passdb/pdb_tdb.c:540(tdbsam_open)
+  tdbsam_open: Converting version 0.0 database to version 4.0.
+[2026/12/16 19:03:07.693481,  1] ../../source3/passdb/pdb_tdb.c:305(tdbsam_convert_backup)
+  tdbsam_convert_backup: updated /var/lib/samba/private/passdb.tdb file.
+  {"timestamp": "2026-12-16T19:03:21.764908+0000", "type": "Authentication", "Authentication": {"version": {"major": 1, "minor": 3}, "eventId": 4625, "logonId": "0", "logonType": 3, "status": "NT_STATUS_NO_SUCH_USER", "localAddress": "ipv4:10.66.2.12:445", "remoteAddress": "ipv4:10.66.2.100:49464", "serviceDescription": "SMB2", "authDescription": null, "clientDomain": "WORKGROUP", "clientAccount": "root", "workstation": "ATTACKER", "becameAccount": null, "becameDomain": null, "becameSid": null, "mappedAccount": "root", "mappedDomain": "WORKGROUP", "netlogonComputer": null, "netlogonTrustAccount": null, "netlogonNegotiateFlags": "0x00000000", "netlogonSecureChannelType": 0, "netlogonTrustAccountSid": null, "passwordType": "No-Password", "clientPolicyAccessCheck": null, "serverPolicyAccessCheck": null, "duration": 3147}}
+[2026/12/16 19:03:21.793536,  0] ../../source3/rpc_server/rpc_host.c:2843(main)
+  samba-dcerpcd version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/16 19:03:21.824194,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 71
+[2026/12/16 19:03:21.836216,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 69
+[2026/12/16 19:03:21.849245,  1] ../../source3/rpc_server/rpc_host.c:1752(rpc_worker_exited)
+  rpc_worker_exited: No worker with PID 74
+[2026/12/16 19:03:21.878859,  0] ../../source3/rpc_server/rpc_worker.c:1127(rpc_worker_main)
+  rpcd_classic version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023
+[2026/12/16 19:03:21.908214,  0] ../../source3/rpc_server/rpc_worker.c:1127(rpc_worker_main)
+  rpcd_winreg version 4.19.9 started.
+  Copyright Andrew Tridgell and the Samba Team 1992-2023

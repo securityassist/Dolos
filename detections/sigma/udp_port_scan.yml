@@ -1,0 +1,46 @@
+title: Dolos - UDP packet to a host (UDP port scan building block)
+id: bd297f63-aa0b-4e41-ac80-c88ab16c445f
+name: dolos_udp_session
+status: experimental
+description: A UDP exchange with a host. On its own this is noise; the correlation below turns
+  many distinct UDP ports on one host into a UDP port scan.
+author: Security Assist
+date: 2026-12-20
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    proto: udp
+  condition: selection
+level: informational
+---
+title: Dolos - UDP port scan against a single host
+id: 35ac7492-3050-40ad-bddc-dc03ec7372fa
+status: experimental
+description: One source sent UDP to at least 5 distinct ports on the same host within 15
+  minutes. Clients use one or two UDP services of a server; probing a list of them is how a
+  scanner finds what a TCP scan cannot see. Monitoring systems may poll several.
+  Sigma version of the Dolos Sentinel rule udp_port_scan.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/udp_port_scan.yaml
+related:
+  - id: 1e7f22ae-cff9-4b0c-a86f-7fb76fb15b09
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_udp_session
+  group-by:
+    - id.orig_h
+    - id.resp_h
+  timespan: 15m
+  condition:
+    field: id.resp_p
+    gte: 5
+tags:
+  - attack.discovery
+  - attack.t1046
+level: medium

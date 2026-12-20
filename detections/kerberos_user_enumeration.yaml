@@ -1,0 +1,48 @@
+id: 07f56c9e-8a1b-48b7-992e-400efe232be1
+name: Dolos - Kerberos username enumeration (AS-REQ sweep)
+description: |
+  One source sent Kerberos AS-REQ authentication requests for many distinct principals in a
+  short time, most of them failing. Tools such as kerbrute send one AS-REQ per candidate name
+  without a password: a valid name is answered differently (pre-authentication required or key
+  expired) than an unknown one (principal unknown), so a burst of AS-REQs across many names is
+  username enumeration against the domain controller. A normal client authenticates as one
+  account, not dozens. Seen on the wire by Zeek's Kerberos analyzer, so no endpoint agent is
+  needed; Microsoft Defender for Identity raises the same signal.
+  Tune `MinPrincipals` to your environment.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimAuthenticationEventLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1087.002
+query: |
+  let MinPrincipals = 5;
+  _Im_Authentication()
+  | where LogonProtocol == "Kerberos"
+  // AS exchanges: from a network sensor (Zeek), or a DC's own events 4768/4771
+  | where EventSubType == "AS" or EventOriginalType in ("4768", "4771")
+  | summarize Principals = dcount(TargetUsername), Names = make_set(TargetUsername, 50),
+      Failures = countif(EventResult == "Failure"),
+      Errors = make_set(EventOriginalResultDetails, 10),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, TargetIpAddr
+  | where Principals >= MinPrincipals
+  | extend SpanMinutes = round(datetime_diff("second", LastSeen, FirstSeen) / 60.0, 1)
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: TargetIpAddr
+version: 1.0.0
+kind: Scheduled

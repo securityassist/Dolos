@@ -1,0 +1,8 @@
+.git
+.venv
+out
+**/__pycache__
+**/*.egg-info
+.pytest_cache
+.ruff_cache
+config/scope.yaml

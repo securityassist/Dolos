@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "purple-team-agent"
+version = "1.0.0"
+description = "Dolos (Purple Team Agent): read-only, AI-driven reconnaissance with matching Microsoft Sentinel detections. Fully local."
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "Security Assist" }]
+requires-python = ">=3.11"
+dependencies = [
+    "defusedxml>=0.7",
+    "pydantic>=2.6",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "pysigma>=2.5,<3", "pysigma-backend-splunk>=3.3,<4",
+       "pysigma-backend-kusto>=0.4,<1"]
+
+[project.scripts]
+pta = "pta.cli:main"
+dolos = "pta.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"pta.dashboard" = ["static/*"]
+"pta" = ["arsenal/wordlists/*.txt", "arsenal/users/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S603"]  # subprocess without shell is the whole point; argv is built from validated models
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S104", "S105", "S106", "S311"]  # asserts, seeded random, fake tokens and binds in tests

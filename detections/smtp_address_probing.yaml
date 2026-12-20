@@ -1,0 +1,43 @@
+id: 95ba7c11-31ba-4053-9a30-1697d2ecd724
+name: Dolos - Mail address probing (RCPT TO without a message)
+description: |
+  One mail transaction named at least 10 recipients and then sent no message. Address
+  enumeration tools (smtp-user-enum, nmap smtp-enum-users) do this: the server's answer to
+  each RCPT TO says whether that address exists. Real mail carries a message after its
+  recipients. Seen on the wire by Zeek's SMTP analyzer (smtp.log); VRFY and EXPN probes do
+  not show up there, so this catches the RCPT TO method.
+  Tune `MinRecipients` to your environment.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+relevantTechniques:
+  - T1589.002
+query: |
+  let MinRecipients = 10;
+  _Im_NetworkSession()
+  | where EventOriginalType == "smtp" and NetworkApplicationProtocol == "SMTP"
+  | where toint(AdditionalFields.SmtpRecipients) >= MinRecipients
+      and tobool(AdditionalFields.SmtpMessage) == false
+  | summarize Transactions = count(), Recipients = sum(toint(AdditionalFields.SmtpRecipients)),
+      MailFrom = make_set(tostring(AdditionalFields.SmtpMailFrom), 5),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

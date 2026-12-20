@@ -1,0 +1,36 @@
+id: dc0db4b6-49d0-4b5f-a87e-44eabd26a8e4
+name: Dolos - ICMP host discovery sweep
+description: |
+  One source sent ICMP echo requests (ping) to at least 3 distinct hosts. Reconnaissance tools
+  ping every address in a range to find live hosts before scanning them.
+  The threshold of 3 fits the practice lab, which has three targets. On a real network,
+  monitoring systems also ping many hosts: raise `MinHosts` (for example to 20) and exclude
+  your monitoring servers.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1018
+query: |
+  let MinHosts = 3;
+  _Im_NetworkSession()
+  | where NetworkProtocol == "ICMP" and NetworkIcmpType == "8"
+  | summarize Hosts = dcount(DstIpAddr), Targets = make_set(DstIpAddr, 100),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr
+  | where Hosts >= MinHosts
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+version: 1.0.0
+kind: Scheduled

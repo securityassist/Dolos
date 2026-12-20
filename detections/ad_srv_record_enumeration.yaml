@@ -1,0 +1,44 @@
+id: 2e17d2fd-1e91-47a1-a168-7fac4331d1d7
+name: Dolos - DNS SRV record enumeration of an Active Directory domain
+description: |
+  One source asked a DNS server for at least 8 distinct SRV records within the query period,
+  including domain controller locator records (_ldap, _kerberos, _gc, _kpasswd). A domain
+  member only looks up the locator records it needs to find a DC; a recon tool walks a list
+  of well-known service names (SIP, XMPP, autodiscover and the AD records) to map which
+  services the domain offers and where its domain controllers and global catalogs live.
+  Tune `MinSrvNames` if you run software that resolves many service records.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimDnsActivityLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1018
+query: |
+  let MinSrvNames = 8;
+  let MinLocatorNames = 2;
+  _Im_Dns()
+  | where DnsQueryTypeName == "SRV"
+  | extend Locator = DnsQuery matches regex @"^_(ldap|kerberos|gc|kpasswd)\._(tcp|udp)\."
+  | summarize SrvNames = dcount(DnsQuery), LocatorNames = dcountif(DnsQuery, Locator),
+      Queries = make_set(DnsQuery, 50), NotFound = countif(DnsResponseCodeName == "NXDOMAIN"),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+  | where SrvNames >= MinSrvNames and LocatorNames >= MinLocatorNames
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

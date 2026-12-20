@@ -1,0 +1,90 @@
+id: f0a850be-4f9f-41d5-8d73-902e7e93ddf8
+name: Dolos - AI-agent recon burst (several recon techniques from one source)
+description: |
+  One source used at least 3 different reconnaissance techniques within the query period:
+  host discovery, port scanning, web probing, SSH fingerprinting, SMB enumeration, or Active
+  Directory discovery (a RootDSE read or a burst of DNS SRV lookups).
+  Each signal alone can be noise; several of them from one address within minutes is how an
+  automated or AI-driven agent works through a network. `SpanMinutes` shows how fast it went.
+severity: High
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+      - ASimWebSessionLogs
+      - ASimDnsActivityLogs
+      - ASimAuthenticationEventLogs
+  - connectorId: Nginx
+    dataTypes:
+      - ASimWebSessionLogs
+  - connectorId: OpenSSH
+    dataTypes:
+      - ASimNetworkSessionLogs
+  - connectorId: Samba
+    dataTypes:
+      - ASimAuthenticationEventLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+  - Discovery
+relevantTechniques:
+  - T1595
+  - T1046
+  - T1018
+query: |
+  let MinTechniques = 3;
+  let PortScan = _Im_NetworkSession()
+      | where NetworkProtocol == "TCP" and EventResult == "Failure"
+          and EventResultDetails in ("Reset", "Timeout")
+      | summarize Ports = dcount(DstPortNumber), T = min(TimeGenerated) by SrcIpAddr, DstIpAddr
+      | where Ports >= 10
+      | project SrcIpAddr, T, Technique = "Port scan";
+  let Sweep = _Im_NetworkSession()
+      | where NetworkProtocol == "ICMP" and NetworkIcmpType == "8"
+      | summarize Hosts = dcount(DstIpAddr), T = min(TimeGenerated) by SrcIpAddr
+      | where Hosts >= 3
+      | project SrcIpAddr, T, Technique = "Host discovery";
+  let Web = _Im_WebSession()
+      | where EventResult == "Failure"
+      | summarize T = min(TimeGenerated) by SrcIpAddr
+      | project SrcIpAddr, T, Technique = "Web probing";
+  let Ssh = _Im_NetworkSession()
+      | where EventType == "EndpointNetworkSession" and NetworkApplicationProtocol == "SSH"
+          and EventResult == "Failure"
+      | summarize T = min(TimeGenerated) by SrcIpAddr
+      | project SrcIpAddr, T, Technique = "SSH fingerprinting";
+  let Smb = _Im_Authentication()
+      | where LogonProtocol startswith "SMB"
+      | summarize T = min(TimeGenerated) by SrcIpAddr
+      | project SrcIpAddr, T, Technique = "SMB enumeration";
+  let Ldap = _Im_NetworkSession()
+      | where EventOriginalType == "ldap_search" and tostring(AdditionalFields.LdapScope) == "base"
+      | summarize T = min(TimeGenerated) by SrcIpAddr
+      | project SrcIpAddr, T, Technique = "AD discovery";
+  let Srv = _Im_Dns()
+      | where DnsQueryTypeName == "SRV"
+      | summarize Names = dcount(DnsQuery), T = min(TimeGenerated) by SrcIpAddr
+      | where Names >= 5
+      | project SrcIpAddr, T, Technique = "AD discovery";
+  let Kerb = _Im_Authentication()
+      | where LogonProtocol == "Kerberos"
+          and (EventSubType == "AS" or EventOriginalType in ("4768", "4771"))
+      | summarize Principals = dcount(TargetUsername), T = min(TimeGenerated) by SrcIpAddr
+      | where Principals >= 5
+      | project SrcIpAddr, T, Technique = "AD user enumeration";
+  union PortScan, Sweep, Web, Ssh, Smb, Ldap, Srv, Kerb
+  | summarize Techniques = dcount(Technique), TechniqueList = make_set(Technique),
+      FirstSeen = min(T), LastSeen = max(T)
+      by SrcIpAddr
+  | extend SpanMinutes = round(datetime_diff("second", LastSeen, FirstSeen) / 60.0, 1)
+  | where Techniques >= MinTechniques
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+version: 1.0.0
+kind: Scheduled

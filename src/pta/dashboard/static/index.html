@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dolos dashboard</title>
+  <link rel="icon" type="image/png" href="/mark.png">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/logo.png" alt="Dolos" class="logo">
+      <span class="tagline mono">attack like red. defend like blue. <span class="purple">think purple.</span></span>
+    </div>
+    <div class="topbar-right">
+      <span id="status-pill" class="pill pill-idle">connecting</span>
+      <button id="stop-btn" class="btn btn-danger" hidden>Emergency stop</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner" class="banner" hidden></div>
+
+    <section class="card" id="config-card">
+      <div class="card-head">
+        <h2>Configuration</h2>
+        <span id="config-path" class="muted mono"></span>
+      </div>
+      <dl id="config-list" class="facts"></dl>
+      <div class="actions">
+        <label class="field">Planner
+          <select id="planner-select">
+            <option value="scripted">scripted (no AI)</option>
+            <option value="llm">local LLM agent</option>
+          </select>
+        </label>
+        <label class="field">Seed <input id="seed-input" type="number" min="0" placeholder="random"></label>
+        <button id="start-btn" class="btn btn-primary">Start run</button>
+      </div>
+      <p class="muted small">The scope can only be changed with <span class="mono">dolos init</span> or in the config file.</p>
+    </section>
+
+    <section class="card" id="run-card">
+      <div class="card-head">
+        <h2>Run</h2>
+        <span id="run-meta" class="muted mono"></span>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="stat-label">Phase</span><span id="stat-phase" class="stat-value">–</span></div>
+        <div class="stat"><span class="stat-label">Planner</span><span id="stat-planner" class="stat-value">–</span></div>
+        <div class="stat"><span class="stat-label">Hosts found</span><span id="stat-hosts" class="stat-value">0</span></div>
+        <div class="stat"><span class="stat-label">Steps</span><span id="stat-steps" class="stat-value">0</span></div>
+      </div>
+      <ol id="phases" class="phases">
+        <li data-phase="scan"><span class="phase-dot"></span><span>Discovery</span></li>
+        <li data-phase="results"><span class="phase-dot"></span><span>Results</span></li>
+        <li data-phase="followup"><span class="phase-dot"></span><span>Follow-ups</span></li>
+        <li data-phase="report"><span class="phase-dot"></span><span>Report</span></li>
+      </ol>
+      <div class="table-wrap">
+        <table id="steps-table">
+          <thead><tr><th>#</th><th>Time</th><th>Phase</th><th>Action</th><th>Host</th><th>Reasoning</th><th>Cage</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="steps-empty" class="empty">No steps yet. Start a run to see the planner work.</p>
+    </section>
+
+    <section class="card" id="results-card" hidden>
+      <div class="card-head">
+        <h2>Scan results</h2>
+        <span id="results-meta" class="muted"></span>
+      </div>
+      <div id="approval-box" class="approval" hidden>
+        <div>
+          <strong>Waiting for your approval.</strong>
+          Untick a host to leave it out of the follow-ups, then continue.
+        </div>
+        <button id="approve-btn" class="btn btn-primary">Continue with follow-ups</button>
+      </div>
+      <div class="table-wrap">
+        <table id="hosts-table">
+          <thead><tr><th class="col-check">Follow up</th><th>Host</th><th>Port</th><th>Service</th><th>Product / version</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h3>Next steps</h3>
+      <ul id="followups" class="followups"></ul>
+    </section>
+
+    <section class="card" id="report-card" hidden>
+      <div class="card-head">
+        <h2>Detection report</h2>
+        <span id="report-meta" class="muted mono"></span>
+      </div>
+      <p id="report-planner" class="planner-line"></p>
+      <div id="assessment-box" hidden>
+        <h3>Agent assessment</h3>
+        <blockquote id="assessment"></blockquote>
+        <p class="muted small">Written by the model at the end of the run. It was never executed;
+          check it against the steps and the coverage.</p>
+      </div>
+      <div id="paths-box" hidden>
+        <h3>Possible attack paths (not tested)</h3>
+        <p class="muted small">What an attacker could try next, given what this run saw. Dolos
+          tested none of it. The report holds the evidence and the assumptions.</p>
+        <ol id="paths"></ol>
+        <div id="path-choices-box" hidden>
+          <h4>Which to close first, according to the model</h4>
+          <p class="muted small">Written by the local AI model. It could only choose from the
+            paths above; check its reasons against the evidence.</p>
+          <ol id="path-choices"></ol>
+        </div>
+      </div>
+      <h3>Coverage of what the run executed</h3>
+      <div class="table-wrap">
+        <table id="coverage-table">
+          <thead><tr><th>Technique</th><th>Executed by</th><th>Detected by</th><th>Verdict</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h3>Rules</h3>
+      <div class="table-wrap">
+        <table id="rules-table">
+          <thead><tr><th>Rule</th><th>Severity</th><th>Techniques</th><th>Result</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary><h2 class="inline">Run log</h2></summary>
+        <pre id="log" class="log"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h1zm2 0h6V7a3 3 0 0 0-6 0v3z"/></svg>
+    <span>Runs locally. Nothing leaves this host.</span>
+    <span class="sep">·</span>
+    <span>Dolos by Security Assist</span>
+  </footer>
+</body>
+</html>

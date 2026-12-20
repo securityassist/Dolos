@@ -1,0 +1,413 @@
+"""Run every detection rule against the loaded telemetry and report what fired.
+
+Two views:
+  * per rule: did it fire, and on how many result rows; and did its data source deliver
+    anything at all;
+  * per ATT&CK technique the run actually executed (taken from the cage's audit log): did at
+    least one rule that claims that technique fire? A technique that was executed but caught
+    by no rule is a blind spot, unless every rule for it lacked its data source: then the
+    verdict is "no telemetry", which is a gap in what was collected, not in the rules.
+
+It also tells who drove the run, from the audit log: the scripted planner (no AI) or a local
+LLM agent. For an agent it shows its trace (each step, who chose it, its reasoning, the cage's
+verdict), its turns that did not become a step, and its closing assessment.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from pta.detections.rules import Rule
+from pta.telemetry.kusto import Kusto, KustoError
+
+# Audit entries this far outside the loaded telemetry's time range still count as part of the
+# run (sensors flush with a delay; Zeek reports a connection when it ends).
+WINDOW_SLACK = timedelta(minutes=2)
+
+
+@dataclass
+class RuleResult:
+    key: str
+    name: str
+    severity: str
+    techniques: list[str]
+    fired: bool
+    rows: int
+    sample: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
+    telemetry: bool = True       # did the rule's data source deliver any rows?
+
+
+@dataclass
+class TechniqueCoverage:
+    technique: str
+    actions: list[str]          # cage actions that executed it
+    rules_fired: list[str]      # keys of rules that claim it and fired
+    rules_silent: list[str]     # keys of rules that claim it, had data, and did not fire
+    rules_no_data: list[str] = field(default_factory=list)  # claim it, but got no data
+
+    @property
+    def detected(self) -> bool:
+        return bool(self.rules_fired)
+
+    @property
+    def verdict(self) -> str:
+        if self.rules_fired:
+            return "detected"
+        if self.rules_no_data and not self.rules_silent:
+            return "no telemetry"
+        return "blind spot"
+
+
+@dataclass
+class RunTrace:
+    run_id: str
+    planner: dict[str, Any]
+    steps: list[dict[str, Any]]         # n, action, target, by, reasoning, allowed, reason
+    events: list[dict[str, Any]]        # an agent's turns that did not become a step
+    assessment: str | None = None
+    network: dict[str, Any] | None = None   # the segments seen (planner/netmap.py)
+    paths: list[dict[str, Any]] | None = None   # possible attack paths; None: turned off
+    path_choices: list[dict[str, str]] = field(default_factory=list)   # the model's view of them
+
+    @property
+    def label(self) -> str:
+        p = self.planner
+        if p.get("kind") != "llm":
+            return "scripted planner (no AI)"
+        model = p.get("model") or "?"
+        if not p.get("fallback"):
+            return f"local LLM agent ({model}): it chose every step"
+        n = p.get("fallback_at_step") or 0
+        if n == 0:
+            return (f"local LLM agent ({model}) could not be used; the scripted planner "
+                    f"(no AI) ran the whole run. Reason: {p['fallback']}")
+        return (f"local LLM agent ({model}) chose steps 1 to {n}; then the scripted planner "
+                f"(no AI) took over. Reason: {p['fallback']}")
+
+
+@dataclass
+class Report:
+    window: tuple[str, str] | None
+    rules: list[RuleResult]
+    coverage: list[TechniqueCoverage]
+    run: RunTrace | None = None
+
+    @property
+    def blind_spots(self) -> list[str]:
+        return [c.technique for c in self.coverage if c.verdict == "blind spot"]
+
+    @property
+    def no_telemetry(self) -> list[str]:
+        return [c.technique for c in self.coverage if c.verdict == "no telemetry"]
+
+    def to_json(self) -> str:
+        data = {
+            "window": self.window,
+            "rules": [asdict(r) for r in self.rules],
+            "coverage": [{**asdict(c), "detected": c.detected, "verdict": c.verdict}
+                         for c in self.coverage],
+            "blind_spots": self.blind_spots,
+            "no_telemetry": self.no_telemetry,
+            "run": ({**asdict(self.run), "label": self.run.label} if self.run else None),
+        }
+        return json.dumps(data, indent=2, default=str)
+
+
+def _parse_ts(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def data_window(kusto: Kusto) -> tuple[str, str] | None:
+    rows = kusto.query(
+        "union ASimNetworkSessionLogs, ASimWebSessionLogs, ASimAuthenticationEventLogs"
+        " | summarize First = min(TimeGenerated), Last = max(TimeGenerated)")
+    if not rows or rows[0]["First"] is None:
+        return None
+    return rows[0]["First"], rows[0]["Last"]
+
+
+def available_sources(kusto: Kusto) -> set[tuple[str, str]]:
+    """(table, EventProduct) pairs that hold at least one row."""
+    rows = kusto.query(
+        "union withsource=Table ASimNetworkSessionLogs, ASimWebSessionLogs,"
+        " ASimAuthenticationEventLogs | summarize Rows = count() by Table, EventProduct")
+    return {(r["Table"], r["EventProduct"]) for r in rows if r.get("Rows")}
+
+
+def executed_actions(
+    audit_path: str | Path, window: tuple[str, str] | None,
+) -> list[dict[str, Any]]:
+    """Allowed actions from the audit log that fall inside the telemetry window."""
+    path = Path(audit_path)
+    if not path.is_file():
+        return []
+    lo = hi = None
+    if window:
+        lo, hi = _parse_ts(window[0]) - WINDOW_SLACK, _parse_ts(window[1]) + WINDOW_SLACK
+    actions = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        if entry.get("event") != "action" or not entry.get("allowed"):
+            continue
+        if lo and not (lo <= _parse_ts(entry["ts"]) <= hi):
+            continue
+        actions.append(entry)
+    return actions
+
+
+def run_trace(
+    audit_path: str | Path, window: tuple[str, str] | None,
+) -> RunTrace | None:
+    """The last run in the audit log that started before the telemetry window ended: a
+    scenario run if there is one, else a single `pta exec`."""
+    path = Path(audit_path)
+    if not path.is_file():
+        return None
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+               if line.strip()]
+    hi = _parse_ts(window[1]) if window else None
+    starts = [r for r in records if r.get("event") == "run_start"
+              and (hi is None or _parse_ts(r["ts"]) <= hi)]
+    starts = [r for r in starts if r.get("mode") == "scenario"] or starts
+    if not starts:
+        return None
+    run_id = starts[-1].get("run_id")
+    mine = [r for r in records if r.get("run_id") == run_id]
+    planner: dict[str, Any] = {"kind": "scripted"}
+    for r in mine:   # the latest word wins: scan_results, then run_end
+        if isinstance(r.get("planner"), dict):
+            planner = r["planner"]
+    steps, events, assessment, choices = [], [], None, []
+    network = None
+    for r in mine:   # the latest word wins: scan_results, then run_end
+        if isinstance(r.get("network"), dict):
+            network = r["network"]
+    paths = next((r["paths"] for r in mine if isinstance(r.get("paths"), list)), None)
+    for r in mine:
+        if r.get("event") == "action":
+            params = r.get("params") if isinstance(r.get("params"), dict) else {}
+            target = ", ".join(r.get("targets") or []) or params.get("target") \
+                or params.get("network") or ""
+            if params.get("domain"):
+                target = f"{target} (domain {params['domain']})"
+            steps.append({
+                "n": len(steps) + 1, "action": r.get("action"), "target": str(target),
+                "by": "model" if r.get("thought") else "scripted",
+                "reasoning": r.get("thought") or r.get("planner_note") or "",
+                "allowed": bool(r.get("allowed")), "reason": r.get("reason"),
+            })
+        elif r.get("event") == "agent_event":
+            events.append({k: v for k, v in r.items()
+                           if k in {"kind", "turn", "thought", "problem", "open_objectives",
+                                    "reason", "at_step"}})
+        elif r.get("event") == "agent_assessment":
+            assessment = r.get("text")
+        elif r.get("event") == "agent_paths":
+            choices = r.get("choices") or []
+    return RunTrace(run_id=str(run_id), planner=planner, steps=steps, events=events,
+                    assessment=assessment, network=network, paths=paths,
+                    path_choices=choices)
+
+
+def run_rule(
+    kusto: Kusto, rule: Rule, sample_rows: int = 3,
+    available: set[tuple[str, str]] | None = None,
+) -> RuleResult:
+    base = {"key": rule.key, "name": rule.name, "severity": rule.severity,
+            "techniques": rule.relevantTechniques,
+            "telemetry": True if available is None else rule.has_telemetry(available)}
+    try:
+        rows = kusto.query(rule.query)
+    except KustoError as exc:
+        return RuleResult(**base, fired=False, rows=0, error=str(exc))
+    return RuleResult(**base, fired=rule.fires(len(rows)), rows=len(rows),
+                      sample=rows[:sample_rows])
+
+
+def coverage(rules: list[Rule], results: list[RuleResult],
+             actions: list[dict[str, Any]]) -> list[TechniqueCoverage]:
+    fired = {r.key for r in results if r.fired}
+    no_data = {r.key for r in results if not r.telemetry and not r.fired}
+    by_technique: dict[str, set[str]] = {}
+    for action in actions:
+        for technique in action.get("mitre", []):
+            by_technique.setdefault(technique, set()).add(action["action"])
+    out = []
+    for technique in sorted(by_technique):
+        claiming = [r.key for r in rules if r.covers(technique)]
+        out.append(TechniqueCoverage(
+            technique=technique,
+            actions=sorted(by_technique[technique]),
+            rules_fired=[k for k in claiming if k in fired],
+            rules_silent=[k for k in claiming if k not in fired and k not in no_data],
+            rules_no_data=[k for k in claiming if k in no_data],
+        ))
+    return out
+
+
+def evaluate(kusto: Kusto, rules: list[Rule], audit_path: str | Path) -> Report:
+    window = data_window(kusto)
+    try:
+        available = available_sources(kusto)
+    except KustoError:
+        available = None
+    results = [run_rule(kusto, rule, available=available) for rule in rules]
+    actions = executed_actions(audit_path, window)
+    return Report(window=window, rules=results, coverage=coverage(rules, results, actions),
+                  run=run_trace(audit_path, window))
+
+
+def _cell(text: Any, limit: int = 220) -> str:
+    """Text for one markdown table cell: one line, no pipes, cut short."""
+    line = " ".join(str(text or "").split()).replace("|", "/")
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+_EVENT = {
+    "done": "said it was done",
+    "done_challenged": "said it was done while objectives were open; was asked again",
+    "unusable": "gave an answer that could not be a step",
+    "fallback": "handed over to the scripted planner",
+}
+
+
+def _segments_markdown(network: dict[str, Any] | None) -> list[str]:
+    if not network or not network.get("segments"):
+        return []
+    from pta.planner.netmap import where
+
+    traced = network.get("traceroute")
+    lines = ["## Network segments", "",
+             "What Dolos could reach from its position, built from the run's own results "
+             f"(traceroute was {'on' if traced else 'off'}"
+             + ("" if traced else ": routed segments are estimated from the TTL") + ").", "",
+             "| Segment | Reached | Live hosts | Roles | Filtering signs |",
+             "|---|---|---|---|---|"]
+    for seg in network["segments"]:
+        name = seg["network"] + ("" if seg.get("named_by") == "SNMP" else " (by address)")
+        scanned = seg.get("scanned") or []
+        if scanned and scanned != [seg["network"]]:
+            name += f"; scanned: {', '.join(scanned)}"
+        roles = ", ".join(f"{r} ({n})" for r, n in seg["roles"].items()) or "-"
+        signs = []
+        if seg.get("port_scanned"):
+            signs.append(f"filtered ports on {seg['filtered']} of {seg['port_scanned']} hosts"
+                         if seg["filtered"] else "none: closed ports answered")
+        if seg.get("tcp_only") and not seg.get("icmp"):
+            signs.append("no ICMP answers")
+        lines.append(f"| {_cell(name, 80)} | {_cell(where(seg), 80)} | {len(seg['hosts'])} | "
+                     f"{_cell(roles, 160)} | {_cell('; '.join(signs) or '-', 120)} |")
+    routers = network.get("routers") or []
+    if routers:
+        lines += ["", "Routers on the way: " + "; ".join(
+            f"{r['ip']} (to {', '.join(r['segments'])}"
+            + ("" if r.get("in_scope") else ", outside the scope") + ")" for r in routers)]
+    seen = network.get("seen_not_scanned") or []
+    if seen:
+        lines += ["", "Seen outside the scope, **not scanned**:", ""]
+        lines += [f"- {s['network']}: {', '.join(s['sources'])}" for s in seen]
+    if network.get("observations"):
+        lines += ["", "Observations:", ""]
+        lines += [f"- {_cell(o, 300)}" for o in network["observations"]]
+    lines += ["", "Dolos reports what it could reach from its position; whether that is "
+              "intended is for you to judge.", ""]
+    return lines
+
+
+def _paths_markdown(paths: list[dict[str, Any]] | None,
+                    choices: list[dict[str, str]]) -> list[str]:
+    if paths is None:
+        return []
+    lines = ["## Possible attack paths (not tested)", "",
+             "What an attacker could try next, given what this run saw. Dolos tested none of "
+             "these steps: it only does reconnaissance. Fixed rules derive the paths from the "
+             "findings; the ones that need the fewest assumptions come first.", ""]
+    if not paths:
+        return lines + ["No path follows from what this run saw. That does not prove there is "
+                        "none.", ""]
+    for n, p in enumerate(paths, 1):
+        steps = "; then ".join(f"{s['what']} ({s['technique']})" for s in p["steps"])
+        assumes = "; ".join(p["assumptions"]) or "nothing further: the information is already out"
+        lines += [f"### {n}. {p['title']}", "",
+                  "- **Seen:**", *[f"  - {_cell(e, 300)}" for e in p["evidence"][:12]],
+                  *([f"  - and {len(p['evidence']) - 12} more"] if len(p["evidence"]) > 12 else []),
+                  f"- **Possible next steps, not tested:** {steps}.",
+                  f"- **Only works if:** {assumes}.",
+                  f"- **Close it:** {p['close']}",
+                  f"- **Where it would show:** {p['detect']}", ""]
+    number = {p["id"]: (n, p["title"]) for n, p in enumerate(paths, 1)}
+    picked = [c for c in choices if c.get("id") in number]
+    if picked:
+        lines += ["### Which to close first, according to the model", "",
+                  "Written by the local AI model. It could only choose from the paths above; "
+                  "check its reasons against the evidence.", "",
+                  *[f"{i}. **{number[c['id']][1]}** (path {number[c['id']][0]}): "
+                    f"{_cell(c.get('reason'), 240)}" for i, c in enumerate(picked, 1)], ""]
+    return lines
+
+
+def _run_markdown(run: RunTrace) -> list[str]:
+    lines = ["## Who drove the run", "", f"Planner: {run.label}", ""]
+    lines += _segments_markdown(run.network)
+    lines += _paths_markdown(run.paths, run.path_choices)
+    if run.planner.get("kind") != "llm":
+        return lines
+    lines += ["## Agent trace", "",
+              "Every step of the run, who chose it, and why. Steps chosen by the model carry "
+              "its own reasoning; steps of the scripted planner carry its note.", "",
+              "| # | Action | Target | Chosen by | Reasoning | Cage |", "|---|---|---|---|---|---|"]
+    for st in run.steps:
+        cage = "allowed" if st["allowed"] else f"**refused**: {_cell(st['reason'], 120)}"
+        by = "model" if st["by"] == "model" else "scripted (no AI)"
+        lines.append(f"| {st['n']} | {st['action']} | {_cell(st['target'], 40)} | {by} | "
+                     f"{_cell(st['reasoning'])} | {cage} |")
+    if run.events:
+        lines += ["", "Turns of the model that were not a step:", ""]
+        for ev in run.events:
+            detail = ev.get("problem") or ev.get("open_objectives") or ev.get("reason") \
+                or ev.get("thought") or ""
+            lines.append(f"- turn {ev.get('turn')}: {_EVENT.get(ev.get('kind'), ev.get('kind'))}"
+                         + (f" ({_cell(detail, 200)})" if detail else ""))
+    if run.assessment:
+        lines += ["", "## Agent assessment", "", "> " + _cell(run.assessment, 2000), "",
+                  "Written by the model at the end of the run. It was never executed; check it "
+                  "against the trace and the coverage below."]
+    lines.append("")
+    return lines
+
+
+def to_markdown(report: Report) -> str:
+    lines = ["# Dolos detection report", ""]
+    if report.window:
+        lines += [f"Telemetry window: {report.window[0]} to {report.window[1]}", ""]
+    if report.run:
+        lines += _run_markdown(report.run)
+    lines += ["## Rules", "", "| Rule | Severity | Techniques | Result |", "|---|---|---|---|"]
+    for r in report.rules:
+        if r.error:
+            result = f"ERROR: {r.error}"
+        elif r.fired:
+            result = f"**fires** ({r.rows} rows)"
+        else:
+            result = "does not fire" if r.telemetry else "no telemetry from its source"
+        lines.append(f"| {r.name} | {r.severity} | {', '.join(r.techniques)} | {result} |")
+    lines += ["", "## Coverage of what the run executed", ""]
+    if not report.coverage:
+        lines.append("No executed actions found in the audit log for this telemetry window.")
+    else:
+        lines += ["| Technique | Executed by | Detected by | Verdict |", "|---|---|---|---|"]
+        for c in report.coverage:
+            verdict = {"detected": "detected", "blind spot": "**blind spot**",
+                       "no telemetry": "no telemetry"}[c.verdict]
+            lines.append(f"| {c.technique} | {', '.join(c.actions)} | "
+                         f"{', '.join(c.rules_fired) or '-'} | {verdict} |")
+        if report.no_telemetry:
+            lines += ["", "*No telemetry*: every rule for this technique needs a log source "
+                      "that delivered nothing (for example the servers' own logs, which live "
+                      "in your SIEM, not in Dolos). Check those rules in your SIEM."]
+    return "\n".join(lines) + "\n"

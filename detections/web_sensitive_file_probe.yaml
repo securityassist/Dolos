@@ -1,0 +1,42 @@
+id: f5d42c2d-0262-450d-bf5b-d5315d3f40c7
+name: Dolos - Probe for sensitive files on a web server
+description: |
+  A client requested a path that normal users never ask for, such as `/.env`, `/.git/HEAD` or
+  `/server-status`. These files leak credentials, source code or server internals, so
+  automated recon tools try them on every web server they find. One request is enough to fire.
+severity: Medium
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimWebSessionLogs
+  - connectorId: Nginx
+    dataTypes:
+      - ASimWebSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+relevantTechniques:
+  - T1595.003
+query: |
+  let SensitivePaths = dynamic(["/.env", "/.git/HEAD", "/.git/config", "/server-status",
+      "/backup", "/wp-login.php", "/phpinfo.php", "/.DS_Store"]);
+  _Im_WebSession()
+  | extend Path = tostring(split(UrlOriginal, "?")[0])
+  | where Path in~ (SensitivePaths)
+  | summarize Paths = make_set(Path, 20), Requests = count(), Statuses = make_set(EventResultDetails),
+      SeenBy = make_set(EventProduct), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

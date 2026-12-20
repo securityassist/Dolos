@@ -1,0 +1,59 @@
+"""The report says who drove the run, and shows an LLM agent's trace and assessment."""
+
+import json
+
+from test_llm_planner import SCANS, SWEEP, FakeModel, run, step
+
+from pta.detections.evaluate import Report, run_trace, to_markdown
+from pta.planner.llm import LlmError
+
+
+def report_for(tmp_path):
+    trace = run_trace(tmp_path / "audit.jsonl", None)
+    return trace, to_markdown(Report(window=None, rules=[], coverage=[], run=trace))
+
+
+def test_an_agent_run_shows_every_step_with_the_models_reasoning(tmp_path):
+    model = FakeModel(SWEEP, step("smb_list_shares", "SMB is open", target="10.66.2.12"),
+                      step("http_probe", "outside", target="8.8.8.8", paths=["/"]))
+    run(tmp_path, model)
+    trace, md = report_for(tmp_path)
+    assert trace.label == "local LLM agent (fake-model): it chose every step"
+    assert [st["by"] for st in trace.steps] == ["model", "model", "model"]
+    assert "| 1 | ping_sweep | 10.66.2.8/29 | model | find the live hosts | allowed |" in md
+    assert "| 3 | http_probe | 8.8.8.8 | model | outside | **refused**: scope" in md
+    assert "## Agent assessment" in md and "Web on .10 and SMB on .12" in md
+    assert "never executed" in md
+    assert "said it was done while objectives were open" in md   # its turns, not only steps
+
+
+def test_a_fallback_is_named_with_the_step_and_the_reason(tmp_path):
+    run(tmp_path, FakeModel(SWEEP, SCANS[0], LlmError("model crashed")))
+    trace, md = report_for(tmp_path)
+    assert trace.label == ("local LLM agent (fake-model) chose steps 1 to 2; then the "
+                           "scripted planner (no AI) took over. Reason: model crashed")
+    by = [st["by"] for st in trace.steps]
+    assert by[:2] == ["model", "model"] and set(by[2:]) == {"scripted"}
+    third = next(line for line in md.splitlines() if line.startswith("| 3 |"))
+    assert ("| port_scan |" in third or "| udp_scan |" in third) and "| scripted (no AI) |" in third
+    assert "handed over to the scripted planner" in md
+
+
+def test_a_scripted_run_is_labelled_no_ai_without_an_agent_trace(tmp_path):
+    from test_planner import run as scripted_run
+    _, _, _, audit = scripted_run(tmp_path)
+    trace = run_trace(audit, None)
+    md = to_markdown(Report(window=None, rules=[], coverage=[], run=trace))
+    assert trace.label == "scripted planner (no AI)"
+    assert "Planner: scripted planner (no AI)" in md and "## Agent trace" not in md
+    data = json.loads(Report(window=None, rules=[], coverage=[], run=trace).to_json())
+    assert data["run"]["label"] == "scripted planner (no AI)"
+
+
+def test_the_trace_is_from_the_run_inside_the_window(tmp_path):
+    run(tmp_path, FakeModel(SWEEP))
+    records = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    start = next(r for r in records if r["event"] == "run_start")["ts"]
+    assert run_trace(tmp_path / "audit.jsonl", ("2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z")) \
+        is None                                     # the run started after that window
+    assert run_trace(tmp_path / "audit.jsonl", (start, start)) is not None

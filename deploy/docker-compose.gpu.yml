@@ -1,0 +1,11 @@
+# Gives the model container the host's NVIDIA GPU. ./dolos adds this file by itself when the
+# host has an NVIDIA driver and the NVIDIA Container Toolkit; DOLOS_GPU=0 keeps it off.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

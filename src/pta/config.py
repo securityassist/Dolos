@@ -1,0 +1,207 @@
+"""Run configuration.
+
+There is intentionally no field for tools, flags or scripts: configuration can say *where*
+the simulator may look, never *what* it may do. Unknown keys are rejected, so a config that
+tries to add e.g. `allowed_tools:` fails loudly instead of being silently ignored.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from pta.cage.policy import WEEKDAYS, Policy, Window
+from pta.cage.scope import Scope, parse_exclusion
+
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+# The longest an authorization may run before someone has to confirm it again.
+MAX_AUTHORIZATION_DAYS = 366
+
+
+class Authorization(BaseModel):
+    """Who confirmed that Dolos may scan the scope, for which period, and under which
+    engagement or change. Written to the audit log of every run. In production, `reference`
+    and `valid_until` are required, and the cage only acts from `date` to `valid_until`."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    by: str = Field(min_length=2, max_length=200)
+    date: dt.date
+    reference: str = Field(default="", max_length=100)   # engagement letter, change ticket
+    valid_until: dt.date | None = None
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _period(self) -> Authorization:
+        if self.valid_until is not None:
+            if self.valid_until < self.date:
+                raise ValueError("authorization valid_until is before its date")
+            if (self.valid_until - self.date).days > MAX_AUTHORIZATION_DAYS:
+                raise ValueError(f"an authorization may run at most {MAX_AUTHORIZATION_DAYS} "
+                                 "days; renew it instead")
+        return self
+
+
+class ScanWindow(BaseModel):
+    """When a run may act, in local time: e.g. weekdays 19:00 to 07:00. An end before the
+    start crosses midnight; end "24:00" is midnight."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    days: list[Weekday] = Field(min_length=1, max_length=7)
+    start: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    end: str = Field(pattern=r"^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$")
+    timezone: str = "Europe/Amsterdam"
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown time zone {v!r}") from exc
+        return v
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> ScanWindow:
+        if self.start == self.end:
+            raise ValueError("scan window start and end are equal; use 00:00 to 24:00 for "
+                             "the whole day")
+        return self
+
+    def build(self) -> Window:
+        from zoneinfo import ZoneInfo
+
+        def hhmm(text: str) -> dt.time:
+            hours, minutes = map(int, text.split(":"))
+            return dt.time(hours, minutes)
+
+        days = tuple(d for d in WEEKDAYS if d in self.days)
+        return Window(days, hhmm(self.start), None if self.end == "24:00" else hhmm(self.end),
+                      ZoneInfo(self.timezone))
+
+
+class LlmSettings(BaseModel):
+    """The local model that drives the run when `planner: llm`. Its endpoint comes from
+    PTA_OLLAMA_URL and must be local (this host, a private address or a container name)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str = Field(default="qwen3.5:4b", pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
+
+    @field_validator("model")
+    @classmethod
+    def _local_only(cls, v: str) -> str:
+        # Ollama serves these from its own cloud: scan results would leave the network.
+        if v.lower().endswith("cloud"):
+            raise ValueError(f"{v} runs in Ollama's cloud; Dolos only uses local models")
+        return v
+
+    max_steps: int = Field(default=30, ge=1, le=80)      # steps the model may take, sweep included
+    max_invalid: int = Field(default=3, ge=1, le=10)     # unusable answers in a row -> fallback
+    timeout_s: int = Field(default=1200, ge=10, le=3600)  # per answer; CPUs are slow
+
+
+class Segments(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Trace the route to the hosts a ping sweep finds. Routers on the way answer, which shows
+    # the segments between Dolos and the hosts. Off unless the engagement agrees to it.
+    traceroute: bool = False
+
+
+class RunConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # production (the default): authorization with reference and end date, a scan window and
+    # nmap timing no higher than -T3 are required. lab: for the practice lab and tests.
+    environment: Literal["production", "lab"] = "production"
+    scope: list[str] = Field(min_length=1)
+    # Addresses or CIDRs inside the scope that must never be touched.
+    exclude: list[str] = Field(default_factory=list, max_length=64)
+    # After the nmap phase: wait for `dolos approve` before the follow-up steps (True), or go
+    # straight on (False).
+    approve_followups: bool = True
+    authorization: Authorization | None = None
+    # Who drives the run: the scripted planner (no AI), or a local LLM agent (Ollama).
+    planner: Literal["scripted", "llm"] = "scripted"
+    llm: LlmSettings = Field(default_factory=LlmSettings)
+    seed: int | None = None
+    max_duration_s: int = Field(default=600, ge=10, le=3600)
+    window: ScanWindow | None = None
+    # Days to keep run output (audit log, results, reports, sensor logs): `dolos purge`.
+    # They hold host names and account names, which can be personal data.
+    retention_days: int = Field(default=90, ge=1, le=3650)
+    segments: Segments = Field(default_factory=Segments)
+    # List possible attack paths in the report: analysis of the findings, nothing is tested.
+    # false leaves them out of the report, the results and the audit log.
+    attack_paths: bool = True
+    audit_path: str = "out/audit.jsonl"
+    sink: Literal["none", "kusto", "sentinel"] = "kusto"
+
+    @field_validator("scope")
+    @classmethod
+    def _scope_valid(cls, v: list[str]) -> list[str]:
+        Scope(v)  # raises ScopeError (a ValueError) on anything outside the boundary
+        return v
+
+    @field_validator("exclude")
+    @classmethod
+    def _exclude_valid(cls, v: list[str]) -> list[str]:
+        for item in v:
+            parse_exclusion(item)
+        return v
+
+    @model_validator(mode="after")
+    def _scope_not_fully_excluded(self) -> RunConfig:
+        scope = self.build_scope()
+        for net in scope.networks:
+            if any(net.subnet_of(ex) for ex in scope.excluded):
+                raise ValueError(f"scope {net} is entirely excluded")
+        return self
+
+    @model_validator(mode="after")
+    def _production_rules(self) -> RunConfig:
+        if self.environment != "production":
+            return self
+        problems = []
+        auth = self.authorization
+        if auth is None:
+            problems.append("an authorization (by, date, reference, valid_until)")
+        else:
+            if not auth.reference.strip():
+                problems.append("authorization.reference (engagement letter or change ticket)")
+            if auth.valid_until is None:
+                problems.append("authorization.valid_until")
+        if self.window is None:
+            problems.append("a scan window (window: days, start, end, timezone)")
+        if problems:
+            raise ValueError("environment production needs " + "; ".join(problems)
+                             + " (or set environment: lab for the practice lab)")
+        return self
+
+    def build_scope(self) -> Scope:
+        return Scope(self.scope, self.exclude)
+
+    def build_policy(self) -> Policy:
+        if self.environment == "lab":
+            return Policy(environment="lab", max_timing=4,
+                          window=self.window.build() if self.window else None,
+                          traceroute=self.segments.traceroute)
+        auth = self.authorization
+        return Policy(environment="production", max_timing=3,
+                      valid_from=auth.date if auth else None,
+                      valid_until=auth.valid_until if auth else None,
+                      window=self.window.build() if self.window else None,
+                      traceroute=self.segments.traceroute)
+
+
+def load_config(path: str | Path) -> RunConfig:
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return RunConfig.model_validate(data)

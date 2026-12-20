@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Fri Dec 18 12:45:51 2026 as: /usr/bin/nmap -sT -Pn -T3 -p 445 -&#45;script=smb2-security-mode,smb2-time -oX - 10.66.2.13 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sT -Pn -T3 -p 445 -&#45;script=smb2-security-mode,smb2-time -oX - 10.66.2.13" start="1797597951" startstr="Fri Dec 18 12:45:51 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="445"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797597951" endtime="1797597951"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.13" addrtype="ipv4"/>
+<hostnames>
+<hostname name="pta-lab-dc-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="445"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="microsoft-ds" method="table" conf="3"/></port>
+</ports>
+<hostscript><script id="smb2-security-mode" output="&#xa;  3:1:1: &#xa;    Message signing enabled and required"><table key="3:1:1">
+<elem>Message signing enabled and required</elem>
+</table>
+</script><script id="smb2-time" output="&#xa;  date: 2026-12-18T12:45:51&#xa;  start_date: N/A"><elem key="date">2026-12-18T12:45:51</elem>
+<elem key="start_date">N/A</elem>
+</script></hostscript><times srtt="80" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1797597951" timestr="Fri Dec 18 12:45:51 2026" summary="Nmap done at Fri Dec 18 12:45:51 2026; 1 IP address (1 host up) scanned in 0.08 seconds" elapsed="0.08" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>
+

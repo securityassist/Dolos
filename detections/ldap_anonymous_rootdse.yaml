@@ -1,0 +1,44 @@
+id: edf27909-2b02-43ab-b3ae-6fd1bdae6cfc
+name: Dolos - LDAP RootDSE read over TCP (domain controller reconnaissance)
+description: |
+  A client read the RootDSE of an LDAP server over TCP: a base-scope search on the empty base
+  object. The RootDSE hands any client, without a login, the domain's naming contexts, the DC's
+  host name and the functional level. Windows clients find their domain controller with a
+  connectionless (UDP) LDAP ping instead; a RootDSE read over TCP is the first step of tools
+  such as nmap ldap-rootdse, ldapsearch and ldapdomaindump.
+  On a real network, exclude your domain controllers, management servers and LDAP-aware
+  appliances in `KnownLdapClients`.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1018
+query: |
+  let KnownLdapClients = dynamic([]);
+  _Im_NetworkSession()
+  | where EventOriginalType == "ldap_search" and NetworkApplicationProtocol == "LDAP"
+  | where tostring(AdditionalFields.LdapScope) == "base"
+      and tostring(AdditionalFields.LdapBaseObject) == ""
+  | where SrcIpAddr !in (KnownLdapClients)
+  | summarize Searches = count(), Filters = make_set(tostring(AdditionalFields.LdapFilter), 10),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr, DstPortNumber
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

@@ -1,0 +1,31 @@
+title: Dolos - NFS export list requested
+id: d42a42d4-0974-4c9b-9333-e1fa5d5a5a3b
+status: experimental
+description: A host asked an NFS server's mount daemon which directories it exports (MOUNT
+  EXPORT, or DUMP), as showmount -e and nmap's nfs-showmount do. Needs the Dolos Zeek script
+  (deploy/zeek/field.zeek), which switches on Zeek's portmapper and mount analyzers and writes
+  rpc.log; stock Zeek logs no RPC calls.
+  Sigma version of the Dolos Sentinel rule nfs_export_enumeration.
+author: Security Assist
+date: 2026-12-20
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/nfs_export_enumeration.yaml
+related:
+  - id: d635483b-95a5-48f3-a38d-e0f783e95003
+    type: derived
+logsource:
+  product: zeek
+  service: rpc
+detection:
+  selection:
+    program: 100005
+    procedure:
+      - 2   # DUMP
+      - 5   # EXPORT
+  condition: selection
+falsepositives:
+  - Automounters that browse exports (autofs -hosts maps); list them
+tags:
+  - attack.discovery
+  - attack.t1135
+level: low

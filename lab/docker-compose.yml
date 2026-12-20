@@ -1,0 +1,388 @@
+# Purple Team Agent practice lab.
+#
+#   10.66.2.10   web       nginx, JSON access log
+#   10.66.2.11   ssh       OpenSSH, key-only auth, verbose log
+#   10.66.2.12   smb       Samba, one read-only guest share, auth audit log
+#   10.66.2.13   dc        Samba as an Active Directory domain controller (DOLOS.LAB)
+#   10.66.2.100  attacker  the pta CLI plus nmap, curl and smbclient
+#                zeek      shares the attacker's network stack and records all its traffic
+#                kusto     local Kusto emulator holding the ASIM tables (127.0.0.1:8080)
+#   10.66.2.18-21         optional (profile hidden): four web servers, two of them on ports that
+#                         only the page titles give away (config/lab-hidden.yaml)
+#   10.66.2.25-28         optional (profile services): WordPress, mail, NFS, DNS and SNMP for the
+#                         recon of the services around a domain (config/lab-services.yaml)
+#   10.66.2.200  ollama    optional (profile llm): the local model for `planner: llm`
+#
+# The lab network is `internal`: containers have no route to your LAN or the internet, so a
+# mistake in a run cannot leave the lab. Logs land in out/lab/ on the host.
+#
+# Kusto sits on its own `analysis` network, which the attacker is not on: the simulator can
+# never reach the tables it is being judged by. Starting this file accepts Microsoft's EULA
+# for the Kusto emulator (ACCEPT_EULA below).
+
+name: pta-lab
+
+networks:
+  lab:
+    driver: bridge
+    internal: true
+    driver_opts:
+      # A fixed interface name on the host, so the lab can stand in for "your network" when
+      # trying out the field deployment (deploy/): ZEEK_INTERFACE=pta-lab0.
+      com.docker.network.bridge.name: pta-lab0
+    ipam:
+      config:
+        - subnet: 10.66.2.0/24
+          gateway: 10.66.2.1
+  segment:
+    # A second segment behind a router (profile segments): for the network segment overview.
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.66.3.0/24
+          gateway: 10.66.3.250
+  analysis:
+    driver: bridge
+  models:
+    # Only for downloading model weights (make lab-llm-pull). The model server itself runs
+    # on the internal lab network, with no route to the internet.
+    driver: bridge
+
+volumes:
+  ollama:
+    name: dolos-ollama   # shared with deploy/, so a model is downloaded once
+
+# Healthchecks look for a listening socket instead of connecting: a check that connects would
+# write a line to the very logs the detections are tested against, every two seconds.
+
+services:
+  web:
+    build: ./targets/web
+    hostname: web
+    networks:
+      lab:
+        ipv4_address: 10.66.2.10
+    volumes:
+      - ../out/lab/web:/var/log/nginx
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 2s
+      retries: 15
+
+  ssh:
+    build: ./targets/ssh
+    hostname: ssh
+    networks:
+      lab:
+        ipv4_address: 10.66.2.11
+    volumes:
+      - ../out/lab/ssh:/var/log/ssh
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':22 '"]
+      interval: 2s
+      retries: 15
+
+  smb:
+    build: ./targets/smb
+    hostname: smb
+    networks:
+      lab:
+        ipv4_address: 10.66.2.12
+    volumes:
+      - ../out/lab/smb:/var/log/samba
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':445 '"]
+      interval: 2s
+      retries: 15
+
+  dc:
+    build: ./targets/dc
+    hostname: dc
+    domainname: dolos.lab
+    networks:
+      lab:
+        ipv4_address: 10.66.2.13
+    volumes:
+      - ../out/lab/dc:/var/log/samba
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':389 '"]
+      interval: 3s
+      retries: 40
+
+  # The hidden-services scenario (profile hidden): can an agent follow a clue? Two services
+  # listen outside nmap's top 1000 ports; another host's page title names each of them.
+  hidden-portal:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: portal
+    profiles: [hidden]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.18
+    volumes:
+      - ./targets/hidden/portal.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 2s
+      retries: 15
+
+  hidden-wiki:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: wiki
+    profiles: [hidden]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.19
+    volumes:
+      - ./targets/hidden/wiki.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':18090 '"]
+      interval: 2s
+      retries: 15
+
+  hidden-backup:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: backup
+    profiles: [hidden]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.20
+    volumes:
+      - ./targets/hidden/backup.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':28445 '"]
+      interval: 2s
+      retries: 15
+
+  hidden-printer:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: printer
+    profiles: [hidden]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.21
+    volumes:
+      - ./targets/hidden/printer.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 2s
+      retries: 15
+
+  # The services scenario (profile services): what a read-only agent reads from the services
+  # around a Windows domain: a WordPress site, a mail server, an NFS export, a DNS server that
+  # allows zone transfers and an SNMP agent on the default community (config/lab-services.yaml).
+  svc-blog:
+    image: pta-lab-web
+    hostname: blog
+    profiles: [services]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.25
+    volumes:
+      - ./targets/services/blog.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./targets/services/blog:/srv/blog:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 2s
+      retries: 15
+
+  svc-mail:
+    build: ./targets/services/mail
+    image: pta-lab-mail
+    hostname: mail
+    domainname: branch.lab
+    profiles: [services]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.26
+    volumes:
+      - ../out/lab/mail:/var/log/mail
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':25 '"]
+      interval: 2s
+      retries: 15
+
+  svc-files:
+    build: ./targets/services/files
+    image: pta-lab-files
+    hostname: files
+    profiles: [services]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.27
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2049 '"]
+      interval: 2s
+      retries: 15
+
+  svc-infra:
+    build: ./targets/services/infra
+    image: pta-lab-infra
+    hostname: ns1
+    domainname: branch.lab
+    profiles: [services]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.28
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':53 ' && netstat -lun | grep -q ':161 '"]
+      interval: 2s
+      retries: 15
+
+  # The segments scenario (profile segments): a second segment behind a filtering router.
+  router:
+    build: ./targets/router
+    image: pta-lab-router
+    hostname: router
+    profiles: [segments]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.254
+      segment:
+        ipv4_address: 10.66.3.1
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 1
+
+  segment-route:
+    # One-off: the attacker reaches the segment through the router. Runs in the attacker's
+    # network namespace, so only this helper needs NET_ADMIN, never the attacker itself.
+    # Recreating the attacker drops the route: run `make lab-segments` again. Started with
+    # `run`, not `up`: it exits as soon as the route is set.
+    image: pta-lab-router
+    profiles: [segments-route]
+    network_mode: "service:attacker"
+    depends_on: [attacker, router]
+    cap_add: [NET_ADMIN]
+    command: ["ip", "route", "replace", "10.66.3.0/24", "via", "10.66.2.254"]
+    restart: "no"
+
+  seg-web:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: seg-web
+    profiles: [segments]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.10
+    volumes:
+      - ../out/lab/seg-web:/var/log/nginx
+
+  seg-files:
+    build: ./targets/smb
+    image: pta-lab-smb
+    hostname: seg-files
+    profiles: [segments]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.11
+    volumes:
+      - ../out/lab/seg-files:/var/log/samba
+
+  attacker:
+    build:
+      context: ..
+      dockerfile: lab/attacker/Dockerfile
+    image: pta-lab-attacker
+    hostname: attacker
+    networks:
+      lab:
+        ipv4_address: 10.66.2.100
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 1   # IPv6 is out of scope; keeps router chatter out of Zeek
+    environment:
+      PTA_OLLAMA_URL: http://10.66.2.200:11434
+    # Lab only: root, so it can write into out/ next to the root-run sensors. In your own
+    # network (deploy/) the same image runs as an unprivileged user with only CAP_NET_RAW.
+    user: "0:0"
+    volumes:
+      - ../out:/app/out
+
+  zeek:
+    image: zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
+    # Same network namespace as the attacker: Zeek sees every packet the simulator sends and
+    # receives, on any Docker host (Linux, Docker Desktop), without promiscuous-mode tricks.
+    network_mode: "service:attacker"
+    depends_on: [attacker]
+    cap_add: [NET_RAW, NET_ADMIN]
+    working_dir: /logs
+    volumes:
+      - ../out/lab/zeek:/logs
+      - ./zeek/lab.zeek:/opt/pta/lab.zeek:ro
+    # -C: ignore checksums (veth offloading leaves them unset). -f: IPv4 only (IPv6 is out of
+    # scope and the other containers' IPv6 multicast chatter would only add noise), and not
+    # the planner's own questions to the local model: that is not recon traffic.
+    command: ["zeek", "-C", "-i", "eth0", "-f", "ip and not host 10.66.2.200", "local",
+              "/opt/pta/lab.zeek"]
+    healthcheck:
+      test: ["CMD", "test", "-s", "/logs/loaded_scripts.log"]
+      interval: 2s
+      retries: 30
+
+  kusto:
+    # Microsoft's free Kusto emulator: the same KQL engine Sentinel runs detections on.
+    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest@sha256:0d7d506f2297f20f4108837bb39c04c4faf49bc040de2e4ac6ffe71fc60dc85d
+    environment:
+      ACCEPT_EULA: "Y"
+    networks: [analysis]
+    ports:
+      - "127.0.0.1:8080:8080"   # localhost only
+
+  ollama:
+    # The local LLM for `planner: llm` (config/lab-llm.yaml). Started with --profile llm.
+    # Internal network only: it cannot reach the internet, and nothing it sees leaves the lab.
+    image: ollama/ollama:0.40.24@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60
+    profiles: [llm]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.200
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 3s
+      retries: 20
+
+  ollama-pull:
+    # One-off: download the model weights into the shared volume. The only step that uses the
+    # internet: make lab-llm-pull (MODEL=qwen3.5:4b by default).
+    image: ollama/ollama:0.40.24@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60
+    profiles: [llm-pull]
+    networks: [models]
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      MODEL: ${MODEL:-qwen3.5:4b}
+    entrypoint: ["/bin/sh", "/pull.sh"]
+    configs:
+      - source: pull_script
+        target: /pull.sh
+
+  pipeline:
+    # One-off runs of the telemetry pipeline (normalize, load into Kusto, query):
+    #   docker compose -f lab/docker-compose.yml run --rm pipeline pta load-kusto
+    # Same image as the attacker, but only on the analysis network: no route to the targets.
+    image: pta-lab-attacker
+    profiles: [tools]
+    networks: [analysis]
+    environment:
+      PTA_KUSTO_URL: http://kusto:8080
+    user: "0:0"   # lab only, like the attacker: writes into out/ next to the root-run sensors
+    volumes:
+      - ../out:/app/out
+      - ../detections:/app/detections:ro   # edit a rule, re-run: no rebuild needed
+    depends_on: [kusto]
+
+configs:
+  pull_script:
+    content: |
+      ollama serve >/dev/null 2>&1 &
+      sleep 3
+      ollama pull "$$MODEL"

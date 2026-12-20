@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Fri Dec 18 12:45:48 2026 as: /usr/bin/nmap -sn -&#45;send-ip -T3 -PE -PS22,80,135,139,443,445,3389,5985 -PA80 -oX - 10.66.2.8/29 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sn -&#45;send-ip -T3 -PE -PS22,80,135,139,443,445,3389,5985 -PA80 -oX - 10.66.2.8/29" start="1797597948" startstr="Fri Dec 18 12:45:48 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="0"/>
+<debugging level="0"/>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.10" addrtype="ipv4"/>
+<address addr="92:BB:28:D7:B6:52" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-web-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="56" rttvar="5000" to="100000"/>
+</host>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.11" addrtype="ipv4"/>
+<address addr="8E:67:94:04:0A:A5" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-ssh-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="23" rttvar="5000" to="100000"/>
+</host>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.12" addrtype="ipv4"/>
+<address addr="9A:58:63:EC:9E:E3" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-smb-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="20" rttvar="5000" to="100000"/>
+</host>
+<host><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="10.66.2.13" addrtype="ipv4"/>
+<address addr="A2:E1:BE:CD:BD:E0" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-dc-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<times srtt="551" rttvar="3812" to="100000"/>
+</host>
+<runstats><finished time="1797597949" timestr="Fri Dec 18 12:45:49 2026" summary="Nmap done at Fri Dec 18 12:45:49 2026; 8 IP addresses (4 hosts up) scanned in 1.58 seconds" elapsed="1.58" exit="success"/><hosts up="4" down="4" total="8"/>
+</runstats>
+</nmaprun>
+

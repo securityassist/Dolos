@@ -1,0 +1,44 @@
+id: dae02ede-0ec9-4d79-bac5-b4be748c6cfe
+name: Dolos - Web content discovery (many client errors)
+description: |
+  One client received a 4xx answer for at least 5 distinct paths on the same web server.
+  Content-discovery tools guess paths from a list; most guesses miss, so the server answers
+  with a burst of 404 and 403 responses. Reads the web server's own log (WebServerSession)
+  and the network sensor's HTTP log (HTTPsession): paths are counted distinctly, so a
+  request seen by both counts once, and the rule works with either source alone.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimWebSessionLogs
+  - connectorId: Nginx
+    dataTypes:
+      - ASimWebSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+relevantTechniques:
+  - T1595.003
+query: |
+  let MinPaths = 5;
+  _Im_WebSession()
+  | where EventType in ("WebServerSession", "HTTPsession")   // server log or network sensor
+  | where toint(EventResultDetails) between (400 .. 499)
+  | summarize Paths = dcount(UrlOriginal), PathList = make_set(UrlOriginal, 50),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+  | where Paths >= MinPaths
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.1.0
+kind: Scheduled
