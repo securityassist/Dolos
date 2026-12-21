@@ -7,7 +7,7 @@ description: A host requested /certsrv/, the web enrollment pages of AD Certific
 author: Security Assist
 date: 2026-12-21
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/adcs_endpoint_discovery.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/adcs_endpoint_discovery.yaml
 related:
   - id: 71af2d9f-27ac-43e9-9e28-c3f74f69c06a
     type: derived

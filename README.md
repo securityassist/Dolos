@@ -5,7 +5,7 @@
   <img src="assets/dolos-banner.png" alt="Dolos. Attack like red, defend like blue, think purple. AI-driven adversary emulation." width="820">
 </picture>
 
-**Read-only, AI-driven reconnaissance, and the detections to catch it in your own SIEM. Fully local.**
+**See the paths an attacker would take through your network, close the routes it flags, and reveal where your detection has to catch up. Read-only recon, fully local.**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-11283B?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-11283B)](LICENSE)
@@ -28,10 +28,19 @@ Built by **[Security Assist](https://securityassist.nl/)** ·
 > is enforced in code, not just promised here: see
 > [How the boundary is enforced](#how-the-boundary-is-enforced).
 
-Dolos behaves like an **AI-driven attacker** doing reconnaissance on **your own network**. It
-generates real telemetry in your logs and ships the detections that should fire on it: KQL
-rules for Microsoft Sentinel, and Sigma versions for other SIEMs. If a detection does not fire, you have found a blind spot before a real
-attacker does.
+Dolos behaves like an **AI-driven attacker** doing reconnaissance on **your own network**, and
+turns what it finds into two things you can act on.
+
+**First, it hardens.** Dolos maps the services and lateral paths an attacker would use to reach
+your next host, so you can close the routes that should not be open and shrink your attack
+surface. A path you remove is one you never have to detect.
+
+**Then, it validates detection.** For the paths you cannot close, Dolos generates real telemetry
+in your logs and ships the detections that should fire on it: KQL rules for Microsoft Sentinel,
+and Sigma versions for other SIEMs. Where a detection does not fire, you have found a blind spot
+before a real attacker does.
+
+Harden what you can, detect the rest.
 
 Built for production use under GDPR, NIS2, ISO 27001 and BIO: see the
 [control mapping](docs/production/control-mapping.md) for which requirements Dolos supports,
@@ -40,6 +49,7 @@ how, and what remains your organization's responsibility.
 ## Contents
 
 1. [Why](#why)
+    - [Maturity and limitations](#maturity-and-limitations)
 2. [The AI is in the driver's seat](#the-ai-is-in-the-drivers-seat)
 3. [Quick start](#quick-start)
     - [Try it first: the demo](#try-it-first-the-demo)
@@ -56,6 +66,8 @@ how, and what remains your organization's responsibility.
     - [Close these routes](#close-these-routes)
     - [Where your detection falls short](#where-your-detection-falls-short)
 7. [Detections](#detections)
+    - [How the rules read your logs (ASIM)](#how-the-rules-read-your-logs-asim)
+    - [Where no log source can see it: deception](#where-no-log-source-can-see-it-deception)
     - [In your own Sentinel](#in-your-own-sentinel)
     - [Sigma: the rules for any SIEM](#sigma-the-rules-for-any-siem)
     - [Matching a run with your SIEM](#matching-a-run-with-your-siem)
@@ -77,6 +89,29 @@ SOC teams have almost no real examples of AI-driven attacks to test their detect
 Classic adversary-simulation tools fire fixed, recognizable test sequences. An AI agent behaves
 differently: bursty, improvising, at machine speed with pauses while it "thinks". Dolos
 produces that behaviour safely and repeatably, and gives you the detections with it.
+
+### Maturity and limitations
+
+Dolos is a young project. Know what it is and what it is not before you rely on it:
+
+- **Version 1.x, proven small.** It is tested in its own practice lab and on small real
+  networks, not yet at enterprise scale. Expect to tune thresholds and timing.
+- **Reconnaissance only.** No exploitation, no credentials, no code on a host. It tests whether
+  you notice an intruder looking around, not whether your EDR catches malware or what an
+  attacker does after logging in.
+- **The local check is not your Sentinel.** Dolos evaluates its rules in a local Kusto emulator
+  over its own telemetry. Whether your real SIEM catches the run is a separate check:
+  [`pta compare`](#matching-a-run-with-your-siem).
+- **Rule thresholds are starting points.** Several are set for the small lab; raise them for a
+  real network.
+- **Not every technique is visible to an endpoint-heavy Sentinel.** Defender for Endpoint sees
+  network traffic only on onboarded hosts, so scans of printers, switches and unmanaged servers
+  stay out of view. Twelve of the 21 rules need a network sensor or web server log of their
+  own; where you have none, a [canary or decoy](#where-no-log-source-can-see-it-deception) is
+  the better answer.
+- **Dolos's own network sensor records IPv4 only.**
+- **A small local model can make poor choices.** If it gets stuck, a scripted planner
+  finishes the run and the report says so.
 
 ## The AI is in the driver's seat
 
@@ -123,7 +158,7 @@ work through that network, and see which of your detections fire.
 
 **What you need:** one Linux host with [Docker](https://docs.docker.com/get-docker/) and the
 Compose v2 plugin (the `docker compose` command, not the old `docker-compose`), reachable to the
-subnet you are testing. Docker runs the moving parts as containers (Dolos itself, its Zeek
+subnet you are testing. Docker runs the moving parts as containers (Dolos itself, its own
 network sensor, and the local Kusto (KQL) engine), so nothing else is installed on the host, and
 nothing leaves it.
 
@@ -212,7 +247,7 @@ flowchart LR
 
     subgraph LAB["Practice lab (internal network)"]
         T["Targets<br/>web · ssh · smb · dc"]
-        Z["Zeek sensor"]
+        Z["Network sensor"]
     end
 
     subgraph ANALYSIS["Analysis network (attacker cannot reach)"]
@@ -236,7 +271,8 @@ flowchart LR
    actions in a fixed registry, its parameters pass strict validation and every target is in
    scope. Every proposal, allowed or denied, is written to a hash-chained audit log.
 3. **Telemetry.** The action hits real services in the practice lab (or your own network).
-   Zeek and the targets' own logs record it, just as your sensors would.
+   Dolos's own network sensor and the targets' own logs record it, just as your sensors
+   and endpoints would.
 4. **Normalize.** The logs are mapped to Microsoft Sentinel's ASIM schemas and loaded into a
    local Kusto emulator, the same KQL engine Sentinel runs on.
 5. **Detect.** The bundled KQL detections run against that data. The report says per rule
@@ -433,11 +469,11 @@ where detection falls short (1):
   T1602.001   rule did not fire  tune snmp_default_community: check the threshold at the top…
 ```
 
-When a run ends, Dolos loads its Zeek telemetry from that run into Kusto and
+When a run ends, Dolos loads its own sensor's telemetry from that run into Kusto and
 writes `out/report.md`. In your own network Dolos only has its own sensor: the servers' logs
 (sshd, web server, Samba) are in your SIEM, not in Dolos. Rules that need those logs report
 **no telemetry** instead of a blind spot; check them in your SIEM. To get the network-side
-picture from more than this one host, point Zeek at a SPAN or mirror port
+picture from more than this one host, point the sensor at a SPAN or mirror port
 (`ZEEK_INTERFACE` in `config/sensor.env`). Either way the sensor only records traffic to or
 from the Dolos host (`ZEEK_FILTER`, written by `dolos init`): it sees Dolos's own scans and
 never logs other users' connections. `./dolos up` and `./dolos start` warn when the sensor
@@ -491,7 +527,7 @@ network segments seen from here (traceroute on):
   a person's name ("iPhone-van-Jan"): they fall under `retention_days` like the rest of the
   output. Off with `segments.passive: false` (or `dolos init --no-passive`).
 - **ARP sweep.** `ping_sweep` with probes `arp` finds hosts on Dolos's own segment that drop
-  every ping. ARP stays on the link: no Zeek log, no rule sees it.
+  every ping. ARP stays on the link: no network log records it, no rule sees it.
 - **IPv6 (opt-in, only listed).** With `segments.ipv6: true` and the interface to ask on,
   `ipv6_discovery` sends one ICMPv6 echo to all nodes on the link and lists the addresses that
   answer. They are never scanned; excluded hosts may answer too, which is why it is off unless
@@ -548,7 +584,8 @@ targets while the step ran, and notes which log source recorded it ("Zeek conn",
 dce_rpc", "Samba"). Each technique no rule caught then gets one of three gaps:
 
 - **not visible:** no source recorded it. Collect one: the report names the sources the
-  shipped rules for that technique read.
+  shipped rules for that technique read, and, where an endpoint-heavy Sentinel has no such
+  source, a [decoy](#where-no-log-source-can-see-it-deception) that would catch it instead.
 - **no rule:** a source recorded it, but no rule names the technique. Write one, on the
   source that saw it.
 - **rule did not fire:** recorded, and a rule names it, but it stayed silent. Tune it: the
@@ -561,7 +598,8 @@ to the same target; the planner runs one step at a time, so that rarely matters.
 `pta evaluate` (or `make lab-evaluate`) runs every rule against the data in Kusto and writes
 `out/report.md` and `out/report.json`:
 
-- **per rule:** fires or does not fire, with the matching rows;
+- **per rule:** fires or does not fire, with the matching rows, and which Sentinel source can
+  carry it, or that it belongs to the sensor set;
 - **per technique the run executed**, taken from the cage's audit log: detected, or **blind
   spot** when no rule that names that technique fired. A rule only counts for a technique it
   names exactly: a broad rule claiming T1595 does not hide a gap in T1595.002.
@@ -573,38 +611,56 @@ to the same target; the planner runs one step at a time, so that rarely matters.
 
 ## Detections
 
-[`detections/`](detections/) holds one Microsoft Sentinel scheduled analytics rule per file,
-in the format of the Azure-Sentinel repository, so each can be imported into Sentinel as it is.
-They read ASIM through Sentinel's built-in parsers (`_Im_NetworkSession()`, `_Im_WebSession()`,
-`_Im_Authentication()`, `_Im_Dns()`), not through a single table. In your workspace a parser
-combines every source that delivers that schema, such as firewalls, Defender for Endpoint,
-Windows events or Zeek. A rule that read one table directly would see only what was ingested
-into that table. In the local Kusto emulator, Dolos creates a function with the same name for
-each parser, which reads Dolos' own table.
+Dolos ships 21 Microsoft Sentinel scheduled analytics rules, one per file, in the format of the
+Azure-Sentinel repository, so each can be imported into Sentinel as it is. They read the logs
+you already collect, through Sentinel's ASIM parsers (see below), so it does not matter which
+product recorded the recon. The rules come in two sets:
 
-| Rule | Severity | ATT&CK | Fires on |
-|---|---|---|---|
-| [`tcp_port_scan`](detections/tcp_port_scan.yaml) | Medium | T1046 | ≥ 10 ports refused or unanswered on one host |
-| [`host_discovery_sweep`](detections/host_discovery_sweep.yaml) | Low | T1018 | ICMP echo to ≥ 3 hosts (lab threshold; raise it for real networks) |
-| [`web_sensitive_file_probe`](detections/web_sensitive_file_probe.yaml) | Medium | T1595.003 | Any request for `/.env`, `/.git/HEAD`, `/server-status`… |
-| [`web_content_discovery`](detections/web_content_discovery.yaml) | Low | T1595.003 | 4xx answers for ≥ 5 distinct paths on one server (web server log or Zeek) |
-| [`ssh_fingerprinting`](detections/ssh_fingerprinting.yaml) | Medium | T1046, T1595.002 | ≥ 3 SSH handshakes that failed before login (sshd's own log) |
-| [`smb_null_session`](detections/smb_null_session.yaml) | Medium | T1135 | SMB logon without a password (Samba auth audit) |
-| [`kerberos_user_enumeration`](detections/kerberos_user_enumeration.yaml) | Medium | T1087.002 | Kerberos AS requests for ≥ 5 distinct names from one source (Zeek, or a DC's events 4768/4771) |
-| [`ldap_anonymous_rootdse`](detections/ldap_anonymous_rootdse.yaml) | Low | T1018 | A RootDSE read over TCP: how recon tools find the domain; Windows clients use a UDP LDAP ping |
-| [`ad_srv_record_enumeration`](detections/ad_srv_record_enumeration.yaml) | Medium | T1018 | ≥ 8 distinct SRV lookups from one source, including DC locator records |
-| [`udp_port_scan`](detections/udp_port_scan.yaml) | Medium | T1046 | UDP to ≥ 5 distinct ports on one host |
-| [`snmp_default_community`](detections/snmp_default_community.yaml) | Medium | T1602.001 | An SNMP agent answered the community `public` or `private` |
-| [`dns_zone_transfer`](detections/dns_zone_transfer.yaml) | Medium | T1590.002 | An AXFR or IXFR request from a host that is not a known secondary |
-| [`smtp_address_probing`](detections/smtp_address_probing.yaml) | Medium | T1589.002 | ≥ 10 recipients tried in one SMTP session without a message being sent |
-| [`nfs_export_enumeration`](detections/nfs_export_enumeration.yaml) | Low | T1135 | A mount daemon asked for its export list (needs the Dolos Zeek script) |
-| [`wordpress_enumeration`](detections/wordpress_enumeration.yaml) | Medium | T1595.002, T1589.003 | ≥ 5 plugin or theme paths, or ≥ 3 author pages, probed on one site |
-| [`password_policy_discovery`](detections/password_policy_discovery.yaml) | Low | T1201 | The domain password policy read over SAMR (Zeek `dce_rpc.log`) |
-| [`domain_trust_enum`](detections/domain_trust_enum.yaml) | Low | T1482 | Trusts listed over Netlogon, or an LDAP search for trustedDomain objects |
-| [`rpc_endpoint_enum`](detections/rpc_endpoint_enum.yaml) | Low | T1046 | ≥ 3 endpoint mapper lookups (`ept_lookup`) from one source |
-| [`reverse_dns_sweep`](detections/reverse_dns_sweep.yaml) | Low | T1590.002 | PTR queries for ≥ 8 distinct addresses within 5 minutes (lab threshold) |
-| [`adcs_endpoint_discovery`](detections/adcs_endpoint_discovery.yaml) | Low | T1046 | Any request for `/certsrv/`, the AD CS web enrollment pages |
-| [`ai_agent_recon_burst`](detections/ai_agent_recon_burst.yaml) | High | T1595, T1046, T1018 | ≥ 3 different recon techniques from one source within the query period |
+- **The default set**, [`detections/`](detections/): 9 rules that an endpoint-heavy Sentinel
+  can feed with Defender for Endpoint, Defender for Identity, and Windows or Linux logs.
+- **The sensor set**, [`detections/sensor/`](detections/sensor/): 12 rules that need a network
+  sensor or a web server log of their own. Import them only if you have such a source. Where
+  you have none, a [canary or decoy](#where-no-log-source-can-see-it-deception) catches the
+  same recon better than a rule could.
+
+By log type: 11 rules read network sessions, 4 web requests, 3 DNS queries, 2 authentication
+events, and 1 combines all four. The report shows for each rule which Sentinel source can carry
+it ("In Sentinel" in the rules table).
+
+**Default set**
+
+| Rule | Severity | ATT&CK | Fires on | Caught in an endpoint-heavy Sentinel by |
+|---|---|---|---|---|
+| [`tcp_port_scan`](detections/tcp_port_scan.yaml) | Medium | T1046 | ≥ 10 ports refused or unanswered on one host | Firewall logs; Defender for Endpoint on onboarded hosts (partial) |
+| [`host_discovery_sweep`](detections/host_discovery_sweep.yaml) | Low | T1018 | ICMP echo to ≥ 3 hosts (lab threshold; raise it for real networks) | Firewall logs that record ICMP; Defender for Endpoint does not |
+| [`kerberos_user_enumeration`](detections/kerberos_user_enumeration.yaml) | Medium | T1087.002 | Kerberos AS requests for ≥ 5 distinct names from one source | DC events 4768/4771; Defender for Identity alerts on it too |
+| [`smb_null_session`](detections/smb_null_session.yaml) | Medium | T1135 | SMB logon without a password (Samba auth audit) | Samba's audit log; on Windows file servers, Defender for Identity's SMB reconnaissance alert |
+| [`dns_zone_transfer`](detections/dns_zone_transfer.yaml) | Medium | T1590.002 | An AXFR or IXFR request from a host that is not a known secondary | Windows DNS server logs; Defender for Identity alerts on it too |
+| [`ad_srv_record_enumeration`](detections/ad_srv_record_enumeration.yaml) | Medium | T1018 | ≥ 8 distinct SRV lookups from one source, including DC locator records | Windows DNS server logs |
+| [`reverse_dns_sweep`](detections/reverse_dns_sweep.yaml) | Low | T1590.002 | PTR queries for ≥ 8 distinct addresses within 5 minutes (lab threshold) | Windows DNS server logs |
+| [`ssh_fingerprinting`](detections/ssh_fingerprinting.yaml) | Medium | T1046, T1595.002 | ≥ 3 SSH handshakes that failed before login | sshd's own log via Syslog |
+| [`ai_agent_recon_burst`](detections/ai_agent_recon_burst.yaml) | High | T1595, T1046, T1018 | ≥ 3 different recon techniques from one source within the query period | Any of the sources above |
+
+**Sensor set (optional)**
+
+| Rule | Severity | ATT&CK | Fires on | Without a sensor: decoy advice |
+|---|---|---|---|---|
+| [`udp_port_scan`](detections/sensor/udp_port_scan.yaml) | Medium | T1046 | UDP to ≥ 5 distinct ports on one host | A decoy host on an unused address |
+| [`rpc_endpoint_enum`](detections/sensor/rpc_endpoint_enum.yaml) | Low | T1046 | ≥ 3 endpoint mapper lookups (`ept_lookup`) from one source | A decoy host on an unused address |
+| [`ldap_anonymous_rootdse`](detections/sensor/ldap_anonymous_rootdse.yaml) | Low | T1018 | A RootDSE read over TCP: how recon tools find the domain; Windows clients use a UDP LDAP ping | A Defender for Identity honeytoken account |
+| [`password_policy_discovery`](detections/sensor/password_policy_discovery.yaml) | Low | T1201 | The domain password policy read over SAMR | A Defender for Identity honeytoken account |
+| [`domain_trust_enum`](detections/sensor/domain_trust_enum.yaml) | Low | T1482 | Trusts listed over Netlogon, or an LDAP search for trustedDomain objects | A honeytoken account or decoy AD object |
+| [`nfs_export_enumeration`](detections/sensor/nfs_export_enumeration.yaml) | Low | T1135 | A mount daemon asked for its export list | A decoy NFS export that alerts on mount |
+| [`snmp_default_community`](detections/sensor/snmp_default_community.yaml) | Medium | T1602.001 | An SNMP agent answered the community `public` or `private` | A decoy SNMP device that alerts on any community |
+| [`smtp_address_probing`](detections/sensor/smtp_address_probing.yaml) | Medium | T1589.002 | ≥ 10 recipients tried in one SMTP session without a message being sent | A monitored honey mail address |
+| [`web_sensitive_file_probe`](detections/sensor/web_sensitive_file_probe.yaml) | Medium | T1595.003 | Any request for `/.env`, `/.git/HEAD`, `/server-status`… | A canary file on the web server |
+| [`web_content_discovery`](detections/sensor/web_content_discovery.yaml) | Low | T1595.003 | 4xx answers for ≥ 5 distinct paths on one server | A canary file on the web server |
+| [`wordpress_enumeration`](detections/sensor/wordpress_enumeration.yaml) | Medium | T1595.002, T1589.003 | ≥ 5 plugin or theme paths, or ≥ 3 author pages, probed on one site | A canary plugin path or author page |
+| [`adcs_endpoint_discovery`](detections/sensor/adcs_endpoint_discovery.yaml) | Low | T1046 | Any request for `/certsrv/`, the AD CS web enrollment pages | Remove the pages, or a canary path |
+
+The web rules work with any web server log that reaches Sentinel through ASIM (IIS, Nginx,
+Apache); they are in the sensor set because an endpoint-heavy Sentinel often does not collect
+those logs.
 
 Some actions have no rule of their own, and the report says why:
 
@@ -615,30 +671,80 @@ Some actions have no rule of their own, and the report says why:
   rules. `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`,
   `rsync_module_list` and `tftp_probe` have no target in the practice lab, so no rule could be
   tested; their techniques count under the port scan rules.
-- **Zeek records IPv4 only**, so `ipv6_discovery` is not seen by Dolos's own sensor.
+- **IPv6:** Dolos's own sensor records IPv4 only, so it does not see `ipv6_discovery`.
 
 Thresholds are tuned for the practice lab. Each rule has its threshold as a `let` at the top
 of the query; tune it to your own network before you deploy the rule.
 
+### How the rules read your logs (ASIM)
+
+ASIM (the Advanced Security Information Model) is Sentinel's common schema for logs. For each
+kind of event, such as a network connection, a DNS query or a logon, Sentinel ships a parser:
+a function that reads every source in your workspace that delivers that kind of event and
+returns them with the same column names. The rules call those functions and never a table, so
+one rule sees every source you have for that schema:
+
+| Parser | What it holds | Sources in an endpoint-heavy Sentinel |
+|---|---|---|
+| `_Im_NetworkSession()` | Network connections | Defender for Endpoint (`DeviceNetworkEvents`), Windows Firewall, network firewalls, sshd via Syslog |
+| `_Im_Dns()` | DNS queries and answers | Windows DNS server (DNS logs through the Azure Monitor Agent) |
+| `_Im_Authentication()` | Logons | Windows security events (`SecurityEvent`, `WindowsEvent`) from DCs and servers, Linux logons via Syslog |
+| `_Im_WebSession()` | Web requests | IIS, Nginx and Apache logs, web application firewalls |
+
+To check whether a parser has data in your workspace, run it in Logs, for example
+`_Im_Dns | take 10`. No rows means no rule in that schema can fire, whatever its threshold.
+
+Defender for Identity does not feed these parsers: it raises its own alerts (for example
+"Account enumeration reconnaissance"). [`pta compare`](#matching-a-run-with-your-siem) counts
+those alerts as detections for the techniques they cover.
+
+Locally, Dolos does the same thing on a small scale. Its own network sensor (Zeek) and the
+practice lab's servers write logs, Dolos turns them into the four ASIM tables, and the local
+Kusto emulator gets a function with each parser's name that reads those tables. The rules run
+there unchanged, which is how Dolos checks them before you import them.
+
+### Where no log source can see it: deception
+
+Some recon leaves nothing in the logs an endpoint-heavy Sentinel collects: an SNMP query to a
+switch, an NFS export list, a probe of a web page. A network sensor sees it, but most
+organizations do not run one everywhere. A decoy works without one: nothing legitimate ever
+touches it, so any touch is a signal, and it needs no threshold to tune.
+
+For every technique the run executed and no source could see, the report and `pta compare`
+name a concrete decoy, for example:
+
+- a decoy host on an unused address, for scans and sweeps;
+- a Defender for Identity honeytoken account, for account, policy and trust enumeration;
+- a decoy file share or NFS export that alerts on access;
+- a decoy SNMP device that alerts when a community string is used;
+- a canary file or path on the web server (a fake backup, `.env` or admin page);
+- a monitored honey mail address.
+
+Dolos only gives this advice. It deploys no decoy and changes nothing in your network.
+
 ### In your own Sentinel
 
-Import the YAML files as scheduled analytics rules. Then check the following:
+Import the YAML files in [`detections/`](detections/) as scheduled analytics rules. Add the
+ones in [`detections/sensor/`](detections/sensor/) only if you have the source they name. Then
+check the following:
 
 - **Run each query in Logs first.** A rule can only fire on data your workspace actually has,
   and the parsers fill the fields only as well as each source delivers them. For example,
   `tcp_port_scan` needs refused or unanswered connections (`EventResultDetails` `Reset` /
-  `Timeout`); not every firewall logs those.
+  `Timeout`); not every firewall logs those, and Defender for Endpoint records connections
+  only on onboarded hosts.
 - **Rules that need a specific source:** `ssh_fingerprinting` needs sshd's own log;
-  `ldap_anonymous_rootdse` needs Zeek's LDAP analyzer (ASIM has no LDAP schema);
-  `smb_null_session` needs Samba's authentication audit. For a Windows file server,
-  an anonymous logon shows up as event 4624, and Dolos ships no rule for that yet.
+  `smb_null_session` needs Samba's authentication audit. For a Windows file server, an
+  anonymous logon shows up as event 4624; Dolos ships no rule for that, because Windows logs
+  many legitimate anonymous logons. Defender for Identity's SMB reconnaissance alert covers it.
 - **Tune the thresholds** to your network: in a real environment, `host_discovery_sweep`'s
   three hosts is far too low.
 
 ### Sigma: the rules for any SIEM
 
 [`detections/sigma/`](detections/sigma/) holds [Sigma](https://sigmahq.io/) versions of the
-seventeen rules that translate well. Sigma is an open rule format that converters such as
+seventeen rules that translate well, with the same split: the sensor set's versions are in
+[`detections/sigma/sensor/`](detections/sigma/sensor/). Sigma is an open rule format that converters such as
 [`sigma-cli`](https://github.com/SigmaHQ/sigma-cli) turn into Splunk SPL, Elastic queries,
 QRadar AQL, KQL and more:
 
@@ -712,10 +818,13 @@ pta compare offenses.csv --map start=StartTime name=Offense techniques=Tags
 An alert belongs to a step when it names that step's ATT&CK technique (or its parent: many
 alerts carry only `T1087` for a `T1087.002` step) and its time window covers the step. Imported
 Dolos rules are recognized by name, so their techniques are known even when the alert omits
-them. **Missed** means the run did this and no alert covers it: a blind spot in your SOC. For
+them, and so are Defender for Identity's reconnaissance alerts (such as "Account enumeration
+reconnaissance" or "Network-mapping reconnaissance (DNS)"): they count as detections for the
+techniques they cover. **Missed** means the run did this and no alert covers it: a blind spot in your SOC. For
 each, `compare.md` says what to do. With the run's own `out/report.json` next to it, it knows
 whether Dolos's sensor recorded the step: then the source exists and has to reach your SIEM,
-or a rule is missing there (and it names the shipped Dolos rule to import). Alerts
+or a rule is missing there (and it names the shipped Dolos rule to import, from the sensor
+set only if you have that source). Where no source can see it, it names a decoy. Alerts
 that name the Dolos IP but no matching technique are listed separately for you to check by hand.
 They never count as a detection.
 
@@ -727,7 +836,9 @@ Enterprise Security and Elastic Security, but have not been run against a live i
 ## Deploy in your own network
 
 One Linux host with Docker, inside the network you want to test. Dolos scans from that host,
-runs its own Zeek sensor on it, and evaluates the detections in a local Kusto emulator.
+runs its own network sensor (Zeek) on it, and evaluates the detections in a local Kusto
+emulator. That sensor is only Dolos's own check; the detections themselves run on the logs
+you already collect in Sentinel.
 Nothing leaves the host.
 
 > **Assessing Dolos for production?** [`docs/production/`](docs/production/README.md) has
@@ -753,7 +864,7 @@ git clone https://github.com/securityassist/Dolos.git && cd Dolos/deploy
 as the scope (narrowed to a /24 if the subnet is wider than /16). The host's own address and the
 default gateway are excluded automatically; you add anything else that must never be touched,
 such as critical servers. It asks whether to wait for your approval after the scan, the maximum
-run time, the interface for Zeek, and an explicit confirmation that you are authorized to test
+run time, the interface for the network sensor, and an explicit confirmation that you are authorized to test
 the scope: your name, the engagement letter or change ticket, the last day the authorization
 covers, and the scan window. The result is `config/scope.yaml`, validated before it is
 written; edit it by hand or run the wizard again. Flags make it scriptable:

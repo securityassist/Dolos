@@ -9,7 +9,7 @@ description: A host asked a domain controller over Netlogon which other domains 
 author: Security Assist
 date: 2026-12-21
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/domain_trust_enum.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/domain_trust_enum.yaml
 related:
   - id: 3fa7db68-59c0-4739-9eca-1acf2998b543
     type: derived

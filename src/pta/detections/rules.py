@@ -51,6 +51,7 @@ class Rule(BaseModel):
     model_config = ConfigDict(extra="allow", frozen=True)
 
     key: str = Field(exclude=True)   # file stem, e.g. "tcp_port_scan"
+    sensor: bool = Field(default=False, exclude=True)   # from detections/sensor/
     id: UUID
     name: str
     description: str
@@ -133,11 +134,24 @@ class Rule(BaseModel):
         return technique in self.relevantTechniques
 
 
-def load_rules(directory: str | Path = "detections") -> list[Rule]:
+SENSOR_DIR = "sensor"
+
+
+def load_rules(directory: str | Path = "detections", sensor: bool = True) -> list[Rule]:
+    """The default set in `directory`, plus the optional sensor set in `<directory>/sensor/`.
+
+    The default set is what an endpoint-heavy Sentinel can feed (Defender for Endpoint,
+    Defender for Identity, Windows and Linux logs). The sensor set needs a network sensor or a
+    web server log of its own; Dolos's own sensor feeds it in the local Kusto evaluation.
+    """
+    base = Path(directory)
+    paths = [(p, False) for p in sorted(base.glob("*.yaml"))]
+    if sensor:
+        paths += [(p, True) for p in sorted((base / SENSOR_DIR).glob("*.yaml"))]
     rules = []
-    for path in sorted(Path(directory).glob("*.yaml")):
+    for path, in_sensor in paths:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        rules.append(Rule.model_validate({**data, "key": path.stem}))
+        rules.append(Rule.model_validate({**data, "key": path.stem, "sensor": in_sensor}))
     ids = [r.id for r in rules]
     if len(ids) != len(set(ids)):
         raise ValueError("two rules share an id")

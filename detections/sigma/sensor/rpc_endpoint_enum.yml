@@ -24,7 +24,7 @@ description: One source made at least 3 ept_lookup calls within 15 minutes, list
 author: Security Assist
 date: 2026-12-21
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/rpc_endpoint_enum.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/rpc_endpoint_enum.yaml
 related:
   - id: fcc23b53-8035-4eca-b295-b740cce3b0ad
     type: derived

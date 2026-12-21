@@ -27,7 +27,7 @@ description: One client probed at least 5 distinct WordPress plugin or theme pat
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/wordpress_enumeration.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/wordpress_enumeration.yaml
 related:
   - id: 936eba5b-41b1-46c9-8330-c47771eda521
     type: derived

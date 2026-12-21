@@ -25,6 +25,7 @@ from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
 from pta.detections.rules import Rule
+from pta.detections.sources import DECEPTION, sentinel_source
 from pta.detections.visibility import StepVisibility, step_visibility
 from pta.telemetry.kusto import Kusto, KustoError
 
@@ -44,6 +45,8 @@ class RuleResult:
     sample: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
     telemetry: bool = True       # did the rule's data source deliver any rows?
+    sensor: bool = False         # from the optional sensor set (detections/sensor/)
+    sentinel: str = ""           # what feeds it in an endpoint-heavy Sentinel
 
 
 @dataclass
@@ -243,7 +246,8 @@ def run_rule(
 ) -> RuleResult:
     base = {"key": rule.key, "name": rule.name, "severity": rule.severity,
             "techniques": rule.relevantTechniques,
-            "telemetry": True if available is None else rule.has_telemetry(available)}
+            "telemetry": True if available is None else rule.has_telemetry(available),
+            "sensor": rule.sensor, "sentinel": sentinel_source(rule.key, rule.sensor)}
     try:
         rows = kusto.query(rule.query)
     except KustoError as exc:
@@ -277,7 +281,17 @@ def coverage(rules: list[Rule], results: list[RuleResult],
 def _sources_of(rules: list[Rule]) -> str:
     names = sorted({f"{c.connectorId} ({', '.join(c.dataTypes)})"
                     for r in rules for c in r.requiredDataConnectors})
-    return ", ".join(names) or "a network sensor (Zeek) on the way to the target"
+    return ", ".join(names) or "a network sensor on the way to the target"
+
+
+def _canary(technique: str, claiming: list[Rule]) -> str:
+    """Decoy advice where an endpoint-heavy Sentinel has no source for the technique."""
+    advice = DECEPTION.get(technique)
+    if not advice:
+        return ""
+    if claiming and all(r.sensor for r in claiming):
+        return f"; without such a sensor, place a canary: {advice}"
+    return f"; or place a canary: {advice}"
 
 
 def add_gaps(cov: list[TechniqueCoverage], rules: list[Rule],
@@ -296,14 +310,17 @@ def add_gaps(cov: list[TechniqueCoverage], rules: list[Rule],
         claiming = [r for r in rules if r.covers(c.technique)]
         if c.verdict == "no telemetry":
             c.gap = "no telemetry"
-            c.todo = f"bring this source to your SIEM and check there: {_sources_of(claiming)}"
+            c.todo = (f"bring this source to your SIEM and check there: {_sources_of(claiming)}"
+                      + _canary(c.technique, claiming))
         elif c.visible is False:
             c.gap = "not visible"
-            c.todo = f"collect a log source that records it: {_sources_of(claiming)}"
+            c.todo = (f"collect a log source that records it: {_sources_of(claiming)}"
+                      + _canary(c.technique, claiming))
         elif not claiming:
             c.gap = "no rule"
             c.todo = (f"write a rule for {c.technique} on what saw it "
-                      f"({', '.join(c.seen_by) or 'see the steps'})")
+                      f"({', '.join(c.seen_by) or 'see the steps'})"
+                      + _canary(c.technique, claiming))
         else:
             c.gap = "rule did not fire"
             c.todo = (f"tune {', '.join(r.key for r in claiming)}: check the threshold at the "
@@ -513,7 +530,9 @@ def to_markdown(report: Report) -> str:
     lines += ["## Rules", ""]
     if report.window is None and report.rules:
         lines += [f"**{NO_TELEMETRY}**", ""]
-    lines += ["| Rule | Severity | Techniques | Result |", "|---|---|---|---|"]
+    lines += ["Rules marked *sensor set* need a network sensor or web server log of their own; "
+              "the others run on what an endpoint-heavy Sentinel collects.", "",
+              "| Rule | Severity | Techniques | In Sentinel | Result |", "|---|---|---|---|---|"]
     for r in report.rules:
         if r.error:
             result = f"ERROR: {r.error}"
@@ -521,7 +540,9 @@ def to_markdown(report: Report) -> str:
             result = f"**fires** ({r.rows} rows)"
         else:
             result = "does not fire" if r.telemetry else "no telemetry from its source"
-        lines.append(f"| {r.name} | {r.severity} | {', '.join(r.techniques)} | {result} |")
+        where = ("*sensor set*: " if r.sensor else "") + _cell(r.sentinel, 120)
+        lines.append(f"| {r.name} | {r.severity} | {', '.join(r.techniques)} | {where} "
+                     f"| {result} |")
     lines += ["", "## Coverage of what the run executed", ""]
     if not report.coverage:
         lines.append("No executed actions found in the audit log for this telemetry window.")

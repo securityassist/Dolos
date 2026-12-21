@@ -31,9 +31,24 @@ Security fixes are marked **Security**.
 - Visibility apart from detection: for every step, the report says which log source recorded
   it. Each technique no rule caught gets a gap (not visible, no rule, rule did not fire) and
   what closes it. `pta compare` says the same for what your SIEM missed.
+- Decoy advice where no log source can see a technique: the report's gaps and `pta compare`
+  name a concrete canary or decoy (a decoy host, a Defender for Identity honeytoken account, a
+  decoy share or SNMP device, a canary file on the web server). Dolos deploys none of them.
+- `pta compare` counts Defender for Identity's reconnaissance alerts as detections for the
+  techniques they cover, also when the export has no technique column.
+- The rules table in the report and the dashboard says which Sentinel source can carry each
+  rule ("In Sentinel").
 
 ### Changed
 
+- The rules come in two sets. `detections/` holds the 9 an endpoint-heavy Sentinel can feed
+  (Defender for Endpoint, Defender for Identity, Windows and Linux logs); the 12 that need a
+  network sensor or web server log of their own moved to `detections/sensor/` (Sigma
+  versions to `detections/sigma/sensor/`). Rule ids are unchanged; the local evaluation still
+  runs all 21.
+- README: the intro leads with hardening, then detection; a section on maturity and
+  limitations, one on how the rules read ASIM, and one on deception. Dolos's own network sensor
+  is described as its own check, not as what the detections depend on.
 - The local LLM agent drives every run: `dolos init` no longer asks for a planner and the
   dashboard has no planner menu. The scripted planner (no AI) is test infrastructure (the
   lab's fixed scenarios, CI, the scorecard) and the fallback when the model gets stuck.

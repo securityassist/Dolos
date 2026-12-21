@@ -37,7 +37,7 @@ your organization carries out, with this repository supplying the means.
 | 8.10 Information deletion | | `retention_days`, `dolos purge` | `src/pta/retention.py`, `tests/test_policy.py` | Code + procedure (schedule it) |
 | 8.12 Data leakage prevention | | Nothing leaves the host; cloud models refused; services on 127.0.0.1 | [threat-model.md](threat-model.md) T5 | Code |
 | 8.15 Logging | | Hash-chained audit log of every proposal, allowed or refused, with authorization and policy | `src/pta/cage/audit.py`, `pta verify-audit` | Code |
-| 8.16 Monitoring activities | **Tests that monitoring works**, technique by technique; ships the detections (Sentinel KQL and Sigma) | | `detections/`, `out/report.md` | Code |
+| 8.16 Monitoring activities | **Tests that monitoring works**, technique by technique; ships the detections (Sentinel KQL and Sigma) | | `detections/`, `detections/sensor/`, `out/report.md` | Code |
 | 8.20 Network security | Shows what an intruder can learn from inside the network | Sensor records only Dolos's own traffic | `src/pta/setup_wizard.py` (`sensor_filter`) | Code |
 | 8.25, 8.28 Secure development and coding | | Typed parameters, no shell, allowlisted binaries, lint with security rules (ruff `S`), tests | `pyproject.toml`, `tests/` | Code |
 | 8.29 Security testing | A repeatable test of detection in acceptance and production | | Scorecard, report | Code |

@@ -25,7 +25,7 @@ description: One source sent UDP to at least 5 distinct ports on the same host w
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/udp_port_scan.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/udp_port_scan.yaml
 related:
   - id: 1e7f22ae-cff9-4b0c-a86f-7fb76fb15b09
     type: derived

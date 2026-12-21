@@ -9,7 +9,7 @@ import sigma_eval
 
 from pta.detections import load_rules
 
-SIGMA = sorted(Path("detections/sigma").glob("*.yml"))
+SIGMA = sorted(Path("detections/sigma").rglob("*.yml"))
 RULES = {r.key: r for r in load_rules()}
 ATTACKER = "10.66.2.100"
 
@@ -62,7 +62,7 @@ def test_sigma_rule_fires_on_the_lab_run(path):
 
 
 def test_content_discovery_is_quiet_on_the_smoke_run_and_fires_on_a_burst(monkeypatch):
-    docs = sigma_eval.load("detections/sigma/web_content_discovery.yml")
+    docs = sigma_eval.load("detections/sigma/sensor/web_content_discovery.yml")
     assert sigma_eval.fire(docs) == []
     burst = [{"ts": 100.0 + i, "c-ip": ATTACKER, "cs-uri-stem": f"/dir{i}", "sc-status": 404}
              for i in range(6)] + [

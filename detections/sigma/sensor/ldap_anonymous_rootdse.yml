@@ -8,7 +8,7 @@ description: A base-scope LDAP search of the empty base object (the RootDSE), wh
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/ldap_anonymous_rootdse.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/ldap_anonymous_rootdse.yaml
 related:
   - id: edf27909-2b02-43ab-b3ae-6fd1bdae6cfc
     type: derived

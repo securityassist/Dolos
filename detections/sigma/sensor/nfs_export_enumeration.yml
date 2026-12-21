@@ -9,7 +9,7 @@ description: A host asked an NFS server's mount daemon which directories it expo
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/nfs_export_enumeration.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/nfs_export_enumeration.yaml
 related:
   - id: d635483b-95a5-48f3-a38d-e0f783e95003
     type: derived

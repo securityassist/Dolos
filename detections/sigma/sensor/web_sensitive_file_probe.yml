@@ -7,7 +7,7 @@ description: A request for a file that should never be served (environment files
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/web_sensitive_file_probe.yaml
+  - https://github.com/securityassist/Dolos/blob/main/detections/sensor/web_sensitive_file_probe.yaml
 related:
   - id: f5d42c2d-0262-450d-bf5b-d5315d3f40c7
     type: derived

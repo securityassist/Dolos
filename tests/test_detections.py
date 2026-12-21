@@ -275,6 +275,27 @@ def test_each_gap_says_why_and_what_closes_it():
     assert by["T1135"].gap == "not visible" and "Samba" in by["T1135"].todo
     assert by["T1999"].gap == "no rule" and "Zeek conn" in by["T1999"].todo
     assert by["T1602.001"].visible is None    # no step measured: visibility unknown
+    assert "place a canary" in by["T1135"].todo and "decoy" in by["T1135"].todo
+
+
+def test_default_set_runs_on_an_endpoint_heavy_sentinel_and_the_rest_is_the_sensor_set():
+    from pta.detections.sources import DECEPTION, SENSOR_SOURCE, SENTINEL_SOURCE, sentinel_source
+
+    sensor = {r.key for r in RULES if r.sensor}
+    default = {r.key for r in RULES if not r.sensor}
+    assert len(RULES) == 21 and len(sensor) == 12
+    assert default == set(SENTINEL_SOURCE)          # every default rule names its source
+    assert {r.key for r in load_rules("detections", sensor=False)} == default
+    for r in RULES:
+        assert sentinel_source(r.key, r.sensor) == (SENSOR_SOURCE if r.sensor
+                                                   else SENTINEL_SOURCE[r.key])
+        if r.sensor:   # where no sensor exists, there is decoy advice instead
+            assert all(t in DECEPTION for t in r.relevantTechniques), r.key
+    md = to_markdown(Report(window=("a", "b"), rules=[
+        RuleResult(key=r.key, name=r.name, severity=r.severity, techniques=r.relevantTechniques,
+                   fired=False, rows=0, sensor=r.sensor,
+                   sentinel=sentinel_source(r.key, r.sensor)) for r in RULES], coverage=[]))
+    assert "| In Sentinel |" in md and "*sensor set*" in md and "DC events 4768/4771" in md
 
 
 def test_the_report_opens_with_the_work_list_then_the_gaps():

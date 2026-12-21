@@ -302,6 +302,7 @@ function renderReport(view) {
       el("td", {}, r.name),
       el("td", {}, r.severity),
       el("td", { cls: "mono" }, (r.techniques || []).join(", ")),
+      el("td", {}, (r.sensor ? "sensor set: " : "") + (r.sentinel || "–")),
       el("td", {}, result));
   }));
 }

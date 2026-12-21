@@ -134,6 +134,26 @@ def test_compare_ties_alerts_to_steps_by_technique_and_time(tmp_path):
     assert "## Missed by your SIEM: what to do" in to_markdown(result)
 
 
+def test_a_defender_for_identity_alert_counts_without_a_technique_column(tmp_path):
+    path = tmp_path / "alerts.json"
+    path.write_text(json.dumps([{
+        "StartTime": "2026-12-18T10:03:05Z", "EndTime": "2026-12-18T10:03:30Z",
+        "AlertName": "Account enumeration reconnaissance",
+        "ProductName": "Microsoft Defender for Identity"}]))
+    alerts = load_alerts(path, load_rules())
+    assert alerts[0].techniques == ["T1087.002"]
+    result = compare(load_run(_audit(tmp_path)), alerts)
+    (kerberos,) = [t for t in result.techniques if t.technique == "T1087.002"]
+    assert kerberos.verdict == "detected"
+    assert kerberos.alerts == ["Account enumeration reconnaissance "
+                               "(Microsoft Defender for Identity)"]
+
+    from pta.detections.siem import add_advice
+    add_advice(result, load_rules())
+    todo = {t.technique: t.todo for t in result.techniques}
+    assert "detections/sensor/" in todo["T1595.003"] and "canary" in todo["T1595.003"]
+
+
 def test_load_alerts_reads_the_logs_api_json_shape(tmp_path):
     path = tmp_path / "alerts.json"
     path.write_text(json.dumps({"tables": [{

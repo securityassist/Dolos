@@ -28,6 +28,7 @@ from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
 from pta.detections.rules import Rule
+from pta.detections.sources import DECEPTION, product_techniques
 
 # Alerts are written after the activity they describe (query period, ingestion delay), and an
 # alert's own StartTime/EndTime can be a few minutes off a step's audit timestamp.
@@ -322,6 +323,8 @@ def load_alerts(path: str | Path, rules: list[Rule] | None = None,
         rule = by_name.get(name)
         if rule and not techniques:   # an imported Dolos rule: its techniques are known
             techniques = list(rule.relevantTechniques)
+        if not techniques:            # a Defender for Identity alert, exported without them
+            techniques = product_techniques(name)
         begin = _parse_ts(_text(start))
         end_raw = _pick(row, "end", mapping)
         finish = _parse_ts(_text(end_raw)) if end_raw not in (None, "") else begin
@@ -418,8 +421,10 @@ def compare(run: Run, alerts: list[Alert]) -> Comparison:
                 if any(_related(t, a) for a in alert.techniques) and _overlaps(step, alert):
                     names.add(alert.name)
                     used.add(i)
-                    if alert.name not in tm.alerts:
-                        tm.alerts.append(alert.name)
+                    label = (f"{alert.name} ({alert.product})"
+                             if "Defender" in alert.product else alert.name)
+                    if label not in tm.alerts:
+                        tm.alerts.append(label)
         matches.append(StepMatch(step=step, alerts=sorted(names)))
     for tm in techniques.values():
         tm.alerts.sort()
@@ -436,19 +441,28 @@ def add_advice(c: Comparison, rules: list[Rule],
     for t in c.techniques:
         if t.verdict != "missed":
             continue
-        shipped = [r.key for r in rules if r.covers(t.technique)]
-        rule = (f"import {', '.join(shipped)} from detections/" if shipped
-                else f"write a rule for {t.technique}")
+        claiming = [r for r in rules if r.covers(t.technique)]
+        default = [r.key for r in claiming if not r.sensor]
+        sensor = [r.key for r in claiming if r.sensor]
+        if default:
+            rule = f"import {', '.join(default)} from detections/"
+        elif sensor:
+            rule = (f"import {', '.join(sensor)} from detections/sensor/ if you have that "
+                    "sensor")
+        else:
+            rule = f"write a rule for {t.technique}"
+        advice = DECEPTION.get(t.technique)
+        canary = f". Where no source can see it, place a canary: {advice}" if advice else ""
         seen = (visibility or {}).get(t.technique) or {}
         if seen.get("visible") is True:
             t.todo = (f"Dolos's own sensor recorded it ({', '.join(seen.get('seen_by') or [])}): "
-                      f"make sure that source reaches your SIEM, then {rule}")
+                      f"make sure that source reaches your SIEM, then {rule}{canary}")
         elif seen.get("visible") is False:
             t.todo = (f"not even Dolos's own sensor recorded it: collect a source on the way to "
-                      f"{', '.join(t.actions)}'s targets, then {rule}")
+                      f"{', '.join(t.actions)}'s targets, then {rule}{canary}")
         else:
             t.todo = (f"check that a source recording {', '.join(t.actions)} reaches your "
-                      f"SIEM, then {rule}")
+                      f"SIEM, then {rule}{canary}")
 
 
 def _cell(text: Any, limit: int = 120) -> str:
