@@ -282,9 +282,15 @@ def format_paths(paths: list[dict[str, Any]] | None) -> list[str]:
     """A short list of the possible attack paths; the report holds the evidence for each."""
     if not paths:
         return []
-    return ["possible attack paths (not tested; evidence in the report):"] + [
-        f"  {p['title']}: {', '.join(p['hosts'][:4])}"
-        + (f" and {len(p['hosts']) - 4} more" if len(p["hosts"]) > 4 else "") for p in paths]
+    lines = ["close these routes, most impact first (not tested; evidence in the report):"]
+    for n, p in enumerate(paths, 1):
+        hosts = ", ".join(p["hosts"][:4]) + (f" and {len(p['hosts']) - 4} more"
+                                            if len(p["hosts"]) > 4 else "")
+        lines.append(f"  {n}. {str(p.get('impact', '')).upper():<6} {p['title']}: {hosts}")
+        for a in (p.get("actions") or [])[:2]:
+            do = a["do"] if len(a["do"]) <= 110 else a["do"][:109] + "…"
+            lines.append(f"       {a['host']}: {do}")
+    return lines
 
 
 def format_results(results: dict[str, Any]) -> str:

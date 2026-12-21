@@ -6,8 +6,9 @@
 #
 # Needs only Docker with Compose v2: no real network, no Azure tenant, no cloud AI.
 # Options (environment): SEED=7 replays/varies the run, SPEED=4 shortens the agent's pauses,
-# KEEP=0 stops the lab afterwards (default: keep it running to explore), PLANNER=llm lets a
-# local model (Ollama, inside the lab) pick the follow-ups; run `make lab-llm-pull` once first.
+# KEEP=0 stops the lab afterwards (default: keep it running to explore). The local model
+# (Ollama, inside the lab) drives the run: run `make lab-llm-pull` once first. PLANNER=scripted
+# runs the fixed test scenario instead (no AI), as CI does.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -15,7 +16,7 @@ COMPOSE=(docker compose -f lab/docker-compose.yml)
 SEED=${SEED:-}
 SPEED=${SPEED:-}
 KEEP=${KEEP:-1}
-PLANNER=${PLANNER:-scripted}
+PLANNER=${PLANNER:-llm}
 CONFIG=config/lab.yaml
 PROFILE=()
 case "$PLANNER" in

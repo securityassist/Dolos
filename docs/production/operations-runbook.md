@@ -19,7 +19,7 @@ The operator and the authorizer are different people.
 1. **Written authorization.** A change ticket (in your own network) or an engagement letter
    (at a client) that names the scope, the exclusions, the window, the period and the
    contacts. Its number goes in `authorization.reference`.
-2. **Configure.** `./dolos init` asks for scope, exclusions, approval step, planner,
+2. **Configure.** `./dolos init` asks for scope, exclusions, approval step, model,
    authorization, reference, end date and window. Review `config/scope.yaml` against the
    ticket; `docker compose exec dolos pta check-config config/scope.yaml` validates it.
 3. **Exclude what must not be touched.** The wizard excludes the Dolos host and the gateway.

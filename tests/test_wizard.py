@@ -80,8 +80,7 @@ def test_interactive_init(tmp_path):
         "",                    # scope: accept 192.168.20.0/24
         "192.168.20.50/31",   # extra exclusion
         "n",                   # no approval wait
-        "llm",                 # a local model picks the follow-ups
-        "2",                   # the second model on the list
+        "2",                   # the second model on the list (always the model drives)
         "900",                 # max duration
         "",                    # interface: accept ens33
         "yes",                 # trace the route to the segments
@@ -172,7 +171,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
         "192.168.20.0/33", "8.8.8.0/24", "192.168.20.0/24",
         "192.168.20.999", "192.168.20.50",
         "maybe", "yes",
-        "robot", "scripted",
+        "2",                                            # model: the second on the list
         "an hour", "99999", "900",
         "",                                             # interface
         "tes", "no",                                    # traceroute
@@ -192,6 +191,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
     cfg = load_config(a.out)
     assert cfg.scope == ["192.168.20.0/24"] and "192.168.20.50" in cfg.exclude
     assert cfg.max_duration_s == 900 and cfg.approve_followups is True
+    assert cfg.planner == "llm" and cfg.llm.model == "qwen3.5:4b"
     assert cfg.segments.traceroute is False and cfg.window.start == "09:00"
     said = capsys.readouterr().out
     assert said.count("please answer yes or no") == 4

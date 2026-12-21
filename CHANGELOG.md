@@ -25,8 +25,19 @@ Security fixes are marked **Security**.
   evidence on the account path.
 - `segments.passive`, `segments.ipv6` and `segments.interface`, asked by `dolos init`. With
   passive discovery on, the sensor filter also admits multicast and broadcast name packets.
+- The report is a work list: it opens with the routes to close, by a fixed impact class
+  (high, medium, low), with a concrete action per host, followed by where detection falls
+  short. The evidence per route, segments, rules and the run's trace come after.
+- Visibility apart from detection: for every step, the report says which log source recorded
+  it. Each technique no rule caught gets a gap (not visible, no rule, rule did not fire) and
+  what closes it. `pta compare` says the same for what your SIEM missed.
 
 ### Changed
+
+- The local LLM agent drives every run: `dolos init` no longer asks for a planner and the
+  dashboard has no planner menu. The scripted planner (no AI) is test infrastructure (the
+  lab's fixed scenarios, CI, the scorecard) and the fallback when the model gets stuck.
+  `make demo` uses the model; `PLANNER=scripted make demo` runs the fixed scenario.
 
 - The dashboard is on while Dolos is up; `./dolos dashboard` shows its link, which stays the
   same until `./dolos dashboard --new-link`. It still listens on 127.0.0.1 only.

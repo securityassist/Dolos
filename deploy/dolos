@@ -60,7 +60,7 @@ in_dolos_advised() {
     -e DOLOS_RESERVE_GB="$reserve" dolos "$@"
 }
 
-uses_llm() { grep -qE '^planner: *llm' config/scope.yaml 2>/dev/null; }
+uses_llm() { ! grep -qE '^planner: *scripted' config/scope.yaml 2>/dev/null; }   # the default is the model
 
 chosen_model() {
   local m

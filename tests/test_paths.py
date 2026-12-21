@@ -78,12 +78,12 @@ def test_a_path_chains_what_several_hosts_showed():
     assert "Turn off account listing over anonymous LDAP" in listed["close"]
 
 
-def test_fewest_assumptions_come_first():
+def test_impact_first_then_fewest_assumptions():
     paths = attack_paths({h.ip: h for h in (
         host(FILES, [25, 445], smb_signing=False, snmp="Linux", users_by={"SMTP": {"x"}}),)},
         {"segments": []})
-    counts = [len(p["assumptions"]) for p in paths]
-    assert counts == sorted(counts) and paths[0]["id"] == "snmp-public"
+    # smb-relay is high impact; of the two low ones, SNMP needs no assumption, mail two.
+    assert [p["id"] for p in paths] == ["smb-relay", "snmp-public", "phishing"]
 
 
 def test_no_path_tells_how_to_attack():
@@ -126,9 +126,10 @@ def test_a_run_records_and_reports_its_paths(tmp_path):
     summary, _, runner, audit = run(tmp_path)
     end = next(r for r in read_records(audit) if r["event"] == "run_end")
     assert "file-shares" in {p["id"] for p in end["paths"]}
-    assert "possible attack paths (not tested" in format_results(summary.results)
+    assert "close these routes, most impact first" in format_results(summary.results)
     md = "\n".join(_run_markdown(run_trace(audit, None)))
-    assert "## Possible attack paths (not tested)" in md and "Dolos tested none" in md
+    assert "## Close these routes" in md and "## Evidence per route (not tested)" in md
+    assert "Dolos tested none" in md
     assert "**Only works if:**" in md and "**Close it:**" in md
     # It is analysis after the fact: every command was aimed at the scope by a normal step.
     actions = [r for r in read_records(audit) if r["event"] == "action"]
@@ -197,3 +198,30 @@ def test_web_enrollment_and_trusts_become_paths_only_when_seen():
     dc.trusts, dc.adcs = ["partner.example"], True
     ids = {p["id"] for p in attack_paths({"10.66.2.13": dc}, {})}
     assert ids == {"adcs-web-enrollment", "domain-trusts"}
+
+
+# --- the work list ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", EVIDENCE)
+def test_every_path_has_an_impact_class_and_an_action_per_host(path):
+    from pta.planner.paths import IMPACT
+
+    (p,) = found(EVIDENCE[path]).values()
+    assert p["impact"] == IMPACT[path] in ("high", "medium", "low")
+    assert [a["host"] for a in p["actions"]] == p["hosts"]
+    assert all(a["do"] and len(a["do"]) < 300 for a in p["actions"])
+
+
+def test_the_work_list_puts_high_impact_first():
+    paths = list(found(host("10.66.2.30", [53], zone=["a.lab", "b.lab"]), EVIDENCE["smb-relay"],
+                       host("10.66.2.20", [2049], exports=["/srv"])))
+    assert paths == ["smb-relay", "nfs-exports", "zone-transfer"]
+
+
+def test_account_actions_follow_the_measured_policy():
+    dc = host(DC, [88, 389, 445], users_by={"SMB null session": {"a"}},
+              password_policy={"min_length": 7, "lockout_threshold": 0})
+    (p,) = [x for x in found(dc).values() if x["id"] == "password-spraying"]
+    do = p["actions"][0]["do"]
+    assert "from 7 to 12" in do and "lockout threshold" in do and "SMB null session" in do

@@ -15,7 +15,7 @@ agreement, not a contract template; both are reviewed by the parties' own counse
 | **Authorizer**: name and role at the client, entitled to authorize testing of this network | Recorded in every run | `authorization.by` |
 | **Reference**: engagement or order number | Ties every run to this letter | `authorization.reference` |
 | **What Dolos does**: read-only reconnaissance, user enumeration without passwords, no exploitation | Sets expectations; the action list in the README is the annex | The action registry |
-| **AI planner or script** | Some clients want no AI involved | `planner:` |
+| **Local AI model**: the run is driven by a model on the Dolos host, nothing leaves it | Some clients ask about AI; the model only proposes, the cage decides | `llm.model` |
 | **Approval step**: whether the client wants to see the scan results before follow-ups | Human in the loop | `approve_followups:` |
 | **Contacts**: operator, client's technical contact, SOC, escalation, with phone numbers reachable during the window | Someone to call when something breaks | The runbook |
 | **Stop criteria**: who may order a stop, and how | Anyone on the contact list can stop a run | `./dolos stop` |

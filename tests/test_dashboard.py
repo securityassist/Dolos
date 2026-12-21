@@ -131,6 +131,8 @@ def test_start_approve_and_stop_go_through_control(dash, monkeypatch):
     status, _, _ = call(port, "POST", "/api/start", {"planner": "llm"})
     assert status == 200 and seen["start"] == ["--speed", "1.0", "--planner", "llm"]
     assert call(port, "POST", "/api/start", {"planner": "gpt-4"})[0] == 409
+    # the scripted planner is test infrastructure: not something the dashboard starts
+    assert call(port, "POST", "/api/start", {"planner": "scripted"})[0] == 409
     assert call(port, "POST", "/api/start", {"seed": "7; rm -rf /"})[0] == 409
 
     # approve needs a run that waits; mimic one

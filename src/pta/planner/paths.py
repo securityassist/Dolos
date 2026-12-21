@@ -10,7 +10,17 @@ same paths. Each path names
   * how to close it, and where an attempt would show.
 
 Something that was not measured is never evidence: a host whose SMB signing is unknown gives
-no relay path. There is no risk score; paths that need the fewest assumptions come first.
+no relay path.
+
+The report turns the paths into a work list: each path has a fixed impact class, by what an
+attacker would gain, and a concrete action per host. There is no risk score.
+
+  * high: accounts or the domain (passing on a logon, certificate enrollment, known
+    accounts with a place to log on);
+  * medium: data or a foothold (file shares, NFS exports, SMBv1, trusts, remote management);
+  * low: information that helps plan an attack (zone transfer, SNMP, WordPress, mail).
+
+Within a class, paths that need the fewest assumptions come first, then those on most hosts.
 """
 
 from __future__ import annotations
@@ -102,8 +112,8 @@ def _password_spraying(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
     if anonymous:
         close += f" Turn off account listing over {' and '.join(sorted(anonymous))}."
     return AttackPath(
-        "password-spraying", "From known account names to a logon", _sorted(where), evidence,
-        steps, ["at least one account has a common password",
+        "password-spraying", "Known account names and a place to log on with them",
+        _sorted(where), evidence, steps, ["at least one account has a common password",
                 "no second factor or lockout stops the attempts"],
         close, "Failed logons for many accounts from one source in a short time (Windows events "
         "4625 and 4771).")
@@ -312,10 +322,96 @@ RULES: tuple[Callable[[Hosts, dict[str, Any]], AttackPath | None], ...] = (
     _zone_transfer, _wordpress, _phishing, _remote_management, _adcs_web, _trusts)
 
 
+IMPACT: dict[str, str] = {
+    "password-spraying": "high", "smb-relay": "high", "adcs-web-enrollment": "high",
+    "file-shares": "medium", "nfs-exports": "medium", "smbv1": "medium",
+    "domain-trusts": "medium", "remote-management": "medium",
+    "zone-transfer": "low", "snmp-public": "low", "wordpress": "low", "phishing": "low",
+}
+IMPACT_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+# --- what to do, per host: the work list ---------------------------------------------------
+
+
+def _do_accounts(ip: str, h: HostState, net: dict[str, Any]) -> str:
+    todo = []
+    anonymous = [s for s in ("SMB null session", "anonymous LDAP") if h.users_by.get(s)]
+    if anonymous:
+        todo.append(f"turn off account listing over {' and '.join(anonymous)} "
+                    "(RestrictAnonymous, no anonymous LDAP reads)")
+    policy = h.password_policy
+    if isinstance(policy.get("min_length"), int) and policy["min_length"] < 12:
+        todo.append(f"raise the minimum password length from {policy['min_length']} to 12 "
+                    "or more")
+    if policy.get("lockout_threshold") == 0:
+        todo.append("set an account lockout threshold")
+    if policy:
+        todo.append("stop handing out the password policy without a logon")
+    logins = [n for p, n in LOGIN_PORTS.items() if p in h.services]
+    if logins:
+        todo.append(f"require multi-factor authentication for logons over {', '.join(logins)}")
+    if h.users_by.get("Kerberos") and not anonymous:
+        todo.append("Kerberos confirms names by design: watch for AS-REQ bursts (event 4768)")
+    return "; ".join(todo) or "review which accounts this host confirms to anyone"
+
+
+def _do_shares(ip: str, h: HostState, net: dict[str, Any]) -> str:
+    names = _shares({ip: h}).get(ip, [])
+    return f"remove guest and anonymous access to {_names(names)}"
+
+
+def _do_remote(ip: str, h: HostState, net: dict[str, Any]) -> str:
+    ports = ", ".join(map(str, sorted(set(h.services) & MANAGEMENT_PORTS)))
+    return f"allow port{'s' if ',' in ports else ''} {ports} only from the management network"
+
+
+def _do_wordpress(ip: str, h: HostState, net: dict[str, Any]) -> str:
+    todo = []
+    if h.wordpress:
+        todo.append(f"update or remove {_names(h.wordpress, 3)}")
+    if h.users_by.get("WordPress"):
+        todo.append("hide the author archives and put a second factor on wp-login.php")
+    return "; ".join(todo)
+
+
+ACTIONS: dict[str, Callable[[str, HostState, dict[str, Any]], str]] = {
+    "password-spraying": _do_accounts,
+    "smb-relay": lambda ip, h, n: (
+        "require SMB signing (Group Policy 'Microsoft network server: Digitally sign "
+        "communications (always)', or 'server signing = mandatory' in Samba)"),
+    "smbv1": lambda ip, h, n: (
+        "turn off SMBv1 (Set-SmbServerConfiguration -EnableSMB1Protocol $false, or "
+        "'server min protocol = SMB2' in Samba)"),
+    "file-shares": _do_shares,
+    "nfs-exports": lambda ip, h, n: f"limit {_names(h.exports, 3)} to named client hosts",
+    "snmp-public": lambda ip, h, n: (
+        "replace the community 'public' with SNMPv3, allowed only from the monitoring server"),
+    "zone-transfer": lambda ip, h, n: (
+        "allow zone transfers only to the secondary name servers (allow-transfer)"),
+    "wordpress": _do_wordpress,
+    "phishing": lambda ip, h, n: (
+        "answer the same for unknown and known recipients (no VRFY, no early RCPT rejects)"),
+    "remote-management": _do_remote,
+    "adcs-web-enrollment": lambda ip, h, n: (
+        "turn off web enrollment on /certsrv/, or require HTTPS with Extended Protection "
+        "and turn off NTLM there"),
+    "domain-trusts": lambda ip, h, n: (
+        f"review the trust{'s' if len(h.trusts or []) > 1 else ''} with "
+        f"{_names(list(h.trusts or []), 3)}: remove what is not needed, use selective "
+        "authentication and SID filtering on the rest"),
+}
+
+
 def attack_paths(hosts: Hosts, network: dict[str, Any]) -> list[dict[str, Any]]:
-    """The paths that follow from these findings: fewest assumptions first, then most hosts."""
+    """The paths that follow from these findings, as a work list: by impact class, then
+    fewest assumptions, then most hosts. Each carries what to do on each of its hosts."""
     ordered = {ip: hosts[ip] for ip in sorted(hosts, key=ipaddress.ip_address)}
     found = [p for rule in RULES if (p := rule(ordered, network)) is not None]
-    found.sort(key=lambda p: (len(p.assumptions), -len(p.hosts)))   # stable: then rule order
-    return [{**asdict(p), "steps": [{"what": w, "technique": t} for w, t in p.steps]}
+    found.sort(key=lambda p: (IMPACT_ORDER[IMPACT[p.id]], len(p.assumptions),
+                              -len(p.hosts)))   # stable: then rule order
+    return [{**asdict(p), "steps": [{"what": w, "technique": t} for w, t in p.steps],
+             "impact": IMPACT[p.id],
+             "actions": [{"host": ip, "do": ACTIONS[p.id](ip, ordered[ip], network)}
+                         for ip in p.hosts if ip in ordered]}
             for p in found]

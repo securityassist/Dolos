@@ -123,6 +123,16 @@ def test_compare_ties_alerts_to_steps_by_technique_and_time(tmp_path):
     assert "**missed**" in md and "fit no step" in md and "Suspicious traffic" in md
     assert json.loads(result.to_json())["missed"] == ["T1018", "T1135", "T1595.003"]
 
+    from pta.detections.siem import add_advice
+    add_advice(result, load_rules(), {"T1135": {"visible": True, "seen_by": ["Zeek conn"]},
+                                      "T1018": {"visible": False}})
+    todo = {t.technique: t.todo for t in result.techniques}
+    assert "reaches your SIEM" in todo["T1135"] and "Zeek conn" in todo["T1135"]
+    assert "smb_null_session" in todo["T1135"]
+    assert "not even Dolos's own sensor" in todo["T1018"]
+    assert todo["T1046"] is None                      # detected: nothing to do
+    assert "## Missed by your SIEM: what to do" in to_markdown(result)
+
 
 def test_load_alerts_reads_the_logs_api_json_shape(tmp_path):
     path = tmp_path / "alerts.json"

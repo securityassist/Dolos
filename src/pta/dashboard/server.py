@@ -170,9 +170,11 @@ class Dashboard:
         seed = body.get("seed")
         if seed not in (None, "") and not (isinstance(seed, int) and 0 <= seed < 2**31):
             raise control.ControlError("seed must be a whole number (or empty)")
+        # The dashboard runs the configured planner, or the local LLM agent. The scripted
+        # planner is test infrastructure: only `pta run --planner scripted` chooses it.
         planner = body.get("planner")
-        if planner not in (None, "scripted", "llm"):
-            raise control.ControlError("planner must be scripted or llm")
+        if planner not in (None, "llm"):
+            raise control.ControlError("the dashboard only starts the local LLM agent")
         with self._lock:
             pid, _ = control.start_checked(self.config, self.run_dir,
                                            seed=None if seed in (None, "") else seed,

@@ -30,12 +30,6 @@
       </div>
       <dl id="config-list" class="facts"></dl>
       <div class="actions">
-        <label class="field">Planner
-          <select id="planner-select">
-            <option value="scripted">scripted (no AI)</option>
-            <option value="llm">local LLM agent</option>
-          </select>
-        </label>
         <label class="field">Seed <input id="seed-input" type="number" min="0" placeholder="random"></label>
         <button id="start-btn" class="btn btn-primary">Start run</button>
       </div>
@@ -93,7 +87,7 @@
 
     <section class="card" id="report-card" hidden>
       <div class="card-head">
-        <h2>Detection report</h2>
+        <h2>Report</h2>
         <span id="report-meta" class="muted mono"></span>
       </div>
       <p id="report-planner" class="planner-line"></p>
@@ -104,21 +98,32 @@
           check it against the steps and the coverage.</p>
       </div>
       <div id="paths-box" hidden>
-        <h3>Possible attack paths (not tested)</h3>
-        <p class="muted small">What an attacker could try next, given what this run saw. Dolos
-          tested none of it. The report holds the evidence and the assumptions.</p>
-        <ol id="paths"></ol>
+        <h3>Close these routes</h3>
+        <p class="muted small">Most impact first: high gives an attacker accounts or the domain,
+          medium data or a foothold, low information. Dolos tested none of it; the report holds
+          the evidence and the assumptions.</p>
+        <ol id="paths" class="worklist"></ol>
         <div id="path-choices-box" hidden>
           <h4>Which to close first, according to the model</h4>
           <p class="muted small">Written by the local AI model. It could only choose from the
-            paths above; check its reasons against the evidence.</p>
+            routes above; check its reasons against the evidence.</p>
           <ol id="path-choices"></ol>
+        </div>
+      </div>
+      <div id="gaps-box" hidden>
+        <h3>Where your detection falls short</h3>
+        <p id="gaps-summary" class="muted small"></p>
+        <div class="table-wrap">
+          <table id="gaps-table">
+            <thead><tr><th>Technique</th><th>Recorded by</th><th>Gap</th><th>What to do</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
       <h3>Coverage of what the run executed</h3>
       <div class="table-wrap">
         <table id="coverage-table">
-          <thead><tr><th>Technique</th><th>Executed by</th><th>Detected by</th><th>Verdict</th></tr></thead>
+          <thead><tr><th>Technique</th><th>Executed by</th><th>Recorded by</th><th>Detected by</th><th>Verdict</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>

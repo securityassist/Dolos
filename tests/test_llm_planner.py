@@ -422,7 +422,8 @@ def test_without_a_usable_answer_the_paths_stand_alone(tmp_path, choices):
     _, _, records = run(tmp_path, FakeModel(SWEEP, *SCANS, SHARES, choices=choices))
     assert not [r for r in records if r["event"] == "agent_paths"]
     md = "\n".join(_run_markdown(run_trace(tmp_path / "audit.jsonl", None)))
-    assert "## Possible attack paths (not tested)" in md and "according to the model" not in md
+    assert "## Close these routes" in md and "## Evidence per route (not tested)" in md
+    assert "according to the model" not in md
 
 
 CAMERA = """<nmaprun><host><status state="up" reason="user-set"/>

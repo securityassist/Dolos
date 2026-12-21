@@ -25,6 +25,7 @@ from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
 from pta.detections.rules import Rule
+from pta.detections.visibility import StepVisibility, step_visibility
 from pta.telemetry.kusto import Kusto, KustoError
 
 # Audit entries this far outside the loaded telemetry's time range still count as part of the
@@ -53,6 +54,11 @@ class TechniqueCoverage:
     rules_silent: list[str]     # keys of rules that claim it, had data, and did not fire
     rules_no_data: list[str] = field(default_factory=list)  # claim it, but got no data
     no_trace: bool = False      # only executed by actions that leave no network trace
+    # Visibility, apart from detection (visibility.py): None when it was not measured.
+    visible: bool | None = None
+    seen_by: list[str] = field(default_factory=list)   # log sources that recorded its steps
+    gap: str | None = None      # not visible / no rule / rule did not fire
+    todo: str | None = None     # what closes the gap
 
     @property
     def detected(self) -> bool:
@@ -102,6 +108,11 @@ class Report:
     rules: list[RuleResult]
     coverage: list[TechniqueCoverage]
     run: RunTrace | None = None
+    steps: list[StepVisibility] = field(default_factory=list)   # per step: who recorded it
+
+    @property
+    def gaps(self) -> list[TechniqueCoverage]:
+        return [c for c in self.coverage if c.gap]
 
     @property
     def blind_spots(self) -> list[str]:
@@ -119,6 +130,7 @@ class Report:
                          for c in self.coverage],
             "blind_spots": self.blind_spots,
             "no_telemetry": self.no_telemetry,
+            "steps": [{**asdict(s), "visible": s.visible} for s in self.steps],
             "run": ({**asdict(self.run), "label": self.run.label} if self.run else None),
         }
         return json.dumps(data, indent=2, default=str)
@@ -130,7 +142,8 @@ def _parse_ts(value: str) -> datetime:
 
 def data_window(kusto: Kusto) -> tuple[str, str] | None:
     rows = kusto.query(
-        "union ASimNetworkSessionLogs, ASimWebSessionLogs, ASimAuthenticationEventLogs"
+        "union isfuzzy=true ASimNetworkSessionLogs, ASimWebSessionLogs,"
+        " ASimAuthenticationEventLogs, ASimDnsActivityLogs"
         " | summarize First = min(TimeGenerated), Last = max(TimeGenerated)")
     if not rows or rows[0]["First"] is None:
         return None
@@ -140,8 +153,9 @@ def data_window(kusto: Kusto) -> tuple[str, str] | None:
 def available_sources(kusto: Kusto) -> set[tuple[str, str]]:
     """(table, EventProduct) pairs that hold at least one row."""
     rows = kusto.query(
-        "union withsource=Table ASimNetworkSessionLogs, ASimWebSessionLogs,"
-        " ASimAuthenticationEventLogs | summarize Rows = count() by Table, EventProduct")
+        "union isfuzzy=true withsource=Table ASimNetworkSessionLogs, ASimWebSessionLogs,"
+        " ASimAuthenticationEventLogs, ASimDnsActivityLogs"
+        " | summarize Rows = count() by Table, EventProduct")
     return {(r["Table"], r["EventProduct"]) for r in rows if r.get("Rows")}
 
 
@@ -260,6 +274,42 @@ def coverage(rules: list[Rule], results: list[RuleResult],
     return out
 
 
+def _sources_of(rules: list[Rule]) -> str:
+    names = sorted({f"{c.connectorId} ({', '.join(c.dataTypes)})"
+                    for r in rules for c in r.requiredDataConnectors})
+    return ", ".join(names) or "a network sensor (Zeek) on the way to the target"
+
+
+def add_gaps(cov: list[TechniqueCoverage], rules: list[Rule],
+             steps: list[StepVisibility]) -> None:
+    """The negative list: per technique no rule caught, why not and what closes it.
+
+    Not visible: no log source recorded any of its steps, so collect one. Visible but no
+    rule names it: write one. Visible and a rule names it but stayed silent: tune it."""
+    for c in cov:
+        mine = [s for s in steps if c.technique in s.techniques]
+        if mine:
+            c.visible = any(s.visible for s in mine)
+            c.seen_by = sorted({src for s in mine for src in s.seen_by})
+        if c.verdict in ("detected", "no network trace"):
+            continue
+        claiming = [r for r in rules if r.covers(c.technique)]
+        if c.verdict == "no telemetry":
+            c.gap = "no telemetry"
+            c.todo = f"bring this source to your SIEM and check there: {_sources_of(claiming)}"
+        elif c.visible is False:
+            c.gap = "not visible"
+            c.todo = f"collect a log source that records it: {_sources_of(claiming)}"
+        elif not claiming:
+            c.gap = "no rule"
+            c.todo = (f"write a rule for {c.technique} on what saw it "
+                      f"({', '.join(c.seen_by) or 'see the steps'})")
+        else:
+            c.gap = "rule did not fire"
+            c.todo = (f"tune {', '.join(r.key for r in claiming)}: check the threshold at the "
+                      "top of its query against what this run did")
+
+
 def evaluate(kusto: Kusto, rules: list[Rule], audit_path: str | Path) -> Report:
     window = data_window(kusto)
     try:
@@ -269,8 +319,10 @@ def evaluate(kusto: Kusto, rules: list[Rule], audit_path: str | Path) -> Report:
     results = [run_rule(kusto, rule, available=available) for rule in rules]
     trace = run_trace(audit_path, window)
     actions = executed_actions(audit_path, window, trace.run_id if trace else None)
-    return Report(window=window, rules=results, coverage=coverage(rules, results, actions),
-                  run=trace)
+    cov = coverage(rules, results, actions)
+    steps = step_visibility(kusto, audit_path, trace.run_id) if trace and window else []
+    add_gaps(cov, rules, steps)
+    return Report(window=window, rules=results, coverage=cov, run=trace, steps=steps)
 
 
 def _cell(text: Any, limit: int = 220) -> str:
@@ -330,17 +382,47 @@ def _segments_markdown(network: dict[str, Any] | None) -> list[str]:
     return lines
 
 
-def _paths_markdown(paths: list[dict[str, Any]] | None,
-                    choices: list[dict[str, str]]) -> list[str]:
+def _worklist_markdown(paths: list[dict[str, Any]] | None,
+                       choices: list[dict[str, str]]) -> list[str]:
+    """The report's first section: what to do, by impact, with an action per host."""
     if paths is None:
         return []
-    lines = ["## Possible attack paths (not tested)", "",
-             "What an attacker could try next, given what this run saw. Dolos tested none of "
-             "these steps: it only does reconnaissance. Fixed rules derive the paths from the "
-             "findings; the ones that need the fewest assumptions come first.", ""]
+    lines = ["## Close these routes", "",
+             "What this run's findings open up, most impact first: high gives an attacker "
+             "accounts or the domain, medium data or a foothold, low information to plan with. "
+             "Within a class, the routes that need the fewest assumptions come first. Dolos "
+             "tested none of them; the evidence for each is further down.", ""]
     if not paths:
-        return lines + ["No path follows from what this run saw. That does not prove there is "
-                        "none.", ""]
+        return lines + ["No route follows from what this run saw. That does not prove there "
+                        "is none.", ""]
+    for n, p in enumerate(paths, 1):
+        hosts = ", ".join(p["hosts"][:6]) + (f" and {len(p['hosts']) - 6} more"
+                                            if len(p["hosts"]) > 6 else "")
+        lines.append(f"{n}. **{p.get('impact', '?').upper()}: {p['title']}** ({hosts})")
+        for a in p.get("actions") or []:
+            lines.append(f"    - {a['host']}: {_cell(a['do'], 300)}")
+        if not p.get("actions"):
+            lines.append(f"    - {_cell(p['close'], 300)}")
+    lines.append("")
+    number = {p["id"]: (n, p["title"]) for n, p in enumerate(paths, 1)}
+    picked = [c for c in choices if c.get("id") in number]
+    if picked:
+        lines += ["### Which to close first, according to the model", "",
+                  "Written by the local AI model. It could only choose from the routes above; "
+                  "check its reasons against the evidence.", "",
+                  *[f"{i}. **{number[c['id']][1]}** (route {number[c['id']][0]}): "
+                    f"{_cell(c.get('reason'), 240)}" for i, c in enumerate(picked, 1)], ""]
+    return lines
+
+
+def _paths_markdown(paths: list[dict[str, Any]] | None) -> list[str]:
+    """The evidence behind each route of the work list."""
+    if not paths:
+        return []
+    lines = ["## Evidence per route (not tested)", "",
+             "What an attacker could try next, given what this run saw. Dolos tested none of "
+             "these steps: it only does reconnaissance. Fixed rules derive the routes from the "
+             "findings.", ""]
     for n, p in enumerate(paths, 1):
         steps = "; then ".join(f"{s['what']} ({s['technique']})" for s in p["steps"])
         assumes = "; ".join(p["assumptions"]) or "nothing further: the information is already out"
@@ -351,21 +433,33 @@ def _paths_markdown(paths: list[dict[str, Any]] | None,
                   f"- **Only works if:** {assumes}.",
                   f"- **Close it:** {p['close']}",
                   f"- **Where it would show:** {p['detect']}", ""]
-    number = {p["id"]: (n, p["title"]) for n, p in enumerate(paths, 1)}
-    picked = [c for c in choices if c.get("id") in number]
-    if picked:
-        lines += ["### Which to close first, according to the model", "",
-                  "Written by the local AI model. It could only choose from the paths above; "
-                  "check its reasons against the evidence.", "",
-                  *[f"{i}. **{number[c['id']][1]}** (path {number[c['id']][0]}): "
-                    f"{_cell(c.get('reason'), 240)}" for i, c in enumerate(picked, 1)], ""]
     return lines
 
 
-def _run_markdown(run: RunTrace) -> list[str]:
+def _gaps_markdown(report: Report) -> list[str]:
+    """Where detection falls short: per technique no rule caught, why, and what to do."""
+    if not report.coverage:
+        return []
+    caught = sum(1 for c in report.coverage if c.verdict == "detected")
+    lines = ["## Where your detection falls short", "",
+             f"{caught} of {len(report.coverage)} techniques this run executed were detected. "
+             "For each of the others: did any log source record it at all (visibility), and "
+             "what closes the gap. Not visible: collect a source. Visible but no rule: write "
+             "one. Visible and a rule that stayed silent: tune it.", ""]
+    gaps = report.gaps
+    if not gaps:
+        return lines + ["No gap: every technique was detected, or leaves no network trace.", ""]
+    lines += ["| Technique | Executed by | Recorded by | Gap | What to do |",
+              "|---|---|---|---|---|"]
+    for c in gaps:
+        seen = ", ".join(c.seen_by) or ("nothing" if c.visible is False else "not measured")
+        lines.append(f"| {c.technique} | {', '.join(c.actions)} | {_cell(seen, 80)} | "
+                     f"{c.gap} | {_cell(c.todo, 240)} |")
+    return lines + [""]
+
+
+def _drive_markdown(run: RunTrace) -> list[str]:
     lines = ["## Who drove the run", "", f"Planner: {run.label}", ""]
-    lines += _segments_markdown(run.network)
-    lines += _paths_markdown(run.paths, run.path_choices)
     if run.planner.get("kind") != "llm":
         return lines
     lines += ["## Agent trace", "",
@@ -387,9 +481,15 @@ def _run_markdown(run: RunTrace) -> list[str]:
     if run.assessment:
         lines += ["", "## Agent assessment", "", "> " + _cell(run.assessment, 2000), "",
                   "Written by the model at the end of the run. It was never executed; check it "
-                  "against the trace and the coverage below."]
+                  "against the trace and the coverage."]
     lines.append("")
     return lines
+
+
+def _run_markdown(run: RunTrace) -> list[str]:
+    """The run's own sections, in report order (without the detection gaps)."""
+    return (_worklist_markdown(run.paths, run.path_choices) + _segments_markdown(run.network)
+            + _paths_markdown(run.paths) + _drive_markdown(run))
 
 
 NO_TELEMETRY = (
@@ -400,11 +500,16 @@ NO_TELEMETRY = (
 
 
 def to_markdown(report: Report) -> str:
-    lines = ["# Dolos detection report", ""]
+    lines = ["# Dolos report", ""]
     if report.window:
         lines += [f"Telemetry window: {report.window[0]} to {report.window[1]}", ""]
-    if report.run:
-        lines += _run_markdown(report.run)
+    run = report.run
+    if run:
+        lines += [f"Planner: {run.label}", ""]
+        lines += _worklist_markdown(run.paths, run.path_choices)
+    lines += _gaps_markdown(report)
+    if run:
+        lines += _segments_markdown(run.network) + _paths_markdown(run.paths)
     lines += ["## Rules", ""]
     if report.window is None and report.rules:
         lines += [f"**{NO_TELEMETRY}**", ""]
@@ -421,12 +526,14 @@ def to_markdown(report: Report) -> str:
     if not report.coverage:
         lines.append("No executed actions found in the audit log for this telemetry window.")
     else:
-        lines += ["| Technique | Executed by | Detected by | Verdict |", "|---|---|---|---|"]
+        lines += ["| Technique | Executed by | Recorded by | Detected by | Verdict |",
+                  "|---|---|---|---|---|"]
         for c in report.coverage:
             verdict = {"detected": "detected", "blind spot": "**blind spot**",
                        "no telemetry": "no telemetry",
                        "no network trace": "no network trace"}[c.verdict]
-            lines.append(f"| {c.technique} | {', '.join(c.actions)} | "
+            seen = ", ".join(c.seen_by) or {False: "nothing", None: "-"}.get(c.visible, "-")
+            lines.append(f"| {c.technique} | {', '.join(c.actions)} | {_cell(seen, 80)} | "
                          f"{', '.join(c.rules_fired) or '-'} | {verdict} |")
         if report.no_telemetry:
             lines += ["", "*No telemetry*: every rule for this technique needs a log source "
@@ -436,4 +543,6 @@ def to_markdown(report: Report) -> str:
             lines += ["", "*No network trace*: " + "; ".join(
                 f"{a}: {why}" for a, why in NO_NETWORK_TRACE.items()) + ". No rule can see "
                 "these; they are not counted as blind spots."]
+    if run:
+        lines += [""] + _drive_markdown(run)
     return "\n".join(lines) + "\n"

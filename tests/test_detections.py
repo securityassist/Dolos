@@ -249,3 +249,54 @@ def test_a_silent_sensor_is_said_plainly_not_hidden_in_every_rule():
     assert "Dolos's own sensor recorded nothing" in md and "docker compose logs zeek" in md
     md = to_markdown(Report(window=("a", "b"), rules=rules, coverage=[]))
     assert "recorded nothing" not in md
+
+
+# --- visibility apart from detection: the negative list ------------------------------
+
+
+def test_each_gap_says_why_and_what_closes_it():
+    from pta.detections.evaluate import add_gaps
+    from pta.detections.visibility import StepVisibility
+
+    actions = [{"action": "port_scan", "mitre": ["T1046"]},
+               {"action": "smb_list_shares", "mitre": ["T1135"]},
+               {"action": "snmp_query", "mitre": ["T1602.001"]},
+               {"action": "x_unclaimed", "mitre": ["T1999"]}]
+    results = [RuleResult(key=r.key, name=r.name, severity=r.severity,
+                          techniques=r.relevantTechniques, fired=False, rows=0)
+               for r in RULES]
+    cov = coverage(RULES, results, actions)
+    steps = [StepVisibility(1, "port_scan", ["T1046"], ["10.66.2.10"], ["Zeek conn"]),
+             StepVisibility(2, "smb_list_shares", ["T1135"], ["10.66.2.12"], []),
+             StepVisibility(3, "x_unclaimed", ["T1999"], ["10.66.2.12"], ["Zeek conn"])]
+    add_gaps(cov, RULES, steps)
+    by = {c.technique: c for c in cov}
+    assert by["T1046"].gap == "rule did not fire" and "tcp_port_scan" in by["T1046"].todo
+    assert by["T1135"].gap == "not visible" and "Samba" in by["T1135"].todo
+    assert by["T1999"].gap == "no rule" and "Zeek conn" in by["T1999"].todo
+    assert by["T1602.001"].visible is None    # no step measured: visibility unknown
+
+
+def test_the_report_opens_with_the_work_list_then_the_gaps():
+    from pta.detections.evaluate import Report, RunTrace, add_gaps, to_markdown
+    from pta.detections.visibility import StepVisibility
+
+    path = {"id": "smb-relay", "title": "Passing on a logon", "hosts": ["10.66.2.12"],
+            "evidence": ["10.66.2.12 does not require SMB signing"],
+            "steps": [{"what": "x", "technique": "T1557.001"}], "assumptions": [],
+            "close": "Require SMB signing.", "detect": "4624", "impact": "high",
+            "actions": [{"host": "10.66.2.12", "do": "require SMB signing"}]}
+    actions = [{"action": "port_scan", "mitre": ["T1046"]}]
+    results = [RuleResult(key=r.key, name=r.name, severity=r.severity,
+                          techniques=r.relevantTechniques, fired=False, rows=0)
+               for r in RULES]
+    cov = coverage(RULES, results, actions)
+    add_gaps(cov, RULES, [StepVisibility(1, "port_scan", ["T1046"], ["10.66.2.10"], [])])
+    report = Report(window=("a", "b"), rules=results, coverage=cov,
+                    run=RunTrace("r", {"kind": "llm", "model": "m"}, [], [], paths=[path]))
+    md = to_markdown(report)
+    order = [md.index(h) for h in ("## Close these routes", "## Where your detection falls short",
+                                   "## Evidence per route", "## Rules", "## Who drove the run")]
+    assert order == sorted(order)
+    assert "1. **HIGH: Passing on a logon**" in md and "10.66.2.12: require SMB signing" in md
+    assert "| T1046 | port_scan | nothing | not visible |" in md

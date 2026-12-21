@@ -7,6 +7,9 @@ scope:
   # 10.66.2.1 is the Docker bridge gateway, i.e. your own host, and must stay out of reach.
   - 10.66.2.8/29
 exclude: []
+# The fixed scenario for CI and the scorecard: the scripted planner (no AI) is test
+# infrastructure. `make lab-llm` runs the same lab with the local model.
+planner: scripted
 # The demo and CI run unattended: go straight from the scan results to the follow-ups.
 approve_followups: false
 authorization:

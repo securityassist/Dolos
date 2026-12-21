@@ -98,16 +98,12 @@ function renderConfig(cfg, active) {
     add("After the scan", cfg.approve_followups ? "wait for approval" : "continue automatically");
     add("Who drives the run", cfg.planner === "llm"
       ? `local LLM agent ${cfg.llm_model} (on this host): it chooses every step`
-      : "scripted planner (no AI)");
+      : "scripted planner (no AI): a test configuration");
     add("Time limit", `${Math.round(cfg.max_duration_s / 60)} min`);
     const a = cfg.authorization;
     add("Authorized by", a ? `${a.by} on ${a.date}${a.note ? ` (${a.note})` : ""}` : "not recorded");
   }
   list.replaceChildren(...items);
-  const select = $("planner-select");
-  if (!select.dataset.touched && cfg.planner) select.value = cfg.planner;   // follow the config
-  select.options[1].textContent = `local LLM agent (${cfg.llm_model || "model"})`;
-  select.disabled = active;
   $("start-btn").disabled = active || !!cfg.error || !cfg.authorization;
 }
 
@@ -241,6 +237,8 @@ function renderResults(view) {
   $("followups").replaceChildren(...(items.length ? items : [el("li", { cls: "muted" }, "none")]));
 }
 
+const IMPACT = { high: "bad", medium: "warn", low: "muted" };
+
 const VERDICT = {
   "detected": ["detected", "ok"],
   "blind spot": ["blind spot", "bad"],
@@ -259,19 +257,38 @@ function renderReport(view) {
   $("assessment").textContent = (run && run.assessment) || "";
   const paths = (run && run.paths) || [];
   $("paths-box").hidden = !paths.length;
-  $("paths").replaceChildren(...paths.map((p) =>
-    el("li", {}, `${p.title}: ${p.hosts.join(", ")}. Close it: ${p.close}`)));
+  $("paths").replaceChildren(...paths.map((p) => {
+    const actions = (p.actions || []).map((a) =>
+      el("li", {}, el("span", { cls: "mono" }, a.host), ": ", a.do));
+    return el("li", {},
+      badge((p.impact || "?"), IMPACT[p.impact] || "muted"), " ",
+      el("strong", {}, p.title),
+      actions.length ? el("ul", {}, ...actions) : el("div", { cls: "muted" }, p.close));
+  }));
   const titles = new Map(paths.map((p) => [p.id, p.title]));
   const picked = ((run && run.path_choices) || []).filter((c) => titles.has(c.id));
   $("path-choices-box").hidden = !picked.length;
   $("path-choices").replaceChildren(...picked.map((c) =>
     el("li", {}, `${titles.get(c.id)}: ${c.reason}`)));
-  replaceRows($("coverage-table").tBodies[0], (rep.coverage || []).map((c) => {
+  const coverage = rep.coverage || [];
+  const gaps = coverage.filter((c) => c.gap);
+  $("gaps-box").hidden = !coverage.length;
+  $("gaps-summary").textContent =
+    `${coverage.filter((c) => c.verdict === "detected").length} of ${coverage.length} ` +
+    "techniques detected. Not visible: collect a log source. Visible but no rule: write one. " +
+    "Visible and a rule stayed silent: tune it.";
+  replaceRows($("gaps-table").tBodies[0], gaps.map((c) => el("tr", {},
+    el("td", { cls: "mono" }, c.technique),
+    el("td", { cls: "mono" }, (c.seen_by || []).join(", ") || (c.visible === false ? "nothing" : "–")),
+    el("td", {}, badge(c.gap, c.gap === "not visible" ? "bad" : "warn")),
+    el("td", {}, c.todo || ""))));
+  replaceRows($("coverage-table").tBodies[0], coverage.map((c) => {
     const verdict = c.verdict || (c.detected ? "detected" : "blind spot");
     const [label, kind] = VERDICT[verdict] || [verdict, "muted"];
     return el("tr", {},
       el("td", { cls: "mono" }, c.technique),
       el("td", { cls: "mono" }, (c.actions || []).join(", ")),
+      el("td", { cls: "mono" }, (c.seen_by || []).join(", ") || "–"),
       el("td", { cls: "mono" }, (c.rules_fired || []).join(", ") || "–"),
       el("td", {}, badge(label, kind)));
   }));
@@ -319,17 +336,15 @@ $("start-btn").addEventListener("click", () => {
   const ok = window.confirm(
     `Start a run against ${(cfg.scope || []).join(", ")}?\n\n` +
     `Excluded: ${(cfg.exclude || []).join(", ") || "nothing"}\n` +
-    `Planner: ${$("planner-select").value === "llm" ? "local LLM agent" : "scripted (no AI)"}\n` +
+    `Planner: ${cfg.planner === "llm" ? `local LLM agent ${cfg.llm_model || ""}` : "scripted (no AI, test configuration)"}\n` +
     `Authorized by: ${cfg.authorization ? cfg.authorization.by : "?"}`);
   if (!ok) return;
   const raw = $("seed-input").value.trim();
-  const planner = $("planner-select").value;
-  act("/api/start", { seed: raw === "" ? null : Number(raw), planner },
-    planner === "llm" ? "Run started; the local model chooses every step (on a CPU each "
+  act("/api/start", { seed: raw === "" ? null : Number(raw) },
+    cfg.planner === "llm" ? "Run started; the local model chooses every step (on a CPU each "
       + "step takes a while)." : "Run started.");
 });
 
-$("planner-select").addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
 
 $("approve-btn").addEventListener("click", () => {
   const skip = [...skipped];

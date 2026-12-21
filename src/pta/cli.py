@@ -138,6 +138,10 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
         for c in report.coverage:
             print(f"  {c.technique:<11} {c.verdict.upper():<13} by "
                   f"{', '.join(c.rules_fired) or '-'}  (executed by {', '.join(c.actions)})")
+        if report.gaps:
+            print(f"\nwhere detection falls short ({len(report.gaps)}):")
+            for c in report.gaps:
+                print(f"  {c.technique:<11} {c.gap:<18} {c.todo}")
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -184,7 +188,14 @@ def cmd_compare(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     from pta.detections import load_rules
-    from pta.detections.siem import SiemError, compare, load_alerts, load_run, to_markdown
+    from pta.detections.siem import (
+        SiemError,
+        add_advice,
+        compare,
+        load_alerts,
+        load_run,
+        to_markdown,
+    )
 
     try:
         mapping = dict(m.split("=", 1) for m in args.map or [])
@@ -198,10 +209,23 @@ def cmd_compare(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     result = compare(run, alerts)
+    # The field run's own report, if it is this run's: what Dolos's sensor recorded.
+    visibility = None
+    report_json = Path(args.out) / "report.json"
+    if report_json.is_file():
+        try:
+            data = json.loads(report_json.read_text(encoding="utf-8"))
+        except ValueError:
+            data = {}
+        if (data.get("run") or {}).get("run_id") == run.run_id:
+            visibility = {c["technique"]: c for c in data.get("coverage") or []}
+    add_advice(result, load_rules(args.detections), visibility)
     print(f"run {run.run_id}: {len(run.steps)} steps, {len(alerts)} alerts on the Dolos host")
     for t in result.techniques:
         print(f"  {t.technique:<11} {t.verdict.upper():<9} {', '.join(t.alerts) or '-'}"
               f"  (executed by {', '.join(t.actions)})")
+        if t.todo:
+            print(f"              to do: {t.todo}")
     if result.unmatched:
         print(f"  {len(result.unmatched)} alert(s) fit no step: see the report")
     out = Path(args.out)
@@ -554,9 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-steps", type=int, default=60)
     p.add_argument("--dry-run", action="store_true", help="print argv instead of running")
     p.add_argument("--run-dir", help="keep state for `status`/`approve`/`stop` here")
-    p.add_argument("--planner", choices=["scripted", "llm"],
-                   help="who drives the run: scripted (no AI) or llm, a local model "
-                        "(default: the config's planner)")
+    # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.
+    p.add_argument("--planner", choices=["scripted", "llm"], help=argparse.SUPPRESS)
     p.add_argument("--report", choices=["none", "lab", "field"],
                    help="after the run: load telemetry into Kusto and write the report")
     p.add_argument("--report-delay", type=float, default=15.0,
@@ -590,10 +613,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="also trace the route to the hosts found (segments.traceroute)")
     p.add_argument("--max-duration", type=int,
                    help="seconds (default 1800; 3600 with a model larger than the 3B)")
-    p.add_argument("--planner", choices=["scripted", "llm"], default="scripted",
-                   help="who drives the run: scripted (no AI) or llm (default scripted)")
     p.add_argument("--llm-model",
-                   help="local model for --planner llm (default qwen3.5:4b)")
+                   help="local model that drives the runs (default qwen3.5:4b)")
     p.add_argument("--authorized-by", help="your name: you are authorized to scan the scope")
     p.add_argument("--reference", help="engagement letter or change ticket of the authorization")
     p.add_argument("--valid-until", metavar="YYYY-MM-DD",
@@ -616,9 +637,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--report", choices=["none", "lab", "field"],
                    help="report source set (default: field if the config's sink is kusto)")
-    p.add_argument("--planner", choices=["scripted", "llm"],
-                   help="who drives the run: scripted (no AI) or llm, a local model "
-                        "(default: the config's planner)")
+    # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.
+    p.add_argument("--planner", choices=["scripted", "llm"], help=argparse.SUPPRESS)
     p.add_argument("--run-dir", default="out/run")
     p.set_defaults(func=cmd_start)
 

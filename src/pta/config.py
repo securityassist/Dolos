@@ -142,8 +142,9 @@ class RunConfig(BaseModel):
     # straight on (False).
     approve_followups: bool = True
     authorization: Authorization | None = None
-    # Who drives the run: the scripted planner (no AI), or a local LLM agent (Ollama).
-    planner: Literal["scripted", "llm"] = "scripted"
+    # Who drives the run: the local LLM agent (Ollama). "scripted" (no AI) is test
+    # infrastructure, for the practice lab's fixed scenarios, CI and the scorecard.
+    planner: Literal["scripted", "llm"] = "llm"
     llm: LlmSettings = Field(default_factory=LlmSettings)
     seed: int | None = None
     max_duration_s: int = Field(default=600, ge=10, le=3600)

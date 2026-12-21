@@ -53,8 +53,8 @@ how, and what remains your organization's responsibility.
     - [Beyond Windows: mail, files, WordPress, SNMP and DNS](#beyond-windows-mail-files-wordpress-snmp-and-dns)
 6. [The report](#the-report)
     - [Network segments](#network-segments)
-    - [Possible attack paths](#possible-attack-paths)
-    - [Detection coverage](#detection-coverage)
+    - [Close these routes](#close-these-routes)
+    - [Where your detection falls short](#where-your-detection-falls-short)
 7. [Detections](#detections)
     - [In your own Sentinel](#in-your-own-sentinel)
     - [Sigma: the rules for any SIEM](#sigma-the-rules-for-any-siem)
@@ -100,7 +100,7 @@ ever logging in. It works on these goals, roughly in this order:
 
 It decides itself which tool serves which goal, and when it has learned enough. It ends with a
 short written assessment for the defenders: the attack surface it found, the targets it would
-pick, and which of the [possible attack paths](#possible-attack-paths) to close first.
+pick, and which of the [routes to close](#close-these-routes) to close first.
 
 **Why that matters to a defender.** Real intruders work like that, and AI-driven ones
 increasingly do. Their traffic does not follow a known tool's fixed sequence, so a detection
@@ -109,9 +109,10 @@ behaviour on purpose, so you can check whether your detections catch it.
 
 **What keeps it safe.** The model cannot run anything itself. Every step it chooses goes
 through a read-only [cage](#how-the-boundary-is-enforced), which refuses anything outside the
-scope or the action list, and it all runs [on your own machine](#sovereign-by-design). Without
-a model, Dolos runs a scripted planner (no AI) instead, for demos and CI. The report always
-says which of the two drove the run.
+scope or the action list, and it all runs [on your own machine](#sovereign-by-design). If the
+model gets stuck, a scripted planner (no AI) finishes the run, and the report says from which
+step. Otherwise that scripted planner is test infrastructure: the practice lab's fixed
+scenarios, CI and the scorecard.
 → [See exactly how the model drives, and how to start it](#local-llm-planner), or
 [choose a model](#choosing-a-model).
 
@@ -157,9 +158,12 @@ make demo            # no make installed? run exactly: bash lab/demo.sh
 ```
 
 It builds the containers (first run only, a few minutes), starts a fresh practice network, lets
-the scripted planner (no AI) work through it inside the cage, normalizes the logs to Microsoft Sentinel's ASIM
-schema, loads them into the local Kusto emulator, runs every detection, and writes
-`out/report.md`. Later runs take about four minutes.
+the local model work through it inside the cage, normalizes the logs to Microsoft Sentinel's
+ASIM schema, loads them into the local Kusto emulator, runs every detection, and writes
+`out/report.md`. Download the model once first (`make lab-llm-pull`, 3.3 GB, the only step that
+uses the internet). On a CPU without a GPU a run takes about half an hour;
+`PLANNER=scripted make demo` runs the fixed test scenario without a model in about four
+minutes, as CI does.
 
 ```text
 [5/5] Running every detection against the telemetry
@@ -173,12 +177,11 @@ coverage of executed techniques:
 ```
 
 `SEED=7 make demo` takes another path through the network, `SPEED=4` shortens the agent's
-pauses, `KEEP=0` stops the lab afterwards. To put a **real AI model** in the driver's seat
-instead of the scripted planner, one extra step:
+pauses, `KEEP=0` stops the lab afterwards.
 
 ```bash
 make lab-llm-pull    # once: download the local model (3.3 GB); the only step that uses the internet
-PLANNER=llm make demo
+make demo
 ```
 
 ### Just the CLI, no lab
@@ -200,7 +203,7 @@ pta exec config/scope.example.yaml port_scan '{"target": "8.8.8.8"}' --dry-run  
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#11283B", "primaryTextColor": "#FFFFFF", "primaryBorderColor": "#11283B", "lineColor": "#5C7A99", "fontFamily": "monospace"}}}%%
 flowchart LR
-    P["Planner<br/>local LLM agent,<br/>or scripted (no AI)"] -->|proposes an action| C
+    P["Planner<br/>local LLM agent"] -->|proposes an action| C
 
     subgraph CAGE["The cage"]
         C["Action registry<br/>typed parameters"] --> S["Scope check<br/>binary allowlist"]
@@ -227,7 +230,8 @@ flowchart LR
 ```
 
 1. **Plan.** A planner proposes the next reconnaissance step, based on what earlier steps
-   found: a local LLM agent, or the scripted planner (no AI) that imitates one.
+   found: the local LLM agent. (A scripted planner that imitates one finishes the run if the
+   model gets stuck, and drives the lab's fixed test scenarios.)
 2. **Cage.** The execution layer runs a proposal only if it names one of the read-only
    actions in a fixed registry, its parameters pass strict validation and every target is in
    scope. Every proposal, allowed or denied, is written to a hash-chained audit log.
@@ -297,8 +301,8 @@ other services you are likely to have.
 `pta run` (or `dolos start`) lets a planner work through the scope on its own: it proposes a
 step, the cage decides, the planner reads the result and picks the next step.
 
-**A run of the scripted planner has a fixed order** (the LLM agent picks its own order, and
-the approval comes at its first step that is not discovery):
+**The scripted planner (the fallback and the test scenarios) has a fixed order** (the LLM
+agent picks its own order, and the approval comes at its first step that is not discovery):
 
 1. **Scan, nmap only:** ping sweep (excluded addresses passed to `nmap --exclude`), a port
    scan of every live host, version detection on the open ports.
@@ -414,6 +418,21 @@ what any client may ask, and stop there.
 
 ## The report
 
+The report is a work list, not a description. `out/report.md` (and the dashboard) opens with
+**what to close**, most impact first, with a concrete action per host; then **where your
+detection falls short**, per technique the run executed: did any log source record it, and
+what closes the gap. The evidence, the network segments, the rules and the run's trace follow.
+
+```text
+close these routes, most impact first (not tested; evidence in the report):
+  1. HIGH   Passing on a logon to a server without SMB signing: 10.66.2.12
+       10.66.2.12: require SMB signing (Group Policy 'Microsoft network server: Digitally sign…
+  2. HIGH   Known account names and a place to log on with them: 10.66.2.13
+       10.66.2.13: turn off account listing over SMB null session (RestrictAnonymous, no ano…
+where detection falls short (1):
+  T1602.001   rule did not fire  tune snmp_default_community: check the threshold at the top…
+```
+
 When a run ends, Dolos loads its Zeek telemetry from that run into Kusto and
 writes `out/report.md`. In your own network Dolos only has its own sensor: the servers' logs
 (sshd, web server, Samba) are in your SIEM, not in Dolos. Rules that need those logs report
@@ -483,10 +502,17 @@ network segments seen from here (traceroute on):
 `make lab-segments` adds a second segment (10.66.3.0/24) behind a router that drops ping, SSH
 and RDP, and runs a traced scan of both.
 
-### Possible attack paths
+### Close these routes
 
-The report also lists **what an attacker could try next**, given what the run saw. This is
-analysis on paper: Dolos tests none of it, and the cage has no action that could. For example:
+The work list comes from **what an attacker could try next**, given what the run saw. This is
+analysis on paper: Dolos tests none of it, and the cage has no action that could. Each route
+has a fixed impact class, by what an attacker would gain: **high** for accounts or the domain
+(passing on a logon, certificate enrollment, known accounts with a place to log on),
+**medium** for data or a foothold (shares, exports, SMBv1, trusts, remote management), **low**
+for information (zone transfer, SNMP, WordPress, mail). Within a class, routes that need the
+fewest assumptions come first, then those on most hosts. Every route carries an action per
+host: require SMB signing there, raise the minimum password length from 7 to 12, limit that
+export to named clients. The evidence behind each route follows further down:
 
 ```text
 ### 1. Passing on a logon to a server without SMB signing
@@ -499,11 +525,11 @@ analysis on paper: Dolos tests none of it, and the cage has no action that could
 - Where it would show: Logons (Windows event 4624) whose workstation name does not match the source address.
 ```
 
-- **Fixed rules find them, not AI.** Ten rules in [`paths.py`](src/pta/planner/paths.py) derive the paths
-  from the findings, so the same findings always give the same paths.
-- **Evidence and assumptions are kept apart.** Each path names what the run saw and what Dolos
-  does not know. Something that was not measured never counts as evidence. There is no risk
-  score; paths that need the fewest assumptions come first.
+- **Fixed rules find them, not AI.** Twelve rules in [`paths.py`](src/pta/planner/paths.py)
+  derive the routes from the findings, so the same findings always give the same work list.
+- **Evidence and assumptions are kept apart.** Each route names what the run saw and what
+  Dolos does not know. Something that was not measured never counts as evidence. There is no
+  risk score: the impact class is fixed per route and explained above.
 - **The model may rank them, not add to them.** After a run with the local model, it picks at
   most three of these paths to close first, with a short reason each, shown as AI text. Its
   answer can only name paths the rules found. Without a usable answer, the list stands alone.
@@ -514,7 +540,23 @@ analysis on paper: Dolos tests none of it, and the cage has no action that could
 
 An empty list does not prove that there is no path, only that these rules found none.
 
-### Detection coverage
+### Where your detection falls short
+
+Seeing something and alerting on it are different, and need different work. For every step
+the cage ran, Dolos searches the loaded telemetry for rows from its own address to that step's
+targets while the step ran, and notes which log source recorded it ("Zeek conn", "Zeek
+dce_rpc", "Samba"). Each technique no rule caught then gets one of three gaps:
+
+- **not visible:** no source recorded it. Collect one: the report names the sources the
+  shipped rules for that technique read.
+- **no rule:** a source recorded it, but no rule names the technique. Write one, on the
+  source that saw it.
+- **rule did not fire:** recorded, and a rule names it, but it stayed silent. Tune it: the
+  threshold is a `let` at the top of its query.
+
+Passive listening sends nothing, so nothing can record it; a certificate read is recorded but
+looks like any client. Steps that overlap in time can be credited with each other's traffic
+to the same target; the planner runs one step at a time, so that rarely matters.
 
 `pta evaluate` (or `make lab-evaluate`) runs every rule against the data in Kusto and writes
 `out/report.md` and `out/report.json`:
@@ -670,7 +712,10 @@ pta compare offenses.csv --map start=StartTime name=Offense techniques=Tags
 An alert belongs to a step when it names that step's ATT&CK technique (or its parent: many
 alerts carry only `T1087` for a `T1087.002` step) and its time window covers the step. Imported
 Dolos rules are recognized by name, so their techniques are known even when the alert omits
-them. **Missed** means the run did this and no alert covers it: a blind spot in your SOC. Alerts
+them. **Missed** means the run did this and no alert covers it: a blind spot in your SOC. For
+each, `compare.md` says what to do. With the run's own `out/report.json` next to it, it knows
+whether Dolos's sensor recorded the step: then the source exists and has to reach your SIEM,
+or a rule is missing there (and it names the shipped Dolos rule to import). Alerts
 that name the Dolos IP but no matching technique are listed separately for you to check by hand.
 They never count as a detection.
 
@@ -834,8 +879,8 @@ attacker as root, so it can write next to its root-run sensors; that only affect
 
 ## Local LLM planner
 
-With `planner: llm` a local model drives the whole run: it chooses every step, the sweep
-included. The scripted planner (no AI) is the alternative.
+A local model drives the whole run (`planner: llm`, the default): it chooses every step, the
+sweep included.
 
 **How it runs.** A local model is just a file of weights (3.3 GB for `qwen3.5:4b`, the default).
 [Ollama](https://ollama.com) loads that file and serves it over HTTP on your own machine; Dolos
@@ -870,13 +915,13 @@ flowchart LR
     class C zone
 ```
 
-The config sets the default; each run can override it: `dolos start --planner llm` (or
-`--planner scripted`), `pta run --planner llm`, or the planner menu next to **Start run** in
-the dashboard.
+Every run uses the local model. The scripted planner only drives the practice lab's fixed
+test scenarios (`config/lab.yaml`, CI, `pta eval-agent` comparisons) and takes over when the
+model gets stuck.
 
 ```bash
 make lab-llm-pull          # once: download the model (qwen3.5:4b, 3.3 GB); the only step that uses the internet
-PLANNER=llm make demo      # the whole demo with the local model choosing every step
+make demo                  # the whole demo with the local model choosing every step
 make lab-llm               # or only the scenario, on a running lab
 ```
 

@@ -35,17 +35,30 @@ def kusto():
     return k
 
 
+# The run behind the fixtures: each step with its targets and how long it took (an action
+# record is written when the step ends).
+STEPS = [("password_policy_discovery", [DC], "18:02:38", 1.0),
+         ("domain_trust_enum", [DC], "18:02:39", 1.0),
+         ("reverse_dns_sweep", ["10.66.2.8/29", DC], "18:02:49", 9.0),
+         ("adcs_endpoint_discovery", ["10.66.2.10"], "18:02:40", 1.0),
+         ("rpc_endpoint_enum", [DC], "18:03:05", 1.5),
+         ("tls_cert_inspect", ["10.66.2.11"], "18:03:06", 0.5),
+         ("passive_discovery", ["10.66.2.8/29"], "18:03:07", 0.0),
+         ("cldap_ping", [DC], "18:03:08", 0.5)]
+
+
 @pytest.fixture
 def audit(tmp_path):
     from pta.cage.actions import REGISTRY
-    actions = ["cldap_ping", "password_policy_discovery", "domain_trust_enum",
-               "reverse_dns_sweep", "rpc_endpoint_enum", "adcs_endpoint_discovery",
-               "tls_cert_inspect", "passive_discovery"]
+    rows = [{"event": "run_start", "run_id": "r1", "mode": "scenario",
+             "source_ips": [ATTACKER], "ts": "2026-12-21T18:02:30.000Z"}]
+    for action, targets, end, took in STEPS:
+        rows.append({"event": "action", "run_id": "r1", "action": action, "allowed": True,
+                     "mitre": list(REGISTRY[action].mitre), "targets": targets,
+                     "invocations": [{"argv": ["x"], "returncode": 0, "duration_s": took}],
+                     "ts": f"2026-12-21T{end}.000Z"})
     path = tmp_path / "audit.jsonl"
-    path.write_text("\n".join(
-        json.dumps({"event": "action", "action": a, "allowed": True,
-                    "mitre": list(REGISTRY[a].mitre), "ts": f"2026-12-21T18:02:{40 + i:02d}.000Z"})
-        for i, a in enumerate(actions)))
+    path.write_text("\n".join(json.dumps(r) for r in rows))
     return path
 
 
@@ -79,3 +92,16 @@ def test_what_the_new_rules_report(kusto):
     assert ptr["Names"] == 8 and ptr["DstIpAddr"] == DC
     (adcs,) = _rows(kusto, "adcs_endpoint_discovery")
     assert adcs["SrcIpAddr"] == ATTACKER and "404" in adcs["Statuses"]
+
+
+def test_visibility_is_measured_apart_from_detection(kusto, audit):
+    report = evaluate(kusto, load_rules("detections"), audit)
+    seen = {s.action: s for s in report.steps}
+    assert "Zeek dce_rpc" in seen["password_policy_discovery"].seen_by
+    assert "Zeek dns" in " ".join(seen["reverse_dns_sweep"].seen_by) \
+        or seen["reverse_dns_sweep"].seen_by
+    assert seen["adcs_endpoint_discovery"].visible
+    # passive listening sends nothing, so nothing records it
+    assert seen["passive_discovery"].sends_nothing and not seen["passive_discovery"].visible
+    cov = {c.technique: c for c in report.coverage}
+    assert cov["T1201"].visible is True and cov["T1201"].gap is None

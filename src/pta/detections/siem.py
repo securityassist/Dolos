@@ -357,6 +357,7 @@ class TechniqueMatch:
     actions: list[str]
     steps: int
     alerts: list[str]
+    todo: str | None = None     # for a missed technique: what closes the gap
 
     @property
     def verdict(self) -> str:
@@ -427,6 +428,29 @@ def compare(run: Run, alerts: list[Alert]) -> Comparison:
                       unmatched=[a for i, a in enumerate(alerts) if i not in used])
 
 
+def add_advice(c: Comparison, rules: list[Rule],
+               visibility: dict[str, dict[str, Any]] | None = None) -> None:
+    """What to do about each technique the SIEM missed. With the field run's own report
+    (`visibility`: technique -> visible, seen_by), it says whether Dolos's own sensor recorded
+    it: then the source exists and has to reach the SIEM, or a rule is missing there."""
+    for t in c.techniques:
+        if t.verdict != "missed":
+            continue
+        shipped = [r.key for r in rules if r.covers(t.technique)]
+        rule = (f"import {', '.join(shipped)} from detections/" if shipped
+                else f"write a rule for {t.technique}")
+        seen = (visibility or {}).get(t.technique) or {}
+        if seen.get("visible") is True:
+            t.todo = (f"Dolos's own sensor recorded it ({', '.join(seen.get('seen_by') or [])}): "
+                      f"make sure that source reaches your SIEM, then {rule}")
+        elif seen.get("visible") is False:
+            t.todo = (f"not even Dolos's own sensor recorded it: collect a source on the way to "
+                      f"{', '.join(t.actions)}'s targets, then {rule}")
+        else:
+            t.todo = (f"check that a source recording {', '.join(t.actions)} reaches your "
+                      f"SIEM, then {rule}")
+
+
 def _cell(text: Any, limit: int = 120) -> str:
     line = " ".join(str(text or "").split()).replace("|", "/")
     return line if len(line) <= limit else line[: limit - 1] + "…"
@@ -440,6 +464,14 @@ def to_markdown(c: Comparison) -> str:
         f"{', '.join(run.source_ips) or 'unknown IP'}, scope {', '.join(run.scope)}.", "",
         f"{len(run.steps)} executed steps, {len(c.alerts)} alerts on the Dolos host in "
         f"your SIEM, {len(c.missed)} of {len(c.techniques)} techniques missed.", "",
+    ]
+    missed = [t for t in c.techniques if t.verdict == "missed"]
+    if missed:
+        lines += ["## Missed by your SIEM: what to do", "",
+                  "| Technique | Executed by | What to do |", "|---|---|---|",
+                  *[f"| {t.technique} | {', '.join(t.actions)} | {_cell(t.todo, 300) or '-'} |"
+                    for t in missed], ""]
+    lines += [
         "## Per technique", "",
         "| Technique | Executed by | Steps | Alerts | Verdict |", "|---|---|---|---|---|",
     ]

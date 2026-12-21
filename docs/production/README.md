@@ -18,8 +18,8 @@ running Dolos in your own network and running it at a client of Security Assist.
 Dolos simulates the reconnaissance an AI-driven intruder does after getting into a network:
 it finds hosts, services, domain controllers, shares, accounts and web applications, using
 only read-only actions and never a password. It then checks which of those steps your
-detections saw. The planner is either a fixed script or a local language model; either way
-it can only propose steps from a closed list, and a separate execution layer (the *cage*)
+detections saw. A local language model plans the run (a fixed script takes over if the
+model gets stuck); either way it can only propose steps from a closed list, and a separate execution layer (the *cage*)
 decides whether a step runs. Everything runs on one Linux host inside your network. Nothing
 is sent outside it.
 

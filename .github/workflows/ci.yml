@@ -35,7 +35,8 @@ jobs:
       - run: pip-audit --require-hashes --disable-pip -r requirements.lock
 
   lab:
-    # `make demo` first, from nothing, the way a new user runs it. Then the smoke test on the
+    # `make demo` first, from nothing, the way a new user runs it, but with the scripted
+    # planner (no AI): deterministic, and no model to download in CI. Then the smoke test on the
     # running lab: every sensor sees each action, the cage refuses out-of-scope targets, the
     # attacker cannot reach Kusto, and the expected detections fire.
     runs-on: ubuntu-latest
@@ -43,6 +44,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - run: make demo
+        env:
+          PLANNER: scripted
       - run: make lab-smoke
       # The image that runs in your network: its software bill of materials, kept with the
       # run, and a scan that fails on a critical vulnerability with a fix available.

@@ -289,13 +289,6 @@ def _exclusions(text: str) -> list[str]:
     return [format_network(parse_exclusion(x)) for x in _split(text)]
 
 
-def _planner(text: str) -> str:
-    for name in ("scripted", "llm"):
-        if text and name.startswith(text.lower()):
-            return name
-    raise ValueError("please answer scripted or llm")
-
-
 def _duration(text: str) -> int:
     if not text.isdigit() or not 10 <= int(text) <= 3600:
         raise ValueError("give a number of seconds, from 10 to 3600")
@@ -423,12 +416,9 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         exclude += [m for m in more if m not in exclude]
         approve_followups = _until_valid(
             ask, "Wait for your approval after the nmap scan? (yes/no)", "yes", _yes)
-        planner = _until_valid(
-            ask, "Who drives the run: scripted (no AI) or a local LLM agent? (scripted/llm)",
-            args.planner, _planner)
-        llm_model = args.llm_model or models.DEFAULT
-        if planner == "llm":
-            llm_model = ask_model(ask, args.llm_model)
+        # The local LLM agent drives every run; the scripted planner is test infrastructure.
+        planner = "llm"
+        llm_model = ask_model(ask, args.llm_model)
         max_duration = _until_valid(
             ask, "Maximum run time in seconds",
             str(args.max_duration or _default_duration(planner, llm_model)), _duration)
@@ -477,7 +467,7 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         traceroute = bool(args.traceroute)
         passive = not getattr(args, "no_passive", False)
         ipv6 = bool(getattr(args, "ipv6", False))
-        planner = args.planner
+        planner = "llm"
         llm_model = args.llm_model or models.DEFAULT
         max_duration = args.max_duration or _default_duration(planner, llm_model)
         by, note = args.authorized_by, args.note or ""
