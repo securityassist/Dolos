@@ -133,9 +133,10 @@ ever logging in. It works on these goals, roughly in this order:
    user names, domain records.
 5. Work out which hosts an attacker would go after first, and why.
 
-It decides itself which tool serves which goal, and when it has learned enough. It ends with a
-short written assessment for the defenders: the attack surface it found, the targets it would
-pick, and which of the [routes to close](#close-these-routes) to close first.
+It decides itself which tool serves which goal, and when it has learned enough. It ends by
+putting the [routes to close](#close-these-routes) that the fixed rules found in order, with one
+sentence each on why. It cannot add a fact: a sentence that names a host, name or number that
+is not in that route's findings is dropped.
 
 **Why that matters to a defender.** Real intruders work like that, and AI-driven ones
 increasingly do. Their traffic does not follow a known tool's fixed sequence, so a detection
@@ -455,7 +456,7 @@ what any client may ask, and stop there.
 ## The report
 
 The report is a work list, not a description. `out/report.md` (and the dashboard) opens with
-**what to close**, most impact first, with a concrete action per host; then **where your
+a short **summary** (the three routes to close first), then **what to close**, most impact first, with a concrete action per host; then **where your
 detection falls short**, per technique the run executed: did any log source record it, and
 what closes the gap. The evidence, the network segments, the rules and the run's trace follow.
 
@@ -548,7 +549,8 @@ has a fixed impact class, by what an attacker would gain: **high** for accounts 
 for information (zone transfer, SNMP, WordPress, mail). Within a class, routes that need the
 fewest assumptions come first, then those on most hosts. Every route carries an action per
 host: require SMB signing there, raise the minimum password length from 7 to 12, limit that
-export to named clients. The evidence behind each route follows further down:
+export to named clients. The evidence behind each route follows further down, with
+references to maintained standards for the fix:
 
 ```text
 ### 1. Passing on a logon to a server without SMB signing
@@ -558,6 +560,7 @@ export to named clients. The evidence behind each route follows further down:
 - Possible next steps, not tested: intercept a logon on the network and pass it on to this server (T1557.001).
 - Only works if: the attacker can intercept a logon, for example on the same segment; the intercepted account has rights on this server.
 - Close it: Require SMB signing on servers and clients; turn off LLMNR and NetBIOS name resolution.
+- References: ATT&CK mitigations M1037 Filter Network Traffic, M1042 Disable or Remove Feature or Program. CIS Controls v8.1 safeguards 4.1, 12.2. Microsoft: 'Microsoft network server: Digitally sign communications (always)'; 'Turn off multicast name resolution (LLMNR)'.
 - Where it would show: Logons (Windows event 4624) whose workstation name does not match the source address.
 ```
 
@@ -566,9 +569,17 @@ export to named clients. The evidence behind each route follows further down:
 - **Evidence and assumptions are kept apart.** Each route names what the run saw and what
   Dolos does not know. Something that was not measured never counts as evidence. There is no
   risk score: the impact class is fixed per route and explained above.
-- **The model may rank them, not add to them.** After a run with the local model, it picks at
-  most three of these paths to close first, with a short reason each, shown as AI text. Its
-  answer can only name paths the rules found. Without a usable answer, the list stands alone.
+- **The advice cites its sources.** Each route names the
+  [MITRE ATT&CK](https://attack.mitre.org/) mitigations linked to its techniques (Enterprise
+  ATT&CK v20.1), the [CIS Controls](https://www.cisecurity.org/controls) v8.1 safeguards by
+  number (their text is CIS's), and, for Windows, the exact Group Policy setting or Microsoft
+  guidance. Routes outside Windows have no Microsoft entry rather than an invented one.
+- **The summary: the model orders, the rules supply the facts.** The report opens with at
+  most three routes to close first. After a run with the local model, the model chooses them
+  and adds one sentence each on why; its answer can only name routes the rules found, and a
+  sentence that names an address, name or number not in that route's findings is dropped.
+  Everything else on the line (impact class, hosts) comes from the rules. Without a usable
+  answer, the summary is simply the routes with the most impact.
 - **Not a manual.** No commands, tools or exploits, and no lookup of known vulnerabilities by
   version.
 - **You can leave it out.** `attack_paths: false` in `scope.yaml` keeps the paths out of the
@@ -919,10 +930,10 @@ lab's Kusto already holds port 8080, start the field one on another port:
 ### The dashboard
 
 While Dolos is up, it serves a local web page ([screenshot](#quick-start)) with the same controls:
-the configuration and who authorized it, a start button with the choice of planner, the run's
+the configuration and who authorized it, a start button, the run's
 steps as they happen (each with the model's own reasoning, or marked as scripted), the scan
 results with a tick box per host for the approval, the detection report with who drove the run
-and the agent's closing assessment, and an emergency-stop button that is always in view while a
+and its summary, and an emergency-stop button that is always in view while a
 run is active. CLI and dashboard work
 on the same run and can be mixed; closing the dashboard does not stop a run.
 
@@ -1003,7 +1014,8 @@ without credentials, rank the targets), not a port-to-tool script. Each turn it 
 known so far and what its last steps returned, including what the cage refused and why, and
 **proposes one step** as JSON: an action, its parameters and a short thought. The cage runs it
 or refuses it, and the loop repeats until the model says it is done or its budget
-(`llm.max_steps`) runs out. Then it writes a short assessment for the defenders.
+(`llm.max_steps`) runs out. Then it orders the routes the fixed rules found, with one sentence
+each on why; that is all the text it adds to the report.
 
 One `port_scan` can cover up to 32 hosts (`targets`), each checked against the scope by the
 cage. Before its first follow-up, every live host must have had a port scan: a follow-up

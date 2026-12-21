@@ -32,7 +32,7 @@ your organization carries out, with this repository supplying the means.
 | 5.35 Independent review | | Not yet done: see R9 | [residual-risks.md](residual-risks.md) | Open |
 | 8.2 Privileged access rights | | No root; all capabilities dropped except `CAP_NET_RAW` on nmap | `deploy/docker-compose.yml`, `tests/test_supply_chain.py` | Code |
 | 8.5 Secure authentication | | Dashboard token, compared in constant time; Host and Origin checks | `src/pta/dashboard/server.py`, `tests/test_dashboard.py` | Code |
-| 8.8 Management of technical vulnerabilities | Finds exposed services and versions, null sessions, anonymous LDAP, open zone transfers, default SNMP communities | Vulnerability audit and image scan in CI | Run results; CI | Code |
+| 8.8 Management of technical vulnerabilities | Finds exposed services and versions, null sessions, anonymous LDAP, open zone transfers, default SNMP communities; each route's fix cites ATT&CK mitigations, CIS Controls v8.1 safeguards and Microsoft settings (`REFERENCES` in `src/pta/planner/paths.py`) | Vulnerability audit and image scan in CI | Run results; CI | Code |
 | 8.9 Configuration management | | Config can only narrow where Dolos looks; unknown keys refused; validated before use | `src/pta/config.py`, `tests/test_policy.py` | Code |
 | 8.10 Information deletion | | `retention_days`, `dolos purge` | `src/pta/retention.py`, `tests/test_policy.py` | Code + procedure (schedule it) |
 | 8.12 Data leakage prevention | | Nothing leaves the host; cloud models refused; services on 127.0.0.1 | [threat-model.md](threat-model.md) T5 | Code |

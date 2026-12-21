@@ -331,6 +331,64 @@ IMPACT: dict[str, str] = {
 IMPACT_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
+# --- where the advice comes from: maintained standards --------------------------------------
+#
+# Per route: ATT&CK mitigations (Enterprise ATT&CK v20.1; each one is linked there to a technique
+# of the route), CIS Controls v8.1 safeguards by number only (their text is CIS's), and the
+# Microsoft setting or guidance where one exists. Routes outside Windows have no Microsoft entry.
+
+MITIGATIONS = {
+    "M1015": "Active Directory Configuration", "M1016": "Vulnerability Scanning",
+    "M1017": "User Training", "M1018": "User Account Management",
+    "M1022": "Restrict File and Directory Permissions", "M1027": "Password Policies",
+    "M1032": "Multi-factor Authentication", "M1035": "Limit Access to Resource Over Network",
+    "M1036": "Account Use Policies", "M1037": "Filter Network Traffic",
+    "M1041": "Encrypt Sensitive Information", "M1042": "Disable or Remove Feature or Program",
+    "M1051": "Update Software", "M1054": "Software Configuration",
+}
+
+REFERENCES: dict[str, dict[str, list[str]]] = {
+    "password-spraying": {
+        "mitre": ["M1027", "M1032", "M1036"], "cis": ["5.2", "6.3", "6.4"],
+        "microsoft": ["Network access: Do not allow anonymous enumeration of SAM accounts and "
+                      "shares",
+                      "Network access: Restrict anonymous access to Named Pipes and Shares"]},
+    "smb-relay": {
+        "mitre": ["M1037", "M1042"], "cis": ["4.1", "12.2"],
+        "microsoft": ["Microsoft network server: Digitally sign communications (always)",
+                      "Turn off multicast name resolution (LLMNR)"]},
+    "smbv1": {
+        "mitre": ["M1042", "M1051"], "cis": ["4.8"],
+        "microsoft": ["Microsoft's SMB guidance: disable SMBv1 (SMB1 = 0 under "
+                      "LanmanServer\\Parameters)"]},
+    "file-shares": {
+        "mitre": ["M1022"], "cis": ["3.3"],
+        "microsoft": ["Network access: Restrict anonymous access to Named Pipes and Shares"]},
+    "nfs-exports": {"mitre": [], "cis": ["3.3", "4.8"], "microsoft": []},
+    "snmp-public": {"mitre": ["M1041", "M1037", "M1054"], "cis": ["4.6", "3.10"],
+                    "microsoft": []},
+    "zone-transfer": {"mitre": ["M1054"], "cis": ["4.1"], "microsoft": []},
+    "wordpress": {"mitre": ["M1051", "M1016", "M1032"], "cis": ["7.4", "6.3"], "microsoft": []},
+    "phishing": {"mitre": ["M1054", "M1017"], "cis": ["4.1", "14.1"], "microsoft": []},
+    "remote-management": {
+        "mitre": ["M1035", "M1032", "M1042"], "cis": ["4.4", "6.4", "13.4"],
+        "microsoft": ["Require user authentication for remote connections by using Network "
+                      "Level Authentication"]},
+    "adcs-web-enrollment": {
+        "mitre": ["M1042", "M1041", "M1015"], "cis": ["4.8", "3.10"],
+        "microsoft": ["KB5005413: Extended Protection for Authentication and HTTPS only on "
+                      "Certificate Authority Web Enrollment, NTLM off"]},
+    "domain-trusts": {"mitre": ["M1018"], "cis": ["6.8"], "microsoft": []},
+}
+
+
+def references(path_id: str) -> dict[str, list[str]]:
+    ref = REFERENCES[path_id]
+    return {"mitre": [f"{m} {MITIGATIONS[m]}" for m in ref["mitre"]],
+            "cis": [f"CIS Controls {c}" for c in ref["cis"]],
+            "microsoft": list(ref["microsoft"])}
+
+
 # --- what to do, per host: the work list ---------------------------------------------------
 
 
@@ -411,7 +469,7 @@ def attack_paths(hosts: Hosts, network: dict[str, Any]) -> list[dict[str, Any]]:
     found.sort(key=lambda p: (IMPACT_ORDER[IMPACT[p.id]], len(p.assumptions),
                               -len(p.hosts)))   # stable: then rule order
     return [{**asdict(p), "steps": [{"what": w, "technique": t} for w, t in p.steps],
-             "impact": IMPACT[p.id],
+             "impact": IMPACT[p.id], "references": references(p.id),
              "actions": [{"host": ip, "do": ACTIONS[p.id](ip, ordered[ip], network)}
                          for ip in p.hosts if ip in ordered]}
             for p in found]

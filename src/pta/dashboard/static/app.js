@@ -253,8 +253,13 @@ function renderReport(view) {
   $("report-meta").textContent = rep.window ? `${rep.path} · telemetry ${rep.window[0]} → ${rep.window[1]}` : rep.path;
   const run = rep.run || null;
   $("report-planner").textContent = run ? `Planner: ${run.label}` : "";
-  $("assessment-box").hidden = !(run && run.assessment);
-  $("assessment").textContent = (run && run.assessment) || "";
+  const sum = (run && run.summary) || null;
+  $("summary-box").hidden = !(sum && sum.lines && sum.lines.length);
+  $("summary-note").textContent = sum && sum.by_model
+    ? "Order and the sentence after each route by the local model; every fact from the fixed rules."
+    : "By the fixed rules: the routes with the most impact. No model text.";
+  $("summary").replaceChildren(...((sum && sum.lines) || []).map((l) =>
+    el("li", {}, el("strong", {}, l.title), ` (${l.facts})`, l.reason ? `. Why first: ${l.reason}` : "")));
   const paths = (run && run.paths) || [];
   $("paths-box").hidden = !paths.length;
   $("paths").replaceChildren(...paths.map((p) => {
@@ -265,11 +270,6 @@ function renderReport(view) {
       el("strong", {}, p.title),
       actions.length ? el("ul", {}, ...actions) : el("div", { cls: "muted" }, p.close));
   }));
-  const titles = new Map(paths.map((p) => [p.id, p.title]));
-  const picked = ((run && run.path_choices) || []).filter((c) => titles.has(c.id));
-  $("path-choices-box").hidden = !picked.length;
-  $("path-choices").replaceChildren(...picked.map((c) =>
-    el("li", {}, `${titles.get(c.id)}: ${c.reason}`)));
   const coverage = rep.coverage || [];
   const gaps = coverage.filter((c) => c.gap);
   $("gaps-box").hidden = !coverage.length;

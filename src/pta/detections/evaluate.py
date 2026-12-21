@@ -27,6 +27,7 @@ from pta.cage.actions import NO_NETWORK_TRACE
 from pta.detections.rules import Rule
 from pta.detections.sources import DECEPTION, sentinel_source
 from pta.detections.visibility import StepVisibility, step_visibility
+from pta.planner.summary import summary
 from pta.telemetry.kusto import Kusto, KustoError
 
 # Audit entries this far outside the loaded telemetry's time range still count as part of the
@@ -134,7 +135,9 @@ class Report:
             "blind_spots": self.blind_spots,
             "no_telemetry": self.no_telemetry,
             "steps": [{**asdict(s), "visible": s.visible} for s in self.steps],
-            "run": ({**asdict(self.run), "label": self.run.label} if self.run else None),
+            "run": ({**asdict(self.run), "label": self.run.label,
+                     "summary": summary(self.run.paths, self.run.path_choices)}
+                    if self.run else None),
         }
         return json.dumps(data, indent=2, default=str)
 
@@ -421,15 +424,39 @@ def _worklist_markdown(paths: list[dict[str, Any]] | None,
         if not p.get("actions"):
             lines.append(f"    - {_cell(p['close'], 300)}")
     lines.append("")
-    number = {p["id"]: (n, p["title"]) for n, p in enumerate(paths, 1)}
-    picked = [c for c in choices if c.get("id") in number]
-    if picked:
-        lines += ["### Which to close first, according to the model", "",
-                  "Written by the local AI model. It could only choose from the routes above; "
-                  "check its reasons against the evidence.", "",
-                  *[f"{i}. **{number[c['id']][1]}** (route {number[c['id']][0]}): "
-                    f"{_cell(c.get('reason'), 240)}" for i, c in enumerate(picked, 1)], ""]
     return lines
+
+
+def _summary_markdown(paths: list[dict[str, Any]] | None,
+                      choices: list[dict[str, str]]) -> list[str]:
+    """Which routes to close first. Facts from the rules; order and reasons from the model."""
+    if not paths:
+        return []
+    s = summary(paths, choices)
+    note = ("Order and the sentence after each route by the local model; every fact from the "
+            "fixed rules. A sentence that named anything not in the findings was dropped."
+            if s["by_model"] else
+            "By the fixed rules: the routes with the most impact. No model text.")
+    number = {p["id"]: n for n, p in enumerate(paths, 1)}
+    lines = ["## Summary", "", note, ""]
+    for i, line in enumerate(s["lines"], 1):
+        why = f" Why first: {_cell(line['reason'], 240)}" if line["reason"] else ""
+        lines.append(f"{i}. **{line['title']}** (route {number[line['id']]}): "
+                     f"{line['facts']}.{why}")
+    return lines + [""]
+
+
+def _references_line(p: dict[str, Any]) -> list[str]:
+    ref = p.get("references") or {}
+    parts = []
+    if ref.get("mitre"):
+        parts.append("ATT&CK mitigations " + ", ".join(ref["mitre"]))
+    if ref.get("cis"):
+        parts.append("CIS Controls v8.1 safeguards "
+                     + ", ".join(c.removeprefix("CIS Controls ") for c in ref["cis"]))
+    if ref.get("microsoft"):
+        parts.append("Microsoft: " + "; ".join(f"'{m}'" for m in ref["microsoft"]))
+    return [f"- **References:** {'. '.join(parts)}."] if parts else []
 
 
 def _paths_markdown(paths: list[dict[str, Any]] | None) -> list[str]:
@@ -449,6 +476,7 @@ def _paths_markdown(paths: list[dict[str, Any]] | None) -> list[str]:
                   f"- **Possible next steps, not tested:** {steps}.",
                   f"- **Only works if:** {assumes}.",
                   f"- **Close it:** {p['close']}",
+                  *_references_line(p),
                   f"- **Where it would show:** {p['detect']}", ""]
     return lines
 
@@ -495,17 +523,18 @@ def _drive_markdown(run: RunTrace) -> list[str]:
                 or ev.get("thought") or ""
             lines.append(f"- turn {ev.get('turn')}: {_EVENT.get(ev.get('kind'), ev.get('kind'))}"
                          + (f" ({_cell(detail, 200)})" if detail else ""))
-    if run.assessment:
-        lines += ["", "## Agent assessment", "", "> " + _cell(run.assessment, 2000), "",
-                  "Written by the model at the end of the run. It was never executed; check it "
-                  "against the trace and the coverage."]
+    if run.assessment:   # older runs only: the model no longer writes free text
+        lines += ["", "## Agent assessment (older run)", "", "> " + _cell(run.assessment, 2000),
+                  "", "Free text by the model, from a Dolos version before the grounded "
+                  "summary. It was never executed; check it against the trace and the coverage."]
     lines.append("")
     return lines
 
 
 def _run_markdown(run: RunTrace) -> list[str]:
     """The run's own sections, in report order (without the detection gaps)."""
-    return (_worklist_markdown(run.paths, run.path_choices) + _segments_markdown(run.network)
+    return (_summary_markdown(run.paths, run.path_choices)
+            + _worklist_markdown(run.paths, run.path_choices) + _segments_markdown(run.network)
             + _paths_markdown(run.paths) + _drive_markdown(run))
 
 
@@ -523,6 +552,7 @@ def to_markdown(report: Report) -> str:
     run = report.run
     if run:
         lines += [f"Planner: {run.label}", ""]
+        lines += _summary_markdown(run.paths, run.path_choices)
         lines += _worklist_markdown(run.paths, run.path_choices)
     lines += _gaps_markdown(report)
     if run:

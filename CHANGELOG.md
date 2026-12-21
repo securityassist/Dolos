@@ -38,9 +38,18 @@ Security fixes are marked **Security**.
   techniques they cover, also when the export has no technique column.
 - The rules table in the report and the dashboard says which Sentinel source can carry each
   rule ("In Sentinel").
+- Every route cites maintained standards for its fix: the ATT&CK mitigations linked to its
+  techniques, CIS Controls v8.1 safeguards by number, and for Windows the exact Group Policy
+  setting or Microsoft guidance.
+- The report opens with a summary: at most three routes to close first. The local model chooses
+  the order and adds one sentence each; a sentence that names an address, name or number not in
+  that route's findings is dropped. Without the model, the summary is the routes with the most
+  impact.
 
 ### Changed
 
+- The model no longer writes a free-text assessment at the end of a run: it can only order the
+  routes the rules found. Reports of older runs still show their assessment, labelled as such.
 - The rules come in two sets. `detections/` holds the 9 an endpoint-heavy Sentinel can feed
   (Defender for Endpoint, Defender for Identity, Windows and Linux logs); the 12 that need a
   network sensor or web server log of their own moved to `detections/sensor/` (Sigma

@@ -4,3 +4,9 @@ Copyright 2026 Security Assist (https://securityassist.nl/)
 This product is developed by Security Assist and licensed under the Apache License,
 Version 2.0 (see LICENSE). Redistributions must keep this NOTICE file, as section 4(d)
 of the license requires.
+
+Route references cite MITRE ATT&CK mitigation identifiers and names. MITRE ATT&CK is a
+registered trademark of The MITRE Corporation; ATT&CK content is used under MITRE's terms of
+use (https://attack.mitre.org/resources/legal-and-branding/terms-of-use/). CIS Controls
+safeguards are cited by number only; the CIS Controls are a product of the Center for Internet
+Security.

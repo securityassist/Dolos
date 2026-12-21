@@ -91,11 +91,10 @@
         <span id="report-meta" class="muted mono"></span>
       </div>
       <p id="report-planner" class="planner-line"></p>
-      <div id="assessment-box" hidden>
-        <h3>Agent assessment</h3>
-        <blockquote id="assessment"></blockquote>
-        <p class="muted small">Written by the model at the end of the run. It was never executed;
-          check it against the steps and the coverage.</p>
+      <div id="summary-box" hidden>
+        <h3>Summary</h3>
+        <p id="summary-note" class="muted small"></p>
+        <ol id="summary"></ol>
       </div>
       <div id="paths-box" hidden>
         <h3>Close these routes</h3>
@@ -103,12 +102,6 @@
           medium data or a foothold, low information. Dolos tested none of it; the report holds
           the evidence and the assumptions.</p>
         <ol id="paths" class="worklist"></ol>
-        <div id="path-choices-box" hidden>
-          <h4>Which to close first, according to the model</h4>
-          <p class="muted small">Written by the local AI model. It could only choose from the
-            routes above; check its reasons against the evidence.</p>
-          <ol id="path-choices"></ol>
-        </div>
       </div>
       <div id="gaps-box" hidden>
         <h3>Where your detection falls short</h3>

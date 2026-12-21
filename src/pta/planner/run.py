@@ -80,7 +80,6 @@ class RunSummary:
     duration_s: float = 0.0
     results: dict[str, Any] | None = None
     approval: Approval | None = None
-    assessment: str | None = None
 
 
 def run_scenario(
@@ -156,7 +155,6 @@ def run_scenario(
             if on_step:
                 on_step(step)
             sleep(pause)
-        _assessment(executor, planner, summary)
         if attack_paths:
             _rank_paths(executor, planner, summary)
     except (StopRequested, KeyboardInterrupt):
@@ -195,20 +193,6 @@ def _rank_paths(executor: CageExecutor, planner: SubnetReconPlanner,
     if choices:
         executor.audit.record("agent_paths", model=planner.planner_info().get("model"),
                               choices=choices)
-
-
-def _assessment(executor: CageExecutor, planner: SubnetReconPlanner,
-                summary: RunSummary) -> None:
-    """An LLM agent that finished (out of leads or out of steps) writes a short assessment of
-    what it found. Text only, never executed; a run that hit its time limit skips it."""
-    assess = getattr(planner, "assess", None)
-    if assess is None or not _finished(summary):
-        return
-    text = assess()
-    if text:
-        summary.assessment = text
-        executor.audit.record("agent_assessment", model=planner.planner_info().get("model"),
-                              text=text)
 
 
 def _span(seconds: float) -> str:

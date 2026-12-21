@@ -1,4 +1,4 @@
-"""The report says who drove the run, and shows an LLM agent's trace and assessment."""
+"""The report says who drove the run, and shows an LLM agent's trace."""
 
 import json
 
@@ -22,9 +22,21 @@ def test_an_agent_run_shows_every_step_with_the_models_reasoning(tmp_path):
     assert [st["by"] for st in trace.steps] == ["model"] * 4
     assert "| 1 | ping_sweep | 10.66.2.8/29 | model | find the live hosts | allowed |" in md
     assert "| 4 | http_probe | 8.8.8.8 | model | outside | **refused**: scope" in md
-    assert "## Agent assessment" in md and "Web on .10 and SMB on .12" in md
-    assert "never executed" in md
+    assert "## Agent assessment" not in md   # the model writes no free text any more
     assert "said it was done while objectives were open" in md   # its turns, not only steps
+
+
+def test_an_older_runs_free_text_assessment_still_shows_labelled(tmp_path):
+    run(tmp_path, FakeModel(SWEEP, SCAN_ALL))
+    audit = tmp_path / "audit.jsonl"
+    records = [json.loads(line) for line in audit.read_text().splitlines()]
+    run_id = records[-1]["run_id"]
+    end = records.pop()
+    records += [{"event": "agent_assessment", "run_id": run_id, "model": "old",
+                 "text": "Web on .10 and SMB on .12 are the way in."}, end]
+    audit.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    _, md = report_for(tmp_path)
+    assert "## Agent assessment (older run)" in md and "Web on .10 and SMB on .12" in md
 
 
 def test_a_fallback_is_named_with_the_step_and_the_reason(tmp_path):

@@ -225,3 +225,41 @@ def test_account_actions_follow_the_measured_policy():
     (p,) = [x for x in found(dc).values() if x["id"] == "password-spraying"]
     do = p["actions"][0]["do"]
     assert "from 7 to 12" in do and "lockout threshold" in do and "SMB null session" in do
+
+
+def test_every_route_cites_maintained_standards():
+    import re
+
+    from pta.planner.paths import IMPACT, MITIGATIONS, REFERENCES, references
+
+    assert set(REFERENCES) == set(IMPACT)
+    for path_id, ref in REFERENCES.items():
+        assert ref["mitre"] or ref["cis"], path_id
+        assert all(re.fullmatch(r"M1\d{3}", m) and m in MITIGATIONS for m in ref["mitre"])
+        assert all(re.fullmatch(r"\d+\.\d+", c) for c in ref["cis"])
+        shown = references(path_id)
+        assert all(" " in m for m in shown["mitre"])           # id and name
+    assert "Microsoft network server: Digitally sign communications (always)" in \
+        REFERENCES["smb-relay"]["microsoft"]
+
+
+def test_a_model_sentence_may_only_use_the_routes_own_facts():
+    from pta.planner.summary import grounded, summary
+
+    path = {"id": "file-shares", "title": "File shares visible without a logon",
+            "hosts": ["10.66.2.12"], "impact": "medium",
+            "evidence": ["10.66.2.12 lists 1 share without credentials: public"],
+            "assumptions": [], "steps": [{"what": "read the files", "technique": "T1039"}]}
+    assert grounded("Anyone can read the share on 10.66.2.12, e.g. public files.", path)
+    assert grounded("One host lists 1 share to anyone (T1039).", path)
+    assert not grounded("10.66.2.13 also shares data.", path)          # another host
+    assert not grounded("It leads to dc01.dolos.lab.", path)            # a name not seen
+    assert not grounded("All 40 hosts are exposed.", path)              # a number not seen
+
+    high = {**path, "id": "smb-relay", "title": "Relay", "impact": "high"}
+    rules = summary([path, high], [])
+    assert not rules["by_model"] and [ln["id"] for ln in rules["lines"]] == ["smb-relay",
+                                                                            "file-shares"]
+    model = summary([path, high], [{"id": "file-shares", "reason": "Open to anyone."}])
+    assert model["by_model"] and model["lines"][0]["reason"] == "Open to anyone."
+    assert model["lines"][0]["facts"] == "MEDIUM, 1 host: 10.66.2.12"

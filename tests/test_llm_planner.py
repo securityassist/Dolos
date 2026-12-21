@@ -192,15 +192,13 @@ def test_an_early_done_is_put_back_once_with_the_open_objectives(tmp_path):
     assert "never scanned" in events[0]["open_objectives"]
 
 
-def test_done_ends_the_run_with_an_assessment(tmp_path):
+def test_done_ends_the_run_without_free_text_from_the_model(tmp_path):
     model = FakeModel(SWEEP, DONE)
     summary, planner, records = run(tmp_path, model)
     assert len(summary.steps) == 1 and summary.stopped == "no more leads"
-    assert summary.assessment == "Web on .10 and SMB on .12 are the way in."
-    (rec,) = [r for r in records if r["event"] == "agent_assessment"]
-    assert rec["model"] == "fake-model" and rec["text"] == summary.assessment
-    asked = model.questions[-1]["messages"][1]["content"]
-    assert "<scan_data>" in asked and "hosts up" in asked
+    # The model no longer writes an assessment: it can only order the rules' routes.
+    assert not any(r["event"] == "agent_assessment" for r in records)
+    assert not any("assessment" in q["schema"].get("properties", {}) for q in model.questions)
 
 
 def test_without_a_model_the_scripted_planner_takes_over_labelled(tmp_path):
@@ -254,7 +252,6 @@ def test_the_step_budget_ends_the_run(tmp_path):
     summary, planner, records = run(tmp_path, model, max_steps=2)
     assert len(summary.steps) == 2 and planner.proposed == 2
     assert summary.stopped == "step limit (2)"   # not "no more leads": it had more to do
-    assert any(r["event"] == "agent_assessment" for r in records)
 
 
 def test_one_port_scan_covers_several_hosts(tmp_path):
@@ -413,8 +410,18 @@ def test_the_model_can_only_choose_paths_the_rules_found(tmp_path):
     ranked = [r for r in records if r["event"] == "agent_paths"]
     assert [c["id"] for c in ranked[0]["choices"]] == ["file-shares"]
     md = "\n".join(_run_markdown(run_trace(tmp_path / "audit.jsonl", None)))
-    assert "### Which to close first, according to the model" in md
+    assert "## Summary" in md and "Order and the sentence after each route by the local model" in md
     assert "golden-ticket" not in md and "<b>" not in md
+
+
+def test_a_reason_that_names_anything_not_in_the_route_is_dropped(tmp_path):
+    model = FakeModel(SWEEP, *SCANS, SHARES, choices=[
+        {"id": "file-shares", "reason": "10.66.2.99 and 40 other hosts are wide open."}])
+    _, _, records = run(tmp_path, model)
+    (ranked,) = [r for r in records if r["event"] == "agent_paths"]
+    assert ranked["choices"] == [{"id": "file-shares", "reason": ""}]   # kept its place
+    md = "\n".join(_run_markdown(run_trace(tmp_path / "audit.jsonl", None)))
+    assert "10.66.2.99" not in md and "Why first" not in md
 
 
 @pytest.mark.parametrize("choices", [LlmError("gone"), None, [], "text"])

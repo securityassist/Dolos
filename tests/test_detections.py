@@ -306,6 +306,8 @@ def test_the_report_opens_with_the_work_list_then_the_gaps():
             "evidence": ["10.66.2.12 does not require SMB signing"],
             "steps": [{"what": "x", "technique": "T1557.001"}], "assumptions": [],
             "close": "Require SMB signing.", "detect": "4624", "impact": "high",
+            "references": {"mitre": ["M1037 Filter Network Traffic"], "cis": ["CIS Controls 4.1"],
+                           "microsoft": []},
             "actions": [{"host": "10.66.2.12", "do": "require SMB signing"}]}
     actions = [{"action": "port_scan", "mitre": ["T1046"]}]
     results = [RuleResult(key=r.key, name=r.name, severity=r.severity,
@@ -316,8 +318,11 @@ def test_the_report_opens_with_the_work_list_then_the_gaps():
     report = Report(window=("a", "b"), rules=results, coverage=cov,
                     run=RunTrace("r", {"kind": "llm", "model": "m"}, [], [], paths=[path]))
     md = to_markdown(report)
-    order = [md.index(h) for h in ("## Close these routes", "## Where your detection falls short",
+    order = [md.index(h) for h in ("## Summary", "## Close these routes",
+                                   "## Where your detection falls short",
                                    "## Evidence per route", "## Rules", "## Who drove the run")]
     assert order == sorted(order)
+    assert ("**References:** ATT&CK mitigations M1037 Filter Network Traffic. "
+            "CIS Controls v8.1 safeguards 4.1.") in md
     assert "1. **HIGH: Passing on a logon**" in md and "10.66.2.12: require SMB signing" in md
     assert "| T1046 | port_scan | nothing | not visible |" in md
