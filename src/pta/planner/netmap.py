@@ -2,6 +2,8 @@
 
 Built only from what the run already collected; nothing here sends a packet:
 
+  * whether nmap saw a host's Ethernet address: then it is on Dolos's own link, whatever
+    its TTL says;
   * the TTL of each host's answer to the sweep (how many routers lie in between, an
     estimate from the usual starting values 64, 128 and 255);
   * the routers on the way, when the configuration turned traceroute on;
@@ -98,13 +100,22 @@ def network_map(
         net, how = _segment_of(ip, subnets)
         named_by[str(net)] = how
         path: tuple[str, ...] | int | None
-        path = tuple(_routers(host)) if host.trace else hops_from_ttl(host.ttl)
+        if host.trace and _routers(host):
+            path = tuple(_routers(host))
+        elif host.trace or host.mac:   # no router on the way, or seen on Dolos's own link
+            path = 0
+        else:
+            path = hops_from_ttl(host.ttl)
         groups.setdefault((str(net), path), []).append(host)
 
     segments = []
     for (net, path), members in groups.items():
         if isinstance(path, tuple):
             hops, via, measured = len(path), list(path), "traceroute"
+        elif path == 0 and any(h.trace for h in members):
+            hops, via, measured = 0, [], "traceroute"
+        elif any(h.mac for h in members):
+            hops, via, measured = 0, [], "link layer"
         else:
             hops, via, measured = path, [], "TTL" if path is not None else None
         role_count: dict[str, int] = {}
@@ -120,6 +131,10 @@ def network_map(
             "filtered": sum(1 for h in members if h.filtered),
             "tcp_only": sum(1 for h in members if h.reason in TCP_REPLIES),
             "icmp": sum(1 for h in members if h.reason in ICMP_REPLIES),
+            # On the link, yet the TTL says routed: a device that forwards for others.
+            "odd_ttl": sorted((h.ip for h in members
+                               if h.mac and (hops_from_ttl(h.ttl) or 0) > 0),
+                              key=ipaddress.ip_address),
         })
     segments.sort(key=lambda s: (s["hops"] if s["hops"] is not None else 99,
                                  ipaddress.ip_network(s["network"])))
@@ -184,14 +199,14 @@ def observations(segments: list[dict[str, Any]], seen: list[dict[str, Any]],
                  traceroute: bool) -> list[str]:
     out = []
     for seg in segments:
-        net, place = seg["network"], ("on Dolos's own segment" if seg["hops"] == 0
-                                      else f"in {seg['network']}")
+        net = seg["network"]
+        place = f"on Dolos's own segment ({net})" if seg["hops"] == 0 else f"in {net}"
         for role in ("domain controller", "remote management", "database",
                      "OT / building control", "printer"):
             n = seg["roles"].get(role, 0)
             if n:
                 out.append(f"{role} reachable from Dolos's position on {n} host"
-                           f"{'s' if n != 1 else ''} {place} ({net})")
+                           f"{'s' if n != 1 else ''} {place}")
         if seg["port_scanned"]:
             if seg["filtered"]:
                 out.append(f"{net}: ports were filtered (no answer at all) on {seg['filtered']} "
@@ -200,6 +215,11 @@ def observations(segments: list[dict[str, Any]], seen: list[dict[str, Any]],
             else:
                 out.append(f"{net}: no filtering seen; every port that was not open answered "
                            "with a reset")
+        odd = seg.get("odd_ttl") or []
+        if odd:
+            out.append(f"{', '.join(odd[:6])}{' and more' if len(odd) > 6 else ''}: on Dolos's "
+                       "own link, but answered with a lowered TTL: a device that forwards "
+                       "traffic itself, such as a mesh access point, a VM host or a router")
         if seg["tcp_only"] and not seg["icmp"]:
             out.append(f"{net}: every host answered the sweep over TCP, none over ICMP: ping "
                        "may be dropped on the way")

@@ -175,3 +175,50 @@ def test_a_real_traced_run_through_the_lab_router(tmp_path):
     assert seg["hosts"] == ["10.66.3.10", "10.66.3.11"] and seg["icmp"] == 0
     assert seg["filtered"] == 1 and seg["roles"] == {"web": 1}
     assert net["routers"][0]["ip"] == "10.66.2.254" and not net["routers"][0]["in_scope"]
+
+
+def test_a_host_seen_on_the_link_is_on_dolos_own_segment_whatever_its_ttl():
+    """A home network: one /24, some devices answer with TTL 63 (a mesh access point)."""
+    hosts = {
+        "10.66.2.10": host("10.66.2.10", mac="02:00:00:00:00:0A", ports=[80]),
+        "10.66.2.11": host("10.66.2.11", ttl=63, mac="02:00:00:00:00:0B", ports=[22]),
+        "10.66.2.12": host("10.66.2.12", ttl=127, mac="02:00:00:00:00:0C"),
+    }
+    net = network_map(hosts, NETS)
+    (seg,) = net["segments"]
+    assert seg["hops"] == 0 and seg["measured_by"] == "link layer"
+    assert seg["hosts"] == ["10.66.2.10", "10.66.2.11", "10.66.2.12"]
+    assert seg["odd_ttl"] == ["10.66.2.11", "10.66.2.12"]
+    said = " ".join(net["observations"])
+    assert "lowered TTL" in said and "routed, about" not in said
+    assert "remote management reachable from Dolos's position on 1 host on Dolos's own " \
+           "segment (10.66.2.0/24)" in said
+    assert "(10.66.2.0/24) (10.66.2.0/24)" not in said
+
+
+def test_the_sweep_gives_mac_and_vendor_and_the_results_show_only_the_vendor(tmp_path):
+    xml = ('<?xml version="1.0"?><nmaprun><host><status state="up" reason="echo-reply" '
+           'reason_ttl="64"/><address addr="10.66.2.10" addrtype="ipv4"/>'
+           '<address addr="02:00:00:00:00:0a" addrtype="mac" vendor="Acme &lt;b&gt;Cams"/>'
+           '</host></nmaprun>')
+    (scan,) = parse_nmap_xml(xml)
+    assert scan.mac == "02:00:00:00:00:0A" and scan.vendor == "Acme bCams"
+    _, planner, _, _ = run(tmp_path)
+    planner.hosts["10.66.2.10"].vendor = "Acme Cams"
+    text = format_results(planner.results())
+    assert "10.66.2.10  (Acme Cams)" in text and "02:00" not in text
+
+
+def test_the_report_says_traceroute_ran_only_when_it_did():
+    rng = random.Random(1)
+    planner = SubnetReconPlanner([ipaddress.ip_network(SCOPE)], rng, traceroute=True)
+    assert planner.network_map()["traceroute"] is False   # configured, not yet run
+
+
+def test_a_host_never_port_scanned_is_not_said_to_have_no_open_ports():
+    text = format_results({"hosts": [
+        {"ip": "10.66.2.10", "port_scanned": True, "ports": []},
+        {"ip": "10.66.2.11", "port_scanned": False, "ports": []},
+    ]})
+    first, second = text.split("10.66.2.11")
+    assert "no open ports" in first and "not port-scanned" in second

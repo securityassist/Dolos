@@ -303,8 +303,10 @@ the approval comes at its first step that is not discovery):
 1. **Scan, nmap only:** ping sweep (excluded addresses passed to `nmap --exclude`), a port
    scan of every live host, version detection on the open ports.
 2. **Results:** hosts, open ports, versions, and the follow-ups Dolos plans. With
-   `approve_followups: true` (the default) the run waits here for `./dolos approve`; the wait
-   counts toward `max_duration_s`.
+   `approve_followups: true` (the default) the run waits here for `./dolos approve`. The wait
+   does not count toward `max_duration_s`; without an answer within `approval_wait_s` (default
+   8 hours) the run ends without follow-ups. The scan window and the authorization still hold
+   once you approve.
 3. **Follow-ups by open port:** web paths, fingerprint and content on web servers, host keys
    on SSH, shares, dialects and users on SMB, the RootDSE, SRV records and user names on a
    domain controller, banners on anything else.
@@ -397,7 +399,10 @@ writes `out/report.md`. In your own network Dolos only has its own sensor: the s
 picture from more than this one host, point Zeek at a SPAN or mirror port
 (`ZEEK_INTERFACE` in `config/sensor.env`). Either way the sensor only records traffic to or
 from the Dolos host (`ZEEK_FILTER`, written by `dolos init`): it sees Dolos's own scans and
-never logs other users' connections. Import the rules in
+never logs other users' connections. `./dolos up` and `./dolos start` warn when the sensor
+cannot record: when it cannot write its logs, or when the host's address no longer matches
+the filter (after a change of network, run `./dolos init` again). A report without any
+telemetry says so at the top, instead of a silent "no telemetry" on every rule. Import the rules in
 [`detections/`](detections/) into your own Sentinel to see what fires there, and
 [match the run with your SIEM](#matching-a-run-with-your-siem) to see what your SOC
 saw of it.
@@ -418,8 +423,10 @@ network segments seen from here (traceroute on):
   seen outside the scope, not scanned: 10.66.2.254
 ```
 
-- **Built from the run's own results.** The TTL of each answer to the sweep (how many routers
-  lie in between), port states (filtered: no answer at all; closed: reached, nothing
+- **Built from the run's own results.** Whether nmap saw a host's Ethernet address: then it
+  is on Dolos's own link, whatever its TTL says, and a lowered TTL there is listed as a device
+  that forwards traffic itself (a mesh access point, a VM host). The TTL of each answer to the
+  sweep (how many routers lie in between), port states (filtered: no answer at all; closed: reached, nothing
   listening), the first answer coming over TCP while ICMP stays silent, interfaces a device
   reports over SNMP, and addresses in a zone a DNS server hands out. None of this sends an
   extra packet.
@@ -429,6 +436,9 @@ network segments seen from here (traceroute on):
   routers on the way answer them and may log it. The cage refuses a traced sweep unless the
   configuration turns it on, also when a model asks for it; every run's audit record says
   which it was.
+- **The maker of a device**, from the Ethernet address that nmap already saw (hosts on
+  Dolos's own link only), shows next to the host in the scan results as a hint of what it is.
+  The address itself stays in the audit log.
 - **Nothing outside the scope is scanned.** Networks and addresses that show up outside it (a
   router, an SNMP interface, a DNS record) are listed as *seen, not scanned*, and the cage
   would refuse them as a target anyway.
@@ -674,7 +684,8 @@ planned follow-ups: 2
   10.66.2.10      http_probe       web server on 10.66.2.10:80: look at the front page and a few usual paths
   10.66.2.11      nse_safe         SSH on 10.66.2.11: collect its host keys
 
-WAITING FOR APPROVAL. Continue with:  dolos approve
+WAITING FOR APPROVAL since 14:05 UTC; the run's own time stands still meanwhile.
+  Continue with:    dolos approve
 ```
 
 **`./dolos stop`** sends the run a stop signal: the tool that is running (nmap, curl,
@@ -784,6 +795,12 @@ known so far and what its last steps returned, including what the cage refused a
 **proposes one step** as JSON: an action, its parameters and a short thought. The cage runs it
 or refuses it, and the loop repeats until the model says it is done or its budget
 (`llm.max_steps`) runs out. Then it writes a short assessment for the defenders.
+
+One `port_scan` can cover up to 32 hosts (`targets`), each checked against the scope by the
+cage. Before its first follow-up, every live host must have had a port scan: a follow-up
+proposed earlier goes back to the model with the hosts still to scan. If the budget runs out
+first, the scripted planner scans the rest, and the report says that it did. A host that was
+never port-scanned shows as *not port-scanned* in the results, never as *no open ports*.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#11283B", "primaryTextColor": "#FFFFFF", "primaryBorderColor": "#11283B", "lineColor": "#5C7A99", "fontFamily": "monospace"}}}%%

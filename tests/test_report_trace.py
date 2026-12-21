@@ -2,7 +2,7 @@
 
 import json
 
-from test_llm_planner import SCANS, SWEEP, FakeModel, run, step
+from test_llm_planner import SCAN_ALL, SCANS, SWEEP, FakeModel, run, step
 
 from pta.detections.evaluate import Report, run_trace, to_markdown
 from pta.planner.llm import LlmError
@@ -14,14 +14,14 @@ def report_for(tmp_path):
 
 
 def test_an_agent_run_shows_every_step_with_the_models_reasoning(tmp_path):
-    model = FakeModel(SWEEP, step("smb_list_shares", "SMB is open", target="10.66.2.12"),
+    model = FakeModel(SWEEP, SCAN_ALL, step("smb_list_shares", "SMB is open", target="10.66.2.12"),
                       step("http_probe", "outside", target="8.8.8.8", paths=["/"]))
     run(tmp_path, model)
     trace, md = report_for(tmp_path)
     assert trace.label == "local LLM agent (fake-model): it chose every step"
-    assert [st["by"] for st in trace.steps] == ["model", "model", "model"]
+    assert [st["by"] for st in trace.steps] == ["model"] * 4
     assert "| 1 | ping_sweep | 10.66.2.8/29 | model | find the live hosts | allowed |" in md
-    assert "| 3 | http_probe | 8.8.8.8 | model | outside | **refused**: scope" in md
+    assert "| 4 | http_probe | 8.8.8.8 | model | outside | **refused**: scope" in md
     assert "## Agent assessment" in md and "Web on .10 and SMB on .12" in md
     assert "never executed" in md
     assert "said it was done while objectives were open" in md   # its turns, not only steps

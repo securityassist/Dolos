@@ -44,6 +44,10 @@ class HostScan:
     trace: list[tuple[int, str]] = field(default_factory=list)   # (hop number, router IP)
     filtered: int = 0    # TCP ports that gave no answer: something dropped the probe
     closed: int = 0      # TCP ports that answered with a reset: reached, nothing listening
+    # Only for hosts on Dolos's own link: nmap saw their Ethernet address, and names the
+    # maker from its own table. Nothing extra is sent for it.
+    mac: str | None = None
+    vendor: str | None = None
 
 
 def parse_nmap_xml(text: str) -> list[HostScan]:
@@ -62,6 +66,10 @@ def parse_nmap_xml(text: str) -> list[HostScan]:
         if addr is None or status is None:
             continue
         scan = HostScan(ip=addr, up=status.get("state") == "up")
+        mac = next((a for a in host.iter("address") if a.get("addrtype") == "mac"), None)
+        if mac is not None and _MAC.fullmatch(mac.get("addr") or ""):
+            scan.mac = (mac.get("addr") or "").upper()
+            scan.vendor = _VENDOR.sub("", mac.get("vendor") or "")[:40] or None
         reason = status.get("reason") or ""
         if reason and reason not in ("user-set", "localhost-response"):
             scan.reason = reason[:40]
@@ -97,6 +105,10 @@ def parse_nmap_xml(text: str) -> list[HostScan]:
             )
         hosts.append(scan)
     return hosts
+
+
+_MAC = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
+_VENDOR = re.compile(r"[^\w .,&()+-]")
 
 
 def _int(value: str | None) -> int | None:

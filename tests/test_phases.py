@@ -73,7 +73,7 @@ def test_the_gate_waits_and_skipped_hosts_get_no_followups(tmp_path):
 
 def test_no_approval_in_time_ends_the_run_without_followups(tmp_path):
     summary, _, _, records, _ = run(tmp_path, gate=lambda results, left: None)
-    assert "awaiting approval" in summary.stopped
+    assert summary.stopped == "no approval within 8h; the follow-ups did not run"
     assert all(s.phase == "scan" for s in summary.steps)
     assert records[-1]["event"] == "run_end"
 
@@ -101,3 +101,24 @@ def test_an_operator_stop_ends_the_run_cleanly(tmp_path):
     interrupted = [r for r in records if r.get("interrupted")]
     assert len(interrupted) == 1 and interrupted[0]["action"] == "port_scan"
     assert records[-1]["event"] == "run_end" and records[-1]["stopped"] == "operator"
+
+
+def test_waiting_for_approval_is_not_the_runs_time(tmp_path):
+    """An operator who approves after an hour still gets the follow-ups of a 600 s run."""
+    rng, scope, clock = random.Random(42), Scope([SCOPE]), FakeClock()
+    executor = CageExecutor(scope, AuditLog(tmp_path / "a.jsonl"), runner=LabReplay(),
+                            sleep=lambda s: None)
+    planner = SubnetReconPlanner(list(scope.networks), rng, scope.excluded)
+    offered = []
+
+    def slow_operator(results, wait_s):
+        offered.append(wait_s)
+        clock.sleep(3600)
+        return Approval(by="operator")
+
+    summary = run_scenario(executor, planner, Pacer(rng), seed=42, max_duration_s=600,
+                           approval_wait_s=7200, sleep=clock.sleep, clock=clock,
+                           gate=slow_operator)
+    assert offered == [7200]
+    assert any(s.phase == "followup" for s in summary.steps)
+    assert "time limit" not in (summary.stopped or "")

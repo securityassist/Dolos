@@ -61,6 +61,7 @@ from pta.planner.subnet_recon import (
     SubnetReconPlanner,
     _is_web,
     looks_like_dc,
+    scan_targets,
 )
 
 DEFAULT_MODEL = "qwen3.5:4b"
@@ -79,7 +80,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 TOOL_NOTES: dict[str, str] = {
     "ping_sweep": "Reveals which hosts of a network inside the scope are up. probes 'tcp' also "
                   "finds hosts that drop ping.",
-    "port_scan": "Reveals the open TCP ports of one host: its top N ports, or a list of ports. "
+    "port_scan": "Reveals the open TCP ports of one host (target), or of up to 32 hosts in one "
+                 "step (targets): their top N ports, or a list of ports. "
                  "top_ports 100 covers only the most common ones; up to 1000 finds more "
                  "services for a little more time. A domain controller also listens on "
                  "ports outside the most common ones (464 kpasswd, 636 LDAPS, 3268 and 3269 "
@@ -411,7 +413,6 @@ class LlmPlanner(SubnetReconPlanner):
         self.fallback: str | None = None
         self.fallback_at_step: int | None = None
         self.assessment: str | None = None
-        self.port_scanned: set[str] = set()
         self.ports_probed: dict[str, set[int]] = {}   # domain controller ports checked
         self.version_scanned: set[tuple[str, int]] = set()   # host and port
         self._challenged: str | None = None   # the open objectives last put to the model
@@ -503,16 +504,16 @@ class LlmPlanner(SubnetReconPlanner):
 
     def observe(self, proposal: Proposal, outcome: Outcome) -> bool:
         found = super().observe(proposal, outcome)
-        if outcome.allowed:
-            self._ran_on.add((proposal.action, str(proposal.params.get("target"))))
         if outcome.allowed and proposal.action == "port_scan":
-            target = str(proposal.params.get("target"))
-            self.port_scanned.add(target)
             listed = proposal.params.get("ports") or []
             # nmap's top 1000 holds the domain controller ports; a smaller top-N does not.
             covered = DC_ONLY_PORTS if (proposal.params.get("top_ports") or 0) >= 1000 \
                 else set(listed) & DC_ONLY_PORTS
-            self.ports_probed.setdefault(target, set()).update(covered)
+            for target in scan_targets(proposal.params):
+                self._ran_on.add((proposal.action, target))
+                self.ports_probed.setdefault(target, set()).update(covered)
+        elif outcome.allowed:
+            self._ran_on.add((proposal.action, str(proposal.params.get("target"))))
         if outcome.allowed and proposal.action == "service_detect":
             self.version_scanned.update((str(proposal.params.get("target")), port)
                                         for port in proposal.params.get("ports") or [])
@@ -582,6 +583,10 @@ class LlmPlanner(SubnetReconPlanner):
         while self.pending is None and not self.finished and self.fallback is None:
             if self.proposed >= self.max_steps:
                 self.finished = self.budget_spent = True
+                if not self.followups_planned and self._unscanned():
+                    # Every host gets its port scan: the script does the rest, and the report
+                    # credits it to the script, not to the model.
+                    self._fall_back("step budget spent before every host was port-scanned")
                 break
             try:
                 self._ask()
@@ -619,7 +624,7 @@ class LlmPlanner(SubnetReconPlanner):
             return "no live host found yet (objective 1)"
         targets = self._targets()
         gaps = []
-        unscanned = [ip for ip in targets if ip not in self.port_scanned]
+        unscanned = self._unscanned()
         if unscanned:
             gaps.append(f"hosts whose ports were never scanned: {', '.join(unscanned)} "
                         "(objective 2)")
@@ -637,6 +642,19 @@ class LlmPlanner(SubnetReconPlanner):
                         f"({', '.join(map(str, sorted(DC_ONLY_PORTS)))}) were never scanned: "
                         f"{', '.join(dc_like)} (objective 2)")
         return "; ".join(gaps)
+
+    def _facts(self) -> str:
+        """Plain facts that save the model a search, never advice."""
+        targets = self._targets()
+        if targets and not self._unscanned() \
+                and not any(looks_like_dc(self.hosts[ip].services) for ip in targets):
+            return ("every live host is port-scanned and none shows the ports of a domain "
+                    "controller (Kerberos 88 together with LDAP 389): no sign of Active "
+                    "Directory here, which is a normal outcome")
+        return ""
+
+    def _unscanned(self) -> list[str]:
+        return [ip for ip in self._targets() if ip not in self.port_scanned]
 
     def _domain_seen(self, domain: str) -> bool:
         """Did any result so far contain this domain? A guessed one only wastes steps."""
@@ -717,12 +735,14 @@ class LlmPlanner(SubnetReconPlanner):
             or "- (nothing yet: this is the first step)"
         gaps = self._open_objectives() or ("none of objectives 1 and 2; objectives 3 to 5 "
                                            "are yours to judge")
+        facts = self._facts()
         return (
             f"scope: {scope}\n"
             f"excluded, never touch: {excluded}\n"
             f"excluded by the operator after the scan: {skipped}\n"
             f"step budget: {self.max_steps - self.proposed} of {self.max_steps} left\n"
-            f"objectives still open: {gaps}\n\n"
+            f"objectives still open: {gaps}\n"
+            + (f"facts: {facts}\n" if facts else "") + "\n"
             f"what is known so far:\n<scan_data>\n{self._scan_data()}\n</scan_data>\n\n"
             f"your recent steps and what they returned:\n<step_results>\n{recent}\n"
             "</step_results>\n\n"
@@ -782,10 +802,21 @@ class LlmPlanner(SubnetReconPlanner):
             return (f"{action} with domain {clean(domain, 60)}: no step has shown that domain; "
                     "not done. Use only a domain name that a result contains")
         target = params.get("target")
-        if isinstance(target, str) and target in self.skipped:
-            return f"{action} on {clean(target, 40)}: the operator excluded this host; not done"
-        if action == "ping_sweep" and self.traceroute:
-            params = {**params, "traceroute": params.get("traceroute", True)}
+        many = params.get("targets") if isinstance(params.get("targets"), list) else []
+        for host in ([target] if isinstance(target, str) else []) + many:
+            if isinstance(host, str) and host in self.skipped:
+                return f"{action} on {clean(host, 40)}: the operator excluded this host; not done"
+        unscanned = self._unscanned()
+        if _STAGE.get(action, "followup") == "followup" and unscanned \
+                and not self.followups_planned:
+            return (f"{action}: not yet. First port-scan every live host; never scanned: "
+                    f"{clean(', '.join(unscanned), 300)}. One port_scan with targets covers "
+                    "up to 32 of them")
+        if action == "ping_sweep":
+            # The configuration decides, not the model: the cage refuses it when it is off.
+            params = {**params, "traceroute": self.traceroute}
+            if not self.traceroute:
+                params.pop("traceroute")
         thought = clean(answer.get("thought") or "no reason given", 300)
         self.pending = Proposal(action, params, f"[{self.client.model}] {thought}", key,
                                 host=target if isinstance(target, str) else None,
@@ -862,6 +893,14 @@ class LlmPlanner(SubnetReconPlanner):
                                   f"{clean(', '.join(names), 200)}" if records
                                   else "refused (no transfer)")
         hosts = parse_nmap_xml(out)
+        if p.action == "port_scan" and p.params.get("targets"):
+            found = {h.ip: h for h in hosts}
+            parts = []
+            for ip in scan_targets(p.params):
+                open_ = [f"{s.port} {clean(s.label, 20)}" for s in
+                         (found[ip].open_ports.values() if ip in found else [])]
+                parts.append(f"{ip} " + (f"open {', '.join(open_)}" if open_ else "nothing open"))
+            return f"{what}: " + "; ".join(parts)
         ports = [f"{s.port} {clean(s.label, 20)} {clean(s.product, 30)} {clean(s.version, 20)}"
                  .strip() for h in hosts for s in h.open_ports.values()]
         if p.action == "udp_scan":

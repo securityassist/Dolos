@@ -2,6 +2,7 @@
 
 import ipaddress
 import random
+import re
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,12 @@ class LabReplay:
         if argv[0] == "nmap" and "-sn" in argv:
             out = (FIX / "ping_sweep.xml").read_text()
         elif argv[0] == "nmap" and "--top-ports" in argv:
-            out = (FIX / f"port_scan_{target.rsplit('.', 1)[1]}.xml").read_text()
+            # One nmap for several hosts: one <host> per target, in one report.
+            targets = argv[argv.index("-oX") + 2:]
+            hosts = "".join(re.search(r"<host[ >].*</host>", (
+                FIX / f"port_scan_{ip.rsplit('.', 1)[1]}.xml").read_text(), re.S).group(0)
+                for ip in targets)
+            out = f'<?xml version="1.0"?><nmaprun>{hosts}</nmaprun>'
         elif argv[0] == "nmap" and "-sV" in argv and target == "10.66.2.11":
             out = (FIX / "service_detect_11.xml").read_text()
         elif argv[0] == "nmap":

@@ -206,8 +206,11 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         "# Days to keep run output (it holds host and account names): ./dolos purge",
         f"retention_days: {cfg.retention_days}",
         "",
-        "# Hard stop for a run, in seconds (approval wait included).",
+        "# Hard stop for a run, in seconds (the wait for approval does not count).",
         f"max_duration_s: {cfg.max_duration_s}",
+        "",
+        "# How long a run waits for ./dolos approve after the scan results, in seconds.",
+        f"approval_wait_s: {cfg.approval_wait_s}",
         "",
         "# Empty: a fresh variation every run. A number replays the same run.",
         "seed:" + (f" {cfg.seed}" if cfg.seed is not None else ""),
@@ -477,8 +480,10 @@ def not_writable(args: argparse.Namespace) -> list[Path]:
     config folder. Files of an older Dolos, which ran as root, are the usual reason."""
     config = Path(args.out).absolute().parent
     out = config.parent / "out"
+    sensor = out / "field" / "zeek"   # the sensor runs as the same user and writes here
     paths = [config, Path(args.out), Path(args.sensor_env), out, out / "run",
-             out / "audit.jsonl"]
+             out / "audit.jsonl", sensor,
+             *(sorted(sensor.glob("*.log")) if os.access(sensor, os.X_OK) else [])]
     blocked = []
     for path in paths:
         try:

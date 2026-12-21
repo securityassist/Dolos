@@ -211,3 +211,25 @@ def test_shipped_rules_read_asim_through_sentinels_parsers():
     for rule in load_rules():
         assert rule.portable, f"{rule.key} reads an ASim table directly; use _Im_..."
         assert "EventProduct ==" not in rule.query or rule.key == "smb_null_session", rule.key
+
+
+def test_without_telemetry_only_this_runs_actions_count(tmp_path):
+    """No window: the coverage table must not list what an earlier run did."""
+    audit = tmp_path / "audit.jsonl"
+    entries = [
+        {"event": "action", "action": "nse_safe", "allowed": True, "mitre": ["T1595.002"],
+         "run_id": "old", "ts": "2026-12-16T18:00:00.000Z"},
+        {"event": "action", "action": "port_scan", "allowed": True, "mitre": ["T1046"],
+         "run_id": "new", "ts": "2026-12-16T19:03:10.000Z"},
+    ]
+    audit.write_text("\n".join(json.dumps(e) for e in entries))
+    assert [a["action"] for a in executed_actions(audit, None, "new")] == ["port_scan"]
+
+
+def test_a_silent_sensor_is_said_plainly_not_hidden_in_every_rule():
+    rules = [_result("scan", False)]
+    rules[0].telemetry = False
+    md = to_markdown(Report(window=None, rules=rules, coverage=[]))
+    assert "Dolos's own sensor recorded nothing" in md and "docker compose logs zeek" in md
+    md = to_markdown(Report(window=("a", "b"), rules=rules, coverage=[]))
+    assert "recorded nothing" not in md

@@ -37,7 +37,12 @@ The operator and the authorizer are different people.
    the network team.
 6. **Keep the approval step on** (`approve_followups: true`) for the first runs in a
    network: you see the hosts and planned follow-ups before anything beyond the nmap scan
-   happens, and can skip hosts.
+   happens, and can skip hosts. The run waits up to `approval_wait_s` (default 8 hours)
+   for you; that wait does not count as run time. Approving after the scan window closed
+   starts nothing: the cage refuses every step outside the window.
+7. **Check the sensor.** `./dolos up` and `./dolos start` warn when Zeek cannot record (it
+   cannot write its logs, or the host's address changed since `./dolos init`). A run without
+   a recording sensor still maps the network, but its detection report stays empty.
 
 ## During a run
 

@@ -70,6 +70,8 @@ def step(action, thought="because", **params):
 SWEEP = step("ping_sweep", "find the live hosts", network=SCOPE)
 SCANS = [step("port_scan", f"scan {ip}", target=ip, top_ports=100)
          for ip in ("10.66.2.10", "10.66.2.11", "10.66.2.12")]
+SCAN_ALL = step("port_scan", "scan them all at once",
+                targets=["10.66.2.10", "10.66.2.11", "10.66.2.12"], top_ports=100)
 
 
 def run(tmp_path, model, gate=None, max_steps=30, max_invalid=3):
@@ -128,15 +130,15 @@ def test_each_turn_sees_what_the_last_step_found(tmp_path):
 
 def test_refusals_go_back_to_the_model(tmp_path):
     model = FakeModel(
-        SWEEP,
+        SWEEP, SCAN_ALL,
         step("port_scan", "wide", target="10.66.2.10", ports=["80"]),          # strings
         step("http_probe", "outside", target="8.8.8.8", paths=["/"]),
         step("nse_safe", "evil", target="10.66.2.10", ports=[80], scripts=["http-shellshock"]),
         step("nse_safe", "fixed", target="10.66.2.10", ports=[80], scripts=["http-title"]),
     )
     summary, planner, records = run(tmp_path, model)
-    assert [s.allowed for s in summary.steps] == [True, False, False, False, True]
-    fifth = model.step_questions()[4]["messages"][1]["content"]
+    assert [s.allowed for s in summary.steps] == [True, True, False, False, False, True]
+    fifth = model.step_questions()[5]["messages"][1]["content"]
     assert fifth.count("REFUSED by the guard") == 3
     assert "scope" in fifth and "invalid parameters" in fifth
     denied = [r for r in records if r["event"] == "action" and not r["allowed"]]
@@ -247,11 +249,56 @@ def test_unusable_answers_are_reported_then_fall_back(tmp_path):
 
 
 def test_the_step_budget_ends_the_run(tmp_path):
-    model = FakeModel(SWEEP, *SCANS)
+    model = FakeModel(SWEEP, SCAN_ALL, step("smb_list_shares", "shares", target="10.66.2.12"))
     summary, planner, records = run(tmp_path, model, max_steps=2)
     assert len(summary.steps) == 2 and planner.proposed == 2
     assert summary.stopped == "step limit (2)"   # not "no more leads": it had more to do
     assert any(r["event"] == "agent_assessment" for r in records)
+
+
+def test_one_port_scan_covers_several_hosts(tmp_path):
+    model = FakeModel(SWEEP, SCAN_ALL)
+    summary, planner, records = run(tmp_path, model)
+    scan = next(r for r in records if r["event"] == "action" and r["action"] == "port_scan")
+    assert scan["targets"] == ["10.66.2.10", "10.66.2.11", "10.66.2.12"]
+    assert scan["invocations"][0]["argv"][-3:] == scan["targets"]
+    assert planner.port_scanned == {"10.66.2.10", "10.66.2.11", "10.66.2.12"}
+    assert 80 in planner.hosts["10.66.2.10"].services
+    assert 445 in planner.hosts["10.66.2.12"].services
+    third = model.step_questions()[2]["messages"][1]["content"]
+    assert "10.66.2.10 open 80" in third and "10.66.2.12 open" in third
+
+
+def test_no_follow_up_before_every_host_is_port_scanned(tmp_path):
+    model = FakeModel(SWEEP, SCANS[0],
+                      step("http_probe", "too early", target="10.66.2.10", paths=["/"]),
+                      step("port_scan", "the rest", targets=["10.66.2.11", "10.66.2.12"]),
+                      step("http_probe", "now", target="10.66.2.10", paths=["/"]))
+    summary, planner, records = run(tmp_path, model)
+    assert [a for a, _ in actions(summary)][:4] == ["ping_sweep", "port_scan", "port_scan",
+                                                   "http_probe"]
+    said = next(r for r in records if r.get("kind") == "unusable")["problem"]
+    assert "never scanned: 10.66.2.11, 10.66.2.12" in said and planner.fallback is None
+
+
+def test_a_spent_budget_leaves_no_host_unscanned(tmp_path):
+    model = FakeModel(SWEEP, SCANS[0])
+    summary, planner, records = run(tmp_path, model, max_steps=2)
+    assert planner.port_scanned >= {"10.66.2.10", "10.66.2.11", "10.66.2.12"}
+    assert planner.fallback == "step budget spent before every host was port-scanned"
+    later = [s.proposal.note for s in summary.steps[2:]]
+    assert later and not any(n.startswith("[fake-model]") for n in later)   # the script's
+
+
+def test_the_configuration_decides_on_traceroute_not_the_model(tmp_path):
+    model = FakeModel(step("ping_sweep", "no trace please", network=SCOPE, traceroute=False))
+    rng, scope = random.Random(1), Scope([SCOPE])
+    planner = LlmPlanner(list(scope.networks), rng, scope.excluded, client=model, seed=1,
+                         traceroute=True)
+    assert planner.next().params["traceroute"] is True
+    model = FakeModel(step("ping_sweep", "trace please", network=SCOPE, traceroute=True))
+    planner = LlmPlanner(list(scope.networks), rng, scope.excluded, client=model, seed=1)
+    assert "traceroute" not in planner.next().params
 
 
 def test_the_pause_is_the_model_not_a_simulated_deliberation(tmp_path):

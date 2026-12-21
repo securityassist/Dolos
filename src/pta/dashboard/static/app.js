@@ -143,7 +143,8 @@ const PHASE_LABEL = {
 
 function renderStats(s) {
   const phase = currentPhase(s);
-  $("stat-phase").textContent = s.status === "awaiting_approval" ? "Awaiting approval"
+  $("stat-phase").textContent = s.status === "awaiting_approval"
+    ? "Awaiting approval" + (s.awaiting_since ? ` since ${s.awaiting_since.slice(11, 16)} UTC` : "")
     : (PHASE_LABEL[phase] || "–");
   $("stat-planner").textContent = s.planner === "llm" ? `AI agent · ${s.llm_model || "local"}`
     : s.planner ? "Scripted (no AI)" : "–";
@@ -222,9 +223,11 @@ function renderResults(view) {
       }
       tr.append(
         check,
-        el("td", { cls: "mono" }, i === 0 ? h.ip : ""),
+        el("td", { cls: "mono" }, i === 0 ? h.ip : "",
+          i === 0 && h.vendor ? el("div", { cls: "muted" }, h.vendor) : null),
         el("td", { cls: "mono" }, p ? p.port : ""),
-        el("td", {}, p ? p.service : "no open ports found"),
+        el("td", {}, p ? p.service
+          : h.port_scanned === false ? "not port-scanned" : "no open ports found"),
         el("td", {}, p ? [p.product, p.version].filter(Boolean).join(" ") : ""),
       );
       rows.push(tr);

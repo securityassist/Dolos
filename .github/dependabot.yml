@@ -12,7 +12,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: docker
-    directories: [/lab/attacker]
+    directories: [/lab/attacker, /deploy/zeek]
     schedule:
       interval: weekly
   - package-ecosystem: docker-compose

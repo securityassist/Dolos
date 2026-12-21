@@ -143,10 +143,11 @@ def test_without_ip_the_wizard_stops_instead_of_forgetting_this_host(monkeypatch
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write everywhere")
-@pytest.mark.parametrize("locked", ["config/sensor.env", "config/scope.yaml", "out"])
+@pytest.mark.parametrize("locked", ["config/sensor.env", "config/scope.yaml", "out",
+                                    "out/field/zeek/conn.log"])
 def test_init_stops_before_the_questions_when_it_cannot_write(tmp_path, capsys, locked):
     (tmp_path / "config").mkdir()
-    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "field" / "zeek").mkdir(parents=True)
     path = tmp_path / locked
     if not path.exists():
         path.write_text("old")

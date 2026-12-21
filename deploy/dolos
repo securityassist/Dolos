@@ -42,7 +42,7 @@ OLLAMA_IMAGE="$(sed -n 's/^ *image: *\(ollama\/ollama[^ ]*\).*/\1/p' docker-comp
 mkdir -p out/run out/field/zeek config
 # Run output maps the network's weak spots and holds account names: owner only.
 chmod 700 out 2>/dev/null || true
-if [ ! -w out ] || [ -n "$(find out config -maxdepth 3 -path out/field -prune -o ! -user "$DOLOS_UID" -print -quit 2>/dev/null)" ]; then
+if [ ! -w out ] || [ -n "$(find out config -maxdepth 3 ! -user "$DOLOS_UID" -print -quit 2>/dev/null)" ]; then
   echo "note: some files in out/ or config/ belong to another user (an older Dolos ran as root);" >&2
   echo "      fix once with: sudo chown -R $DOLOS_UID:$DOLOS_GID $(pwd)/out $(pwd)/config" >&2
 fi
@@ -117,10 +117,37 @@ start_sensor() {
     return 1
   fi
   if [ -f config/sensor.env ]; then
-    dc --profile sensor up -d --quiet-pull zeek
-    echo "Zeek sensor listening on $(sed -n 's/^ZEEK_INTERFACE=//p' config/sensor.env)"
+    dc --profile sensor up -d --build --quiet-pull zeek
+    sleep 3
+    check_sensor && echo "Zeek sensor listening on $(sed -n 's/^ZEEK_INTERFACE=//p' config/sensor.env)"
   else
     echo "no config/sensor.env yet: run ./dolos init" >&2
+  fi
+}
+
+# A sensor that cannot write its logs records nothing, and every rule then says "no
+# telemetry". Say so now, not in the report after the run.
+check_sensor() {
+  local log
+  log="$(dc --profile sensor logs --no-log-prefix --tail 200 zeek 2>&1 || true)"
+  if [ -z "$(dc --profile sensor ps -q --status running zeek 2>/dev/null)" ] \
+      || grep -q "Permission denied\|cannot open\|fatal error" <<<"$log"; then
+    echo "WARNING: the Zeek sensor is not recording; the detection report would be empty." >&2
+    grep -m 3 "Permission denied\|cannot open\|fatal error" <<<"$log" | sed 's/^/  /' >&2 || true
+    echo "  If it cannot write its logs: sudo chown -R $DOLOS_UID:$DOLOS_GID $(pwd)/out" >&2
+    echo "  then ./dolos up. Details: docker compose --profile sensor logs zeek" >&2
+    return 1
+  fi
+  # The filter names this host's address at the time of ./dolos init. After a change of
+  # address (DHCP, another network mode) it matches nothing.
+  local iface want have
+  iface="$(sed -n 's/^ZEEK_INTERFACE=//p' config/sensor.env)"
+  want="$(sed -n 's/^ZEEK_FILTER=.*host \([0-9.]*\).*/\1/p' config/sensor.env)"
+  have="$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | paste -sd' ')"
+  if [ -n "$want" ] && [ -n "$have" ] && ! grep -qw -- "$want" <<<"$have"; then
+    echo "WARNING: the sensor records traffic of $want, but $iface now has $have." >&2
+    echo "  It records nothing like this: run ./dolos init again to update it." >&2
+    return 1
   fi
 }
 
@@ -135,7 +162,7 @@ case "$cmd" in
   init)
     ensure_up
     in_dolos_advised dolos init "$@"
-    start_sensor
+    start_sensor || true
     if uses_llm; then offer_model; fi
     ;;
   model)
@@ -150,7 +177,9 @@ case "$cmd" in
   start)
     ensure_up
     if [ -f config/sensor.env ] && [ -z "$(dc --profile sensor ps -q --status running zeek)" ]; then
-      start_sensor
+      start_sensor || true
+    elif [ -f config/sensor.env ]; then
+      check_sensor || true
     fi
     in_dolos dolos start "$@"
     ;;

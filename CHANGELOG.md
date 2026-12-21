@@ -11,8 +11,31 @@ Security fixes are marked **Security**.
 
 - The dashboard is on while Dolos is up; `./dolos dashboard` shows its link, which stays the
   same until `./dolos dashboard --new-link`. It still listens on 127.0.0.1 only.
+- One `port_scan` can cover up to 32 hosts (`targets`); the cage checks each one. The LLM
+  agent must port-scan every live host before its first follow-up; if its step budget runs
+  out first, the scripted planner scans the rest and the report says so.
+- Waiting for approval no longer counts toward `max_duration_s`. A run waits up to
+  `approval_wait_s` (default 8 hours); the scan window and the authorization still hold.
+- The Zeek sensor runs as the owner of `deploy/`, not as root, with only the two capabilities
+  packet capture needs on its binary (a small local image, `deploy/zeek/Dockerfile`).
+- The scan results show the maker of a device on Dolos's own link, from the Ethernet address
+  nmap already saw. The address itself stays in the audit log.
 
 ### Fixed
+
+- The sensor stopped writing once `out/` belonged to the user instead of root: every rule
+  then said "no telemetry" and nothing warned. `./dolos up` and `./dolos start` now check the
+  sensor, also whether the host's address still matches its filter, and a report without any
+  telemetry says so at the top.
+- A host that was never port-scanned showed as "no open ports"; it now shows as
+  "not port-scanned".
+- A configured traceroute could be left out when the model asked for a sweep without it; the
+  configuration now decides, and the report says traceroute ran only when it did.
+- The segment overview split one LAN into two rows when some devices answered with a lowered
+  TTL. A host whose Ethernet address was seen is on Dolos's own segment; the lowered TTL is
+  listed as an observation. Observations no longer repeat the network name.
+- Without any telemetry, "Coverage of what the run executed" listed actions of earlier runs;
+  it now lists only this run's.
 
 - `dolos init` checks first whether it can write its files. With files of another user in
   `config/` or `out/` it used to fail with a traceback after the last question; it now stops

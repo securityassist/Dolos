@@ -39,6 +39,7 @@ from pta.cage.actions import HTTP_PATHS
 from pta.cage.executor import Outcome
 from pta.planner.netmap import network_map
 from pta.planner.observe import (
+    HostScan,
     Service,
     domain_from_rootdse,
     domain_of_host,
@@ -142,9 +143,18 @@ class HostState:
     ttl: int | None = None             # the TTL that answer arrived with
     trace: list[tuple[int, str]] = field(default_factory=list)   # routers on the way
     filtered: int = 0                  # TCP ports that gave no answer
+    mac: str | None = None             # seen on Dolos's own link (audit log only)
+    vendor: str | None = None          # the maker of its network card, from nmap's table
     closed: int = 0                    # TCP ports that answered with a reset
     snmp_nets: list[str] = field(default_factory=list)   # its interfaces, from SNMP
     zone_addrs: list[tuple[str, str]] = field(default_factory=list)   # A records it served
+
+
+def scan_targets(params: dict[str, Any]) -> list[str]:
+    """The hosts a port scan covers: its one target, or its list of targets."""
+    if params.get("targets"):
+        return [str(t) for t in params["targets"]]
+    return [str(params["target"])] if params.get("target") else []
 
 
 def _is_web(svc: Service) -> bool:
@@ -174,8 +184,10 @@ class SubnetReconPlanner:
         # Sweeps also trace the route to each host; only when the configuration agreed to it
         # (segments.traceroute). The cage refuses it otherwise.
         self.traceroute = traceroute
+        self.traced = False
         self.excluded = tuple(excluded)
         self.hosts: dict[str, HostState] = {}
+        self.port_scanned: set[str] = set()   # hosts whose TCP ports a scan has covered
         self.skipped: set[str] = set()
         self.followups_planned = False
         self._candidates: list[Proposal] = []
@@ -279,6 +291,9 @@ class SubnetReconPlanner:
             "hosts": [
                 {
                     "ip": ip,
+                    # Never port-scanned is not the same as no open ports.
+                    "port_scanned": ip in self.port_scanned,
+                    **({"vendor": h.vendor} if h.vendor else {}),
                     **({"domain": h.domain} if h.domain else {}),
                     "ports": [
                         {"port": s.port, "service": s.label, "product": s.product,
@@ -305,7 +320,7 @@ class SubnetReconPlanner:
     def network_map(self) -> dict[str, Any]:
         """The network segments seen from Dolos's position (netmap.py). Sends nothing."""
         return network_map(self.hosts, self.networks, self.excluded,
-                           traceroute=self.traceroute)
+                           traceroute=self.traced)
 
     def findings(self) -> list[dict[str, Any]]:
         """What the run learned, for the audit log's run_end: the basis for scoring a run
@@ -346,6 +361,8 @@ class SubnetReconPlanner:
         return bool(handler(proposal, outcome)) if handler else False
 
     def _after_ping_sweep(self, p: Proposal, outcome: Outcome) -> bool:
+        if p.params.get("traceroute"):
+            self.traced = True   # the report says what ran, not what was configured
         found = False
         for scan in parse_nmap_xml(outcome.results[0].stdout if outcome.results else ""):
             if not scan.up or self._is_excluded(scan.ip):
@@ -354,6 +371,7 @@ class SubnetReconPlanner:
             host = self.hosts.setdefault(scan.ip, HostState(scan.ip))
             host.reason, host.ttl = scan.reason or host.reason, scan.ttl or host.ttl
             host.trace = scan.trace or host.trace
+            host.mac, host.vendor = scan.mac or host.mac, scan.vendor or host.vendor
             if known:
                 continue
             found = True
@@ -393,15 +411,24 @@ class SubnetReconPlanner:
         return new
 
     def _after_port_scan(self, p: Proposal, outcome: Outcome) -> bool:
-        ip = p.params["target"]
+        asked = scan_targets(p.params)
+        by_ip = {scan.ip: scan
+                 for scan in parse_nmap_xml(outcome.results[0].stdout if outcome.results else "")}
+        found = False
+        for ip in asked:     # only the hosts the step asked for, whatever the output says
+            self.port_scanned.add(ip)
+            if ip in by_ip:
+                found = self._ports_found(ip, by_ip[ip]) or found
+        return found
+
+    def _ports_found(self, ip: str, scan: HostScan) -> bool:
         host = self.hosts.setdefault(ip, HostState(ip))
         new: dict[int, Service] = {}
-        for scan in parse_nmap_xml(outcome.results[0].stdout if outcome.results else ""):
-            host.filtered, host.closed = max(host.filtered, scan.filtered), \
-                max(host.closed, scan.closed)
-            for port, svc in scan.open_ports.items():
-                if port not in host.services:
-                    host.services[port] = new[port] = svc
+        host.filtered, host.closed = max(host.filtered, scan.filtered), \
+            max(host.closed, scan.closed)
+        for port, svc in scan.open_ports.items():
+            if port not in host.services:
+                host.services[port] = new[port] = svc
         if not new:
             return False
         ports = sorted(new)

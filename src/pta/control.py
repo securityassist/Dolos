@@ -200,10 +200,11 @@ def install_stop_handler() -> None:
 def file_gate(
     run_dir: RunDir, sleep: Callable[[float], None] = time.sleep, poll_s: float = 1.0,
 ) -> Gate:
-    """Wait for approve.json; give up when the run's time is up."""
+    """Wait for approve.json; give up after `seconds_left`."""
 
     def gate(results: dict[str, Any], seconds_left: float) -> Approval | None:
-        run_dir.update_state(status="awaiting_approval")
+        run_dir.update_state(status="awaiting_approval", awaiting_since=now_iso(),
+                             awaiting_until_s=seconds_left)
         waited = 0.0
         while waited < seconds_left:
             if run_dir.approve_file.is_file():
@@ -245,7 +246,10 @@ def format_status(run_dir: RunDir) -> str:
     if results:
         lines += ["", format_results(results)]
     if state.get("status") == "awaiting_approval":
-        lines += ["", "WAITING FOR APPROVAL. Continue with:  dolos approve",
+        since = str(state.get("awaiting_since") or "")
+        lines += ["", "WAITING FOR APPROVAL" + (f" since {since[11:16]} UTC" if since else "")
+                  + "; the run's own time stands still meanwhile.",
+                  "  Continue with:    dolos approve",
                   "  or skip hosts:   dolos approve --skip-host 10.0.0.5 [...]",
                   "  or end the run:  dolos stop"]
     if state.get("report"):
@@ -288,8 +292,10 @@ def format_results(results: dict[str, Any]) -> str:
     lines = [f"scan results: {len(hosts)} live host(s)"]
     for h in hosts:
         skipped = "  (skipped)" if h["ip"] in results.get("skipped", []) else ""
-        lines.append(f"  {h['ip']}{skipped}")
-        for p in h["ports"] or [{"port": "-", "service": "no open ports", "product": "",
+        vendor = f"  ({h['vendor']})" if h.get("vendor") else ""
+        lines.append(f"  {h['ip']}{vendor}{skipped}")
+        empty = "not port-scanned" if h.get("port_scanned") is False else "no open ports"
+        for p in h["ports"] or [{"port": "-", "service": empty, "product": "",
                                  "version": ""}]:
             what = " ".join(x for x in (p["service"], p["product"], p["version"]) if x)
             lines.append(f"      {str(p['port']):>5}  {what}")

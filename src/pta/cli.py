@@ -361,7 +361,8 @@ def cmd_run(args: argparse.Namespace) -> int:
           + (f", excluding {cfg.exclude}" if cfg.exclude else ""), flush=True)
     summary = run_scenario(
         executor, planner, Pacer(rng, args.speed), seed=seed,
-        max_duration_s=cfg.max_duration_s, max_steps=args.max_steps, on_step=show,
+        max_duration_s=cfg.max_duration_s, approval_wait_s=cfg.approval_wait_s,
+        max_steps=args.max_steps, on_step=show,
         on_results=on_results, gate=gate, meta=meta, attack_paths=cfg.attack_paths,
     )
     print(f"done: {len(summary.steps)} steps in {summary.duration_s:.0f}s ({summary.stopped}); "

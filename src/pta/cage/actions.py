@@ -207,23 +207,45 @@ def build_ping_sweep(p: PingSweep) -> list[list[str]]:
 # --- port_scan ----------------------------------------------------------------------
 
 
-class PortScan(_HostParams):
+MAX_SCAN_TARGETS = 32
+
+
+class PortScan(_Params):
+    # One host, or several in one step: the same scan, with each host checked against the
+    # scope on its own.
+    target: str | None = None
+    targets: Annotated[list[str], Field(min_length=1, max_length=MAX_SCAN_TARGETS)] | None = None
     technique: Literal["connect", "syn"] = "connect"
     ports: Annotated[list[Port], Field(min_length=1, max_length=1024)] | None = None
     top_ports: Annotated[int, Field(ge=1, le=1000)] | None = None
     timing: Timing = 3
 
+    @field_validator("target")
+    @classmethod
+    def _target_is_ip(cls, v: str | None) -> str | None:
+        return None if v is None else _ipv4(v)
+
+    @field_validator("targets")
+    @classmethod
+    def _targets_are_ips(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else list(dict.fromkeys(_ipv4(t) for t in v))
+
     @model_validator(mode="after")
     def _one_port_selector(self) -> PortScan:
         if self.ports is not None and self.top_ports is not None:
             raise ValueError("give either ports or top_ports, not both")
+        if (self.target is None) == (self.targets is None):
+            raise ValueError("give either target or targets, not both")
         return self
+
+    def scope_targets(self) -> list[str]:
+        return [self.target] if self.target is not None else list(self.targets or [])
 
 
 def build_port_scan(p: PortScan) -> list[list[str]]:
     flag = "-sT" if p.technique == "connect" else "-sS"
     selector = ["-p", _port_list(p.ports)] if p.ports else ["--top-ports", str(p.top_ports or 100)]
-    return [["nmap", flag, "-Pn", f"-T{p.timing}", *selector, "-oX", "-", p.target]]
+    return [["nmap", flag, "-Pn", f"-T{p.timing}", *selector, "-oX", "-", *p.scope_targets()]]
 
 
 # --- service_detect -----------------------------------------------------------------

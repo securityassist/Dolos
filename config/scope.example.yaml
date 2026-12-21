@@ -54,8 +54,12 @@ attack_paths: true
 # Fix the seed to replay the exact same run; leave empty for a fresh variation every time.
 seed: 42
 
-# Hard stop for a run, in seconds (the approval wait counts too).
+# Hard stop for a run, in seconds (the wait for approval does not count).
 max_duration_s: 600
+
+# How long a run waits for `dolos approve` after the scan results, in seconds (8 hours). The
+# scan window and the authorization still hold once approved.
+approval_wait_s: 28800
 
 # Hash-chained log of every proposed action (allowed or denied).
 audit_path: out/audit.jsonl

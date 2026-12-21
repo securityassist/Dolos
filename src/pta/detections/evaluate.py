@@ -140,9 +140,10 @@ def available_sources(kusto: Kusto) -> set[tuple[str, str]]:
 
 
 def executed_actions(
-    audit_path: str | Path, window: tuple[str, str] | None,
+    audit_path: str | Path, window: tuple[str, str] | None, run_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Allowed actions from the audit log that fall inside the telemetry window."""
+    """Allowed actions from the audit log that fall inside the telemetry window. Without a
+    window (no telemetry at all), those of the run `run_id` only, never of earlier runs."""
     path = Path(audit_path)
     if not path.is_file():
         return []
@@ -155,6 +156,8 @@ def executed_actions(
         if entry.get("event") != "action" or not entry.get("allowed"):
             continue
         if lo and not (lo <= _parse_ts(entry["ts"]) <= hi):
+            continue
+        if not lo and run_id is not None and entry.get("run_id") != run_id:
             continue
         actions.append(entry)
     return actions
@@ -257,9 +260,10 @@ def evaluate(kusto: Kusto, rules: list[Rule], audit_path: str | Path) -> Report:
     except KustoError:
         available = None
     results = [run_rule(kusto, rule, available=available) for rule in rules]
-    actions = executed_actions(audit_path, window)
+    trace = run_trace(audit_path, window)
+    actions = executed_actions(audit_path, window, trace.run_id if trace else None)
     return Report(window=window, rules=results, coverage=coverage(rules, results, actions),
-                  run=run_trace(audit_path, window))
+                  run=trace)
 
 
 def _cell(text: Any, limit: int = 220) -> str:
@@ -381,13 +385,23 @@ def _run_markdown(run: RunTrace) -> list[str]:
     return lines
 
 
+NO_TELEMETRY = (
+    "No telemetry at all reached this report: Dolos's own sensor recorded nothing during the "
+    "run. Every rule below therefore says \"no telemetry\", which says nothing about the "
+    "rules. Check the sensor with `docker compose logs zeek` in deploy/ (or `./dolos up`, "
+    "which checks it), then run again.")
+
+
 def to_markdown(report: Report) -> str:
     lines = ["# Dolos detection report", ""]
     if report.window:
         lines += [f"Telemetry window: {report.window[0]} to {report.window[1]}", ""]
     if report.run:
         lines += _run_markdown(report.run)
-    lines += ["## Rules", "", "| Rule | Severity | Techniques | Result |", "|---|---|---|---|"]
+    lines += ["## Rules", ""]
+    if report.window is None and report.rules:
+        lines += [f"**{NO_TELEMETRY}**", ""]
+    lines += ["| Rule | Severity | Techniques | Result |", "|---|---|---|---|"]
     for r in report.rules:
         if r.error:
             result = f"ERROR: {r.error}"

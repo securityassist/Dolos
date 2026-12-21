@@ -134,6 +134,9 @@ class RunConfig(BaseModel):
     llm: LlmSettings = Field(default_factory=LlmSettings)
     seed: int | None = None
     max_duration_s: int = Field(default=600, ge=10, le=3600)
+    # How long a run waits for `dolos approve` after the scan results. The wait does not
+    # count as max_duration_s; the scan window and the authorization still hold.
+    approval_wait_s: int = Field(default=8 * 3600, ge=60, le=7 * 86400)
     window: ScanWindow | None = None
     # Days to keep run output (audit log, results, reports, sensor logs): `dolos purge`.
     # They hold host names and account names, which can be personal data.

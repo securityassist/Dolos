@@ -81,7 +81,8 @@ def test_fixed_rules_find_every_host_but_no_hidden_service(tmp_path):
 def test_a_planner_that_reads_the_titles_finds_both(tmp_path):
     model = FakeModel(
         step("ping_sweep", network=SCOPE),
-        step("port_scan", target="10.66.2.18", top_ports=100),
+        step("port_scan", targets=["10.66.2.18", "10.66.2.19", "10.66.2.20", "10.66.2.21"],
+             top_ports=100),
         step("web_fingerprint", target="10.66.2.18", port=80),
         step("port_scan", target="10.66.2.19", ports=[18090]),
         step("web_fingerprint", target="10.66.2.19", port=18090),

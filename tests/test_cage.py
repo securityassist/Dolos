@@ -46,6 +46,22 @@ def test_port_scan_argv(env):
     ]
 
 
+def test_one_port_scan_for_several_hosts(env):
+    ex, runner, path = env
+    out = ex.execute("port_scan", {"targets": ["10.66.2.10", "10.66.2.11", "10.66.2.10"]})
+    assert out.allowed
+    assert runner.calls == [["nmap", "-sT", "-Pn", "-T3", "--top-ports", "100", "-oX", "-",
+                             "10.66.2.10", "10.66.2.11"]]
+    assert last_record(path)["targets"] == ["10.66.2.10", "10.66.2.11"]
+
+
+def test_a_skipped_host_in_a_list_refuses_the_whole_scan(env):
+    ex, runner, _ = env
+    ex.exclude_hosts(["10.66.2.11"])
+    out = ex.execute("port_scan", {"targets": ["10.66.2.10", "10.66.2.11"]})
+    assert not out.allowed and runner.calls == []
+
+
 def test_ping_sweep_on_subnet_of_scope(env):
     ex, runner, _ = env
     assert ex.execute("ping_sweep", {"network": "10.66.2.0/25", "timing": 4}).allowed
@@ -93,6 +109,12 @@ BYPASSES = [
     ("POST method", "http_probe", {"target": "10.66.2.20", "method": "POST", "paths": ["/"]}),
     ("free path", "http_probe", {"target": "10.66.2.20", "paths": ["/cgi-bin/../../etc/passwd"]}),
     ("params not a dict", "port_scan", "target=10.66.2.10"),
+    ("one target outside", "port_scan", {"targets": ["10.66.2.10", "10.66.3.10"]}),
+    ("flag in targets", "port_scan", {"targets": ["10.66.2.10", "-iL/etc/passwd"]}),
+    ("target and targets", "port_scan", {"target": "10.66.2.10", "targets": ["10.66.2.11"]}),
+    ("no target", "port_scan", {"top_ports": 10}),
+    ("too many targets", "port_scan",
+     {"targets": [f"10.66.2.{i}" for i in range(1, 40)]}),
 ]
 
 

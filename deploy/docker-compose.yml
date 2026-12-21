@@ -48,9 +48,13 @@ services:
       - ../detections:/app/detections:ro
 
   zeek:
-    image: zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
+    build:
+      context: zeek
+    image: dolos-zeek
     network_mode: host
-    # Packet capture needs these two; every other capability is dropped.
+    # Not root: the owner of deploy/, like dolos, so it can write its logs in out/.
+    user: "${DOLOS_UID:-10001}:${DOLOS_GID:-10001}"
+    # Packet capture needs these two (set on the zeek binary); every other one is dropped.
     cap_drop: [ALL]
     cap_add: [NET_RAW, NET_ADMIN]
     read_only: true

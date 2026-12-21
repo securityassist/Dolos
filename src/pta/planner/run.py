@@ -90,6 +90,7 @@ def run_scenario(
     *,
     seed: int,
     max_duration_s: float,
+    approval_wait_s: float = 8 * 3600,
     max_steps: int = 60,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
@@ -101,11 +102,12 @@ def run_scenario(
 ) -> RunSummary:
     summary = RunSummary(seed=seed)
     start = clock()
+    paused = 0.0   # time spent waiting for the operator: not the run's time
     executor.start_run(mode="scenario", scenario=planner.name, seed=seed, speed=pacer.speed,
                        **(meta or {}))
 
     def left() -> float:
-        return max(0.0, max_duration_s - (clock() - start))
+        return max(0.0, max_duration_s - (clock() - start - paused))
 
     try:
         while True:
@@ -121,9 +123,13 @@ def run_scenario(
                 summary.stopped = blocked
                 break
             if planner.scan_complete():
-                if not _results_and_approval(executor, planner, summary, gate, left,
-                                             on_results):
-                    summary.stopped = f"time limit ({max_duration_s:.0f}s) awaiting approval"
+                waiting = clock()
+                approved = _results_and_approval(executor, planner, summary, gate,
+                                                 approval_wait_s, on_results)
+                paused += clock() - waiting
+                if not approved:
+                    summary.stopped = (f"no approval within {_span(approval_wait_s)}; the "
+                                       "follow-ups did not run")
                     break
                 continue
             phase = planner.phase
@@ -205,15 +211,21 @@ def _assessment(executor: CageExecutor, planner: SubnetReconPlanner,
                               text=text)
 
 
+def _span(seconds: float) -> str:
+    return f"{seconds / 3600:g}h" if seconds >= 3600 else f"{seconds / 60:g} min" \
+        if seconds >= 60 else f"{seconds:g}s"
+
+
 def _results_and_approval(
     executor: CageExecutor,
     planner: SubnetReconPlanner,
     summary: RunSummary,
     gate: Gate | None,
-    left: Callable[[], float],
+    wait_s: float,
     on_results: Callable[[dict[str, Any]], None] | None,
 ) -> bool:
-    """Phase 2. Returns False if the time ran out while waiting for approval."""
+    """Phase 2. Returns False if no approval came within `wait_s`. The wait does not count
+    as the run's time; the scan window and the authorization still hold afterwards."""
     results = planner.plan_followups()
     summary.results = results
     executor.audit.record(
@@ -229,9 +241,10 @@ def _results_and_approval(
     if gate is None or not results["followups"]:
         approval: Approval | None = Approval(by="auto")
     else:
-        approval = gate(results, left())
+        approval = gate(results, wait_s)
     if approval is None:
-        executor.audit.record("approval", approved=False, reason="time limit")
+        executor.audit.record("approval", approved=False,
+                              reason=f"no approval within {_span(wait_s)}")
         return False
     known = {h["ip"] for h in results["hosts"]}
     skip = sorted(set(approval.skip_hosts) & known)

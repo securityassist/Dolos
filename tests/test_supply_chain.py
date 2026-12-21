@@ -82,6 +82,10 @@ def test_the_container_in_your_network_is_unprivileged():
     assert "--bind" not in dolos["command"][-1]     # 127.0.0.1, the default
     zeek = services["zeek"]
     assert zeek["cap_drop"] == ["ALL"] and set(zeek["cap_add"]) == {"NET_RAW", "NET_ADMIN"}
+    assert zeek["user"].startswith("${DOLOS_UID") and zeek["build"]["context"] == "zeek"
+    sensor = (ROOT / "deploy/zeek/Dockerfile").read_text()
+    assert all(DIGEST.search(i) for i in re.findall(r"^FROM (\S+)", sensor, re.M))
+    assert "setcap cap_net_raw,cap_net_admin+eip" in sensor and "purge -y libcap2-bin" in sensor
     for name, service in services.items():
         assert not service.get("privileged"), name
         for port in service.get("ports", []):
