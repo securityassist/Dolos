@@ -1,0 +1,44 @@
+title: Dolos - RPC endpoint mapper lookup
+id: b7d6cae3-9521-405f-bd19-6dceaf35898e
+name: dolos_ept_lookup
+status: experimental
+description: One ept_lookup call to a Windows endpoint mapper (dce_rpc.log).
+author: Security Assist
+date: 2026-12-21
+logsource:
+  product: zeek
+  service: dce_rpc
+detection:
+  selection:
+    endpoint: epmapper
+    operation: ept_lookup
+  condition: selection
+level: informational
+---
+title: Dolos - RPC endpoint mapper enumerated
+id: 89f5cf38-cb26-42c5-95b3-637a490ace07
+status: experimental
+description: One source made at least 3 ept_lookup calls within 15 minutes, listing the RPC
+  services a host registers, as rpcclient epmlookup and rpcdump do.
+  Sigma version of the Dolos Sentinel rule rpc_endpoint_enum.
+author: Security Assist
+date: 2026-12-21
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/rpc_endpoint_enum.yaml
+related:
+  - id: fcc23b53-8035-4eca-b295-b740cce3b0ad
+    type: derived
+correlation:
+  type: event_count
+  rules:
+    - dolos_ept_lookup
+  group-by:
+    - id.orig_h
+    - id.resp_h
+  timespan: 15m
+  condition:
+    gte: 3
+tags:
+  - attack.discovery
+  - attack.t1046
+level: low

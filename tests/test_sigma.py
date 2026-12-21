@@ -19,7 +19,8 @@ def test_there_is_a_sigma_version_for_each_portable_rule():
         "tcp_port_scan", "host_discovery_sweep", "kerberos_user_enumeration",
         "web_sensitive_file_probe", "web_content_discovery", "ad_srv_record_enumeration",
         "ldap_anonymous_rootdse", "udp_port_scan", "snmp_default_community", "dns_zone_transfer",
-        "nfs_export_enumeration", "wordpress_enumeration"}
+        "nfs_export_enumeration", "wordpress_enumeration", "password_policy_discovery",
+        "domain_trust_enum", "rpc_endpoint_enum", "reverse_dns_sweep", "adcs_endpoint_discovery"}
 
 
 @pytest.mark.parametrize("path", SIGMA, ids=lambda p: p.stem)
@@ -113,10 +114,11 @@ def test_pysigma_parses_and_converts_every_rule_to_splunk(path):
     docs = sigma_eval.load(path)
     corr = next((d["correlation"] for d in docs if "correlation" in d), None)
     if corr:   # the count survives the conversion
-        field = corr["condition"]["field"]
-        assert f"dc({field})" in query or f'dc("{field}")' in query
-        assert f"value_count >= {corr['condition']['gte']}" in query
-        assert "bin _time span=15m" in query
+        if corr["type"] == "value_count":
+            field = corr["condition"]["field"]
+            assert f"dc({field})" in query or f'dc("{field}")' in query
+        assert f"{corr['type']} >= {corr['condition']['gte']}" in query
+        assert f"bin _time span={corr['timespan']}" in query
 
 
 def test_kusto_backend_converts_single_event_rules_but_not_correlations():

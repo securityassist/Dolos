@@ -114,6 +114,19 @@ class Segments(BaseModel):
     # Trace the route to the hosts a ping sweep finds. Routers on the way answer, which shows
     # the segments between Dolos and the hosts. Off unless the engagement agrees to it.
     traceroute: bool = False
+    # Listen for the host names in-scope devices announce over mDNS, LLMNR and NBT-NS
+    # (passive_discovery). Sends nothing and keeps no user names.
+    passive: bool = True
+    # One ICMPv6 echo to all nodes on the link, to list the IPv6 addresses that answer. They
+    # are never scanned, but excluded hosts may answer too: off unless the engagement agrees.
+    ipv6: bool = False
+    interface: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,15}$")
+
+    @model_validator(mode="after")
+    def _ipv6_needs_interface(self) -> Segments:
+        if self.ipv6 and not self.interface:
+            raise ValueError("segments.ipv6 needs segments.interface (the link to ask on)")
+        return self
 
 
 class RunConfig(BaseModel):
@@ -196,13 +209,17 @@ class RunConfig(BaseModel):
         if self.environment == "lab":
             return Policy(environment="lab", max_timing=4,
                           window=self.window.build() if self.window else None,
-                          traceroute=self.segments.traceroute)
+                          traceroute=self.segments.traceroute,
+                          passive=self.segments.passive, ipv6=self.segments.ipv6,
+                          interface=self.segments.interface)
         auth = self.authorization
         return Policy(environment="production", max_timing=3,
                       valid_from=auth.date if auth else None,
                       valid_until=auth.valid_until if auth else None,
                       window=self.window.build() if self.window else None,
-                      traceroute=self.segments.traceroute)
+                      traceroute=self.segments.traceroute,
+                      passive=self.segments.passive, ipv6=self.segments.ipv6,
+                      interface=self.segments.interface)
 
 
 def load_config(path: str | Path) -> RunConfig:

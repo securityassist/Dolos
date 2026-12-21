@@ -165,7 +165,10 @@ class PingSweep(_Params):
     exclude: Annotated[list[str], Field(max_length=64)] = []
     # default: nmap's own probes (ICMP echo and timestamp, TCP 443 SYN, TCP 80 ACK).
     # tcp: ICMP echo plus TCP SYN to the usual server ports, for networks that drop ICMP.
-    probes: Literal["default", "tcp"] = "default"
+    # arp: ARP only (the link layer), for the segment Dolos is on; finds hosts that drop every
+    # IP probe. It leaves no trace in Zeek or firewall logs. On a routed network nmap cannot
+    # use ARP and falls back to its IP probes.
+    probes: Literal["default", "tcp", "arp"] = "default"
     # Also trace the route to each live host: routers on the way answer, which shows the
     # segments in between. The cage refuses it unless the configuration turns it on.
     traceroute: bool = False
@@ -200,6 +203,8 @@ def build_ping_sweep(p: PingSweep) -> list[list[str]]:
     if p.probes == "tcp":
         probes = ["-PE", "-PS" + ",".join(map(str, TCP_DISCOVERY_PORTS)), "-PA80"]
     trace = ["--traceroute"] if p.traceroute else []
+    if p.probes == "arp":
+        return [["nmap", "-sn", "-PR", f"-T{p.timing}", *trace, *skip, "-oX", "-", p.network]]
     return [["nmap", "-sn", "--send-ip", f"-T{p.timing}", *probes, *trace, *skip, "-oX", "-",
              p.network]]
 
@@ -589,6 +594,284 @@ def build_kerbrute_userenum(p: KerbruteUserenum) -> list[list[str]]:
     return [["kerbrute", "userenum", "--dc", p.target, "-d", p.domain, ul]]
 
 
+# --- passive_discovery ----------------------------------------------------------------
+#
+# Listening, the first thing an intruder does: the names other devices announce or ask for
+# over mDNS, LLMNR and NBT-NS. Nothing is sent. The cage reads what Dolos's own Zeek sensor
+# logged during the run (it records these multicast name queries, nothing else of other
+# hosts) and keeps only host names of in-scope addresses: never a user name.
+
+PASSIVE_PORTS = (5353, 5355, 137)
+
+
+class PassiveDiscovery(_Params):
+    network: str   # the in-scope network whose names to keep
+    exclude: Annotated[list[str], Field(max_length=64)] = []   # dropped from what is kept
+
+    @field_validator("exclude")
+    @classmethod
+    def _exclude_are_ips(cls, v: list[str]) -> list[str]:
+        return [_ipv4_network(x) for x in v]
+
+    def scope_skips(self) -> list[str]:
+        return list(self.exclude)
+
+    @field_validator("network")
+    @classmethod
+    def _network_is_cidr(cls, v: str) -> str:
+        return _ipv4_network(v)
+
+    def scope_targets(self) -> list[str]:
+        return [self.network]
+
+
+def build_passive_discovery(p: PassiveDiscovery) -> list[list[str]]:
+    # Not a process: the executor's reader handles it (see ActionSpec.reader). This argv is
+    # what the audit log shows.
+    return [["read", "zeek/dns.log", p.network]]
+
+
+# --- reverse_dns_sweep --------------------------------------------------------------
+
+
+class ReverseDnsSweep(_Params):
+    network: str
+    dns_server: str   # in scope too: an internal address list never goes to an outside resolver
+    exclude: Annotated[list[str], Field(max_length=64)] = []   # no PTR query for these
+
+    @field_validator("exclude")
+    @classmethod
+    def _exclude_are_ips(cls, v: list[str]) -> list[str]:
+        return [_ipv4_network(x) for x in v]
+
+    def scope_skips(self) -> list[str]:
+        return list(self.exclude)
+
+    @field_validator("network")
+    @classmethod
+    def _network_is_cidr(cls, v: str) -> str:
+        net = ipaddress.ip_network(_ipv4_network(v))
+        if net.prefixlen < 22:
+            raise ValueError("at most a /22 (1024 addresses) per sweep")
+        return str(net) if net.prefixlen < 32 else str(net.network_address)
+
+    @field_validator("dns_server")
+    @classmethod
+    def _server_is_ip(cls, v: str) -> str:
+        return _ipv4(v)
+
+    def scope_targets(self) -> list[str]:
+        return [self.network, self.dns_server]
+
+
+def build_reverse_dns_sweep(p: ReverseDnsSweep) -> list[list[str]]:
+    # -sL: list the addresses, send nothing to them; -R: a PTR query for each, to the given
+    # server only (--dns-servers), never the system resolver.
+    skip = ["--exclude", ",".join(p.exclude)] if p.exclude else []
+    return [["nmap", "-sL", "-R", "--dns-servers", p.dns_server, *skip, "-oX", "-", p.network]]
+
+
+# --- cldap_ping / rpc_endpoint_enum / tls_cert_inspect / rdp_fingerprint ------------
+
+
+class CldapPing(_HostParams):
+    """The connectionless LDAP RootDSE over UDP 389: how Windows clients find a DC."""
+
+
+def build_cldap_ping(p: CldapPing) -> list[list[str]]:
+    return [["nmap", "-sU", "-Pn", "-T3", "-p", "389", "--script=ldap-rootdse",
+             "-oX", "-", p.target]]
+
+
+class RpcEndpointEnum(_HostParams):
+    """The RPC endpoint mapper's list of registered services, over a null SMB session."""
+
+
+def build_rpc_endpoint_enum(p: RpcEndpointEnum) -> list[list[str]]:
+    # epmlookup asks the endpoint mapper for every registered interface. -U "" -N: a null
+    # session, no credential. (nmap's msrpc-enum cannot talk to SMB2-only servers.)
+    return [["rpcclient", "-U", "", "-N", "-c", "epmlookup", p.target]]
+
+
+TlsPort = Literal[443, 465, 636, 993, 995, 3269, 3389, 5986, 8443, 9443]
+
+
+class TlsCertInspect(_HostParams):
+    ports: Annotated[list[TlsPort], Field(min_length=1, max_length=10)]
+
+
+def build_tls_cert_inspect(p: TlsCertInspect) -> list[list[str]]:
+    # One TLS handshake per port; the certificate's subject, alternative names and issuer.
+    return [["nmap", "-sT", "-Pn", "-T3", "-p", _port_list(list(p.ports)), "--script=ssl-cert",
+             "-oX", "-", p.target]]
+
+
+class RdpFingerprint(_HostParams):
+    """What an RDP service tells any client: security layers, NLA, NTLM names, certificate."""
+
+
+def build_rdp_fingerprint(p: RdpFingerprint) -> list[list[str]]:
+    return [["nmap", "-sT", "-Pn", "-T3", "-p", "3389",
+             "--script=rdp-enum-encryption,rdp-ntlm-info,ssl-cert", "-oX", "-", p.target]]
+
+
+# --- password_policy_discovery / domain_trust_enum ----------------------------------
+
+
+class _DomainParams(_HostParams):
+    domain: str
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_dns_name(cls, v: str) -> str:
+        if not _DOMAIN.fullmatch(v):
+            raise ValueError("domain must be a lowercase DNS name such as corp.example")
+        return v
+
+
+class PasswordPolicyDiscovery(_DomainParams):
+    """The domain's password and lockout policy, as far as it is readable without a logon."""
+
+
+def build_password_policy_discovery(p: PasswordPolicyDiscovery) -> list[list[str]]:
+    # A null session asks SAMR for the password rules; an anonymous LDAP read of the domain
+    # object asks for the lockout rules. No credential either way; both only read.
+    return [
+        ["rpcclient", "-U", "", "-N", "-c", "getdompwinfo", p.target],
+        ["ldapsearch", "-x", "-LLL", "-o", "ldif-wrap=no", "-H", f"ldap://{p.target}:389",
+         "-b", _dn_from_domain(p.domain), "-s", "base", "(objectClass=*)",
+         "minPwdLength", "pwdHistoryLength", "lockoutThreshold", "lockoutDuration",
+         "maxPwdAge"],
+    ]
+
+
+class DomainTrustEnum(_DomainParams):
+    """Which other domains this domain trusts, or is trusted by."""
+
+
+def build_domain_trust_enum(p: DomainTrustEnum) -> list[list[str]]:
+    return [
+        ["ldapsearch", "-x", "-LLL", "-o", "ldif-wrap=no", "-H", f"ldap://{p.target}:389",
+         "-b", f"CN=System,{_dn_from_domain(p.domain)}", "-s", "one",
+         "(objectClass=trustedDomain)", "trustPartner", "trustDirection", "trustType"],
+        ["rpcclient", "-U", "", "-N", "-c", "dsenumdomtrusts", p.target],
+    ]
+
+
+# --- adcs_endpoint_discovery ----------------------------------------------------------
+
+
+class AdcsEndpointDiscovery(_HostParams):
+    """Is Active Directory Certificate Services web enrollment published here?"""
+
+
+def build_adcs_endpoint_discovery(p: AdcsEndpointDiscovery) -> list[list[str]]:
+    # Status code only: the page itself is discarded. 401 means it is there and asks for a
+    # logon; Dolos never gives one.
+    return [
+        ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", *tls,
+         f"{scheme}://{p.target}/certsrv/"]
+        for scheme, tls in (("http", []), ("https", ["-k"]))
+    ]
+
+
+# --- service fingerprints: databases, VPN, container APIs, rsync, TFTP -------------
+
+DbPort = Literal[1433, 3306, 6379, 9200, 27017]
+
+
+class DbFingerprint(_HostParams):
+    ports: Annotated[list[DbPort], Field(min_length=1, max_length=5)]
+
+
+def build_db_fingerprint(p: DbFingerprint) -> list[list[str]]:
+    # What a database tells any client before a logon: product and version. Never logs in,
+    # never reads data. Elasticsearch answers GET / with its version; only that is kept.
+    tcp = sorted({int(x) for x in p.ports} - {9200})
+    argvs = []
+    if tcp:
+        argvs.append(["nmap", "-sT", "-Pn", "-T3", "-p", _port_list(tcp),
+                      "--script=mysql-info,redis-info,mongodb-info,ms-sql-info",
+                      "-oX", "-", p.target])
+    if 1433 in p.ports:   # the SQL Server browser on UDP 1434 names every instance
+        argvs.append(["nmap", "-sU", "-Pn", "-T3", "-p", "1434", "--script=ms-sql-info",
+                      "-oX", "-", p.target])
+    if 9200 in p.ports:
+        argvs.append(["curl", "-s", "--max-time", "5", "--max-filesize", "65536",
+                      f"http://{p.target}:9200/"])
+    return argvs
+
+
+class VpnIkeFingerprint(_HostParams):
+    """Identify an IKE (IPsec VPN) endpoint on UDP 500: vendor and version, no handshake."""
+
+
+def build_vpn_ike_fingerprint(p: VpnIkeFingerprint) -> list[list[str]]:
+    return [["nmap", "-sU", "-Pn", "-T3", "-p", "500", "--script=ike-version",
+             "-oX", "-", p.target]]
+
+
+class ContainerApiProbe(_HostParams):
+    """Is a Docker or Kubernetes API reachable without a logon? Version requests only."""
+
+
+def build_container_api_probe(p: ContainerApiProbe) -> list[list[str]]:
+    get = ["curl", "-s", "--max-time", "5", "--max-filesize", "65536", "-k",
+           "-w", "\\n%{http_code}"]
+    return [
+        ["nmap", "-sT", "-Pn", "-T3", "-p", "2375,2376", "--script=docker-version",
+         "-oX", "-", p.target],
+        [*get, f"https://{p.target}:6443/version"],
+        [*get, f"https://{p.target}:10250/healthz"],
+    ]
+
+
+class RsyncModuleList(_HostParams):
+    """The modules an rsync daemon lists to anyone. Downloads nothing."""
+
+
+def build_rsync_module_list(p: RsyncModuleList) -> list[list[str]]:
+    return [["nmap", "-sT", "-Pn", "-T3", "-p", "873", "--script=rsync-list-modules",
+             "-oX", "-", p.target]]
+
+
+class TftpProbe(_HostParams):
+    """Is a TFTP server answering on UDP 69, and which one? Guesses no file names."""
+
+
+def build_tftp_probe(p: TftpProbe) -> list[list[str]]:
+    return [["nmap", "-sU", "-Pn", "-T3", "-p", "69", "--script=tftp-version",
+             "-oX", "-", p.target]]
+
+
+# --- ipv6_discovery -------------------------------------------------------------------
+#
+# One ICMPv6 echo to all nodes on the link (ff02::1). Every IPv6 device on the segment may
+# answer, also ones excluded from the IPv4 scope: so it is off unless the configuration
+# turns it on (segments.ipv6). The addresses are only listed; the cage refuses IPv6 targets.
+
+_IFACE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+
+
+class Ipv6Discovery(_Params):
+    interface: str
+
+    @field_validator("interface")
+    @classmethod
+    def _interface_name(cls, v: str) -> str:
+        if not _IFACE.fullmatch(v):
+            raise ValueError("not an interface name")
+        return v
+
+    def scope_targets(self) -> list[str]:
+        return []   # the link; the policy flag and the interface check stand in for scope
+
+
+def build_ipv6_discovery(p: Ipv6Discovery) -> list[list[str]]:
+    return [["nmap", "-6", "-sn", "-e", p.interface, "--script=targets-ipv6-multicast-echo",
+             f"--script-args=newtargets=0,interface={p.interface}", "-oX", "-"]]
+
+
 # --- registry -----------------------------------------------------------------------
 
 
@@ -601,6 +884,8 @@ class ActionSpec:
     description: str
     # Seconds to wait between argv invocations of one action (rate limit).
     pacing_s: float = 0.0
+    # Sends nothing: the executor reads the sensor's own logs instead of running argv.
+    reader: bool = False
 
 
 REGISTRY: dict[str, ActionSpec] = {
@@ -654,6 +939,50 @@ REGISTRY: dict[str, ActionSpec] = {
         ActionSpec("dns_zone_transfer", DnsZoneTransfer, build_dns_zone_transfer,
                    ("T1590.002",),
                    "Ask an in-scope DNS server for a full copy of one zone (AXFR)."),
+        ActionSpec("passive_discovery", PassiveDiscovery, build_passive_discovery, ("T1040",),
+                   "Listen only: the host names in-scope devices announced or asked for over "
+                   "mDNS, LLMNR and NBT-NS, as Dolos's own sensor heard them. Sends nothing; "
+                   "keeps no user names.", reader=True),
+        ActionSpec("reverse_dns_sweep", ReverseDnsSweep, build_reverse_dns_sweep,
+                   ("T1590.002",),
+                   "Ask an in-scope DNS server for the PTR name of every address in a network "
+                   "(at most a /22). Touches no host but the DNS server."),
+        ActionSpec("cldap_ping", CldapPing, build_cldap_ping, ("T1018",),
+                   "Read a domain controller's RootDSE over connectionless LDAP (UDP 389)."),
+        ActionSpec("rpc_endpoint_enum", RpcEndpointEnum, build_rpc_endpoint_enum, ("T1046",),
+                   "List the services registered with the RPC endpoint mapper, over a null "
+                   "SMB session."),
+        ActionSpec("password_policy_discovery", PasswordPolicyDiscovery,
+                   build_password_policy_discovery, ("T1201",),
+                   "Read the domain's password and lockout policy without a logon (null "
+                   "session, anonymous LDAP)."),
+        ActionSpec("domain_trust_enum", DomainTrustEnum, build_domain_trust_enum, ("T1482",),
+                   "List the domain's trusts without a logon (anonymous LDAP, null session)."),
+        ActionSpec("adcs_endpoint_discovery", AdcsEndpointDiscovery,
+                   build_adcs_endpoint_discovery, ("T1046",),
+                   "Check whether AD Certificate Services web enrollment (/certsrv/) answers; "
+                   "status code only."),
+        ActionSpec("tls_cert_inspect", TlsCertInspect, build_tls_cert_inspect, ("T1590",),
+                   "Read the certificates of TLS ports: subject, alternative names, issuer."),
+        ActionSpec("db_fingerprint", DbFingerprint, build_db_fingerprint, ("T1046",),
+                   "Product and version of a database (SQL Server, MySQL, Redis, MongoDB, "
+                   "Elasticsearch) as it tells any client. Never logs in or reads data."),
+        ActionSpec("rdp_fingerprint", RdpFingerprint, build_rdp_fingerprint, ("T1046",),
+                   "What RDP tells any client: security layers and NLA, NTLM names, "
+                   "certificate."),
+        ActionSpec("vpn_ike_fingerprint", VpnIkeFingerprint, build_vpn_ike_fingerprint,
+                   ("T1046",), "Identify an IPsec VPN endpoint on UDP 500 (IKE vendor)."),
+        ActionSpec("container_api_probe", ContainerApiProbe, build_container_api_probe,
+                   ("T1046",),
+                   "Is a Docker or Kubernetes API reachable without a logon? Version and "
+                   "health requests only."),
+        ActionSpec("rsync_module_list", RsyncModuleList, build_rsync_module_list, ("T1135",),
+                   "List the modules an rsync daemon shows to anyone. Downloads nothing."),
+        ActionSpec("tftp_probe", TftpProbe, build_tftp_probe, ("T1046",),
+                   "Identify a TFTP server on UDP 69. Guesses no file names."),
+        ActionSpec("ipv6_discovery", Ipv6Discovery, build_ipv6_discovery, ("T1018",),
+                   "One ICMPv6 echo to all nodes on the link; lists the IPv6 addresses that "
+                   "answer. Off unless the configuration turns it on; never scans them."),
     )
 }
 
@@ -671,6 +1000,7 @@ def registry_fingerprint() -> str:
                 "mitre": list(spec.mitre),
                 "builder": inspect.getsource(spec.build),
                 "pacing_s": spec.pacing_s,
+                "reader": spec.reader,
             }
             for name, spec in sorted(REGISTRY.items())
         },
@@ -689,3 +1019,11 @@ def tool_schemas() -> list[dict]:
         }
         for spec in REGISTRY.values()
     ]
+
+# Actions that leave nothing on the network for a sensor to see: passive_discovery sends
+# nothing, and tls_cert_inspect is an ordinary TLS handshake, the same as any client's. A
+# technique only these executed gets the verdict "no network trace", not "blind spot".
+NO_NETWORK_TRACE: dict[str, str] = {
+    "passive_discovery": "sends nothing: it reads what Dolos's own sensor already heard",
+    "tls_cert_inspect": "an ordinary TLS handshake, the same as any client's",
+}

@@ -1,0 +1,45 @@
+title: Dolos - PTR query
+id: 90208abd-aaa1-44f7-80eb-4b8d885b42f0
+name: dolos_ptr_query
+status: experimental
+description: One reverse DNS (PTR) query (dns.log).
+author: Security Assist
+date: 2026-12-21
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection:
+    qtype_name: PTR
+  condition: selection
+level: informational
+---
+title: Dolos - Reverse DNS sweep
+id: 21cd9139-85d6-43df-b0c3-76a30ce962da
+status: experimental
+description: One source asked for the PTR names of at least 8 different addresses within 5
+  minutes, as nmap -sL does. The threshold is set for the Dolos practice lab; raise it for a
+  real network. Mail servers, log collectors and monitoring resolve addresses
+  too; list them.
+  Sigma version of the Dolos Sentinel rule reverse_dns_sweep.
+author: Security Assist
+date: 2026-12-21
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/reverse_dns_sweep.yaml
+related:
+  - id: bdc73c61-4110-4b69-998f-1df9dc23f079
+    type: derived
+correlation:
+  type: value_count
+  rules:
+    - dolos_ptr_query
+  group-by:
+    - id.orig_h
+  timespan: 5m
+  condition:
+    field: query
+    gte: 8
+tags:
+  - attack.reconnaissance
+  - attack.t1590.002
+level: low

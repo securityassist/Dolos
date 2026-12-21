@@ -17,12 +17,14 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 from pta.cage.actions import ALLOWED_BINARIES, REGISTRY, registry_fingerprint
 from pta.cage.audit import AuditLog
+from pta.cage.passive import read_names
 from pta.cage.policy import Policy
 from pta.cage.scope import Scope, ScopeError
 
@@ -46,6 +48,7 @@ class Outcome:
 
 
 Runner = Callable[[list[str], float], ProcResult]
+PASSIVE_LOOKBACK_S = 3600   # passive_discovery: how long before the run the sensor counts
 
 
 def local_source_ips(networks: list[ipaddress.IPv4Network]) -> list[str]:
@@ -140,9 +143,13 @@ class CageExecutor:
         sleep: Callable[[float], None] = time.sleep,
         source_ips: Callable[[list[ipaddress.IPv4Network]], list[str]] = local_source_ips,
         policy: Policy | None = None,
+        sensor_dir: str | os.PathLike[str] | None = None,
     ):
         self.scope = scope
         self.policy = policy or Policy()
+        # Dolos's own Zeek logs: what passive_discovery reads. Never written to here.
+        self.sensor_dir = sensor_dir
+        self.started = time.time()
         self.fragile: dict[str, list[int]] = {}
         self.audit = audit
         self.runner = runner
@@ -159,6 +166,7 @@ class CageExecutor:
                                [str(n) for n in self.scope.excluded] + list(hosts))
 
     def start_run(self, **meta: Any) -> None:
+        self.started = time.time()
         self.audit.record(
             "run_start",
             registry_sha256=self.fingerprint,
@@ -178,6 +186,8 @@ class CageExecutor:
             **({"valid_until": p.valid_until.isoformat()} if p.valid_until else {}),
             **({"window": p.window.describe()} if p.window else {}),
             "traceroute": p.traceroute,
+            "passive": p.passive,
+            "ipv6": p.ipv6,
             "fragile_ports": sorted(p.fragile_ports),
         }
 
@@ -222,6 +232,20 @@ class CageExecutor:
             return self._deny(action, raw_params,
                               "policy: traceroute is off in this configuration", note, thought)
 
+        if action == "passive_discovery" and not self.policy.passive:
+            return self._deny(action, raw_params,
+                              "policy: passive discovery is off in this configuration",
+                              note, thought)
+        if action == "ipv6_discovery":
+            if not self.policy.ipv6:
+                return self._deny(action, raw_params,
+                                  "policy: IPv6 discovery is off in this configuration",
+                                  note, thought)
+            if getattr(model, "interface", None) != self.policy.interface:
+                return self._deny(action, raw_params,
+                                  "policy: IPv6 discovery only on the configured interface",
+                                  note, thought)
+
         try:
             for target in model.scope_targets():
                 self.scope.check(target, model.scope_skips())
@@ -236,6 +260,8 @@ class CageExecutor:
 
         argvs = spec.build(model)
         for argv in argvs:
+            if spec.reader:
+                break   # reads the sensor's logs; no process is started
             if not argv or argv[0] not in ALLOWED_BINARIES:
                 return self._deny(action, raw_params, f"binary not allowed: {argv[:1]}",
                                   note, thought)
@@ -246,6 +272,10 @@ class CageExecutor:
             for i, argv in enumerate(argvs):
                 if i and spec.pacing_s:
                     self.sleep(spec.pacing_s)
+                if spec.reader:
+                    res = self._read_sensor(argv, model)
+                    outcome.results.append(res)
+                    continue
                 try:
                     res = self.runner(argv, self.timeout_s)
                 except FileNotFoundError as exc:
@@ -282,6 +312,19 @@ class CageExecutor:
         except ScopeError:
             return False
         return True
+
+    def _read_sensor(self, argv: list[str], model: Any) -> ProcResult:
+        """passive_discovery: read the sensor's dns.log, keep in-scope host names only."""
+        start = time.monotonic()
+        if self.sensor_dir is None:
+            code, out = 1, '{"error": "no sensor configured for this run"}'
+        else:
+            log = Path(self.sensor_dir) / "dns.log"
+            # Devices announce their names rarely (NBT-NS at boot and on refresh): what the
+            # sensor heard from an hour before the run on. Older log lines are not read.
+            code, out = read_names(log, model.network, self.scope,
+                                   self.started - PASSIVE_LOOKBACK_S)
+        return ProcResult(argv, code, out, "", time.monotonic() - start)
 
     def _guard_fragile(self, outcome: Outcome) -> None:
         """A host that showed a printer or industrial-control port gets nothing more."""

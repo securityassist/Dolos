@@ -149,6 +149,13 @@ check_sensor() {
     echo "  It records nothing like this: run ./dolos init again to update it." >&2
     return 1
   fi
+  # passive_discovery reads the name announcements the sensor heard; a filter written by an
+  # older Dolos does not let them in. Only a note: the rest of the sensor works.
+  if ! grep -q 'port 5353' config/sensor.env \
+      && ! grep -qE '^ *passive: *false' config/scope.yaml 2>/dev/null; then
+    echo "note: the sensor filter has no name announcements (mDNS, LLMNR, NBT-NS), so passive" >&2
+    echo "  discovery will find no names. Run ./dolos init again to add them." >&2
+  fi
 }
 
 cmd="${1:-help}"

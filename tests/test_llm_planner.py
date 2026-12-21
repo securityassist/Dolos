@@ -23,6 +23,7 @@ from pta.planner.llm import (
     answer_schema,
     check_local_url,
     clean,
+    llm_actions,
 )
 from pta.planner.run import Approval
 from pta.planner.subnet_recon import Proposal, looks_like_dc
@@ -330,7 +331,10 @@ def test_cloud_or_odd_endpoints_are_refused(url):
 
 def test_catalog_offers_discovery_too_with_what_each_tool_reveals():
     names = [a["action"] for a in action_catalog()]
-    assert names == list(LLM_ACTIONS)
+    # The opt-in actions only when the configuration turned them on.
+    assert names == [a for a in LLM_ACTIONS if a not in ("passive_discovery", "ipv6_discovery")]
+    every = [a["action"] for a in action_catalog(actions=llm_actions(True, True))]
+    assert every == list(LLM_ACTIONS)
     assert {"ping_sweep", "port_scan", "service_detect", "kerbrute_userenum"} <= set(names)
     variants = answer_schema()["anyOf"]
     assert [v["properties"]["action"]["enum"] for v in variants] == [[n] for n in names]

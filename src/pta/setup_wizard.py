@@ -57,7 +57,13 @@ class HostNetwork:
 Run = Callable[[list[str]], str]
 
 
-def sensor_filter(net: HostNetwork, interface: str | None) -> str:
+# passive_discovery: the name announcements devices send to everyone on the link (mDNS 5353,
+# LLMNR 5355, NBT-NS 137), multicast or broadcast only. Nothing else of other hosts.
+PASSIVE_FILTER = ("(udp and (port 5353 or port 5355 or port 137) "
+                  "and (dst net 224.0.0.0/4 or broadcast))")
+
+
+def sensor_filter(net: HostNetwork, interface: str | None, passive: bool = False) -> str:
     """The capture filter for Dolos's own sensor: only traffic to or from this host.
 
     Dolos needs to see its own scans, nothing else. Without a filter, a sensor on a SPAN port
@@ -74,7 +80,8 @@ def sensor_filter(net: HostNetwork, interface: str | None) -> str:
         ips = net.own_ips()
     if not ips:
         raise ValueError("no address of this host found for the sensor filter")
-    return "ip and (" + " or ".join(f"host {ip}" for ip in ips) + ")"
+    own = " or ".join(f"host {ip}" for ip in ips)
+    return f"ip and ({own}" + (f" or {PASSIVE_FILTER}" if passive else "") + ")"
 
 
 def _run_ip(argv: list[str]) -> str:
@@ -198,6 +205,14 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         "# show; they answer the probes and may log them. Off unless agreed.",
         "segments:",
         f"  traceroute: {'true' if cfg.segments.traceroute else 'false'}",
+        "  # Read back the host names in-scope devices announced on the link (mDNS, LLMNR,",
+        "  # NBT-NS) while Dolos ran. Sends nothing; keeps only names of in-scope, not",
+        "  # excluded addresses, never user names.",
+        f"  passive: {'true' if cfg.segments.passive else 'false'}",
+        "  # One ICMPv6 echo to all nodes on the link, to list the IPv6 addresses that answer.",
+        "  # Never scanned, but excluded hosts may answer too. Off unless agreed.",
+        f"  ipv6: {'true' if cfg.segments.ipv6 else 'false'}",
+        *([f"  interface: {cfg.segments.interface}"] if cfg.segments.interface else []),
         "",
         "# The report lists possible attack paths: analysis of the findings, nothing is tested.",
         "# false leaves them out, for example when the report goes to a wider audience.",
@@ -422,6 +437,14 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
             ask, "Trace the route to the hosts found, to show the network segments in between?"
             " Routers on the way answer, and may log it (yes/no)",
             "yes" if args.traceroute else "no", _yes)
+        passive = _until_valid(
+            ask, "Read back the host names devices announce on the link (mDNS, LLMNR, NBT-NS)?"
+            " Sends nothing, keeps no user names (yes/no)",
+            "no" if getattr(args, "no_passive", False) else "yes", _yes)
+        ipv6 = _until_valid(
+            ask, "List the devices that answer an IPv6 multicast ping on the sensor interface?"
+            " Never scanned, but excluded hosts may answer too (yes/no)",
+            "yes" if getattr(args, "ipv6", False) else "no", _yes)
         print("\nDolos scans and probes the networks above (read-only). Only do this on "
               "networks you are authorized to test.")
         if not _until_valid(ask, "Are you authorized to test these networks? (yes/no)", "",
@@ -452,6 +475,8 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         window = parse_window(args.window or DEFAULT_WINDOW, args.timezone or DEFAULT_TIMEZONE)
         approve_followups = not args.no_approve
         traceroute = bool(args.traceroute)
+        passive = not getattr(args, "no_passive", False)
+        ipv6 = bool(getattr(args, "ipv6", False))
         planner = args.planner
         llm_model = args.llm_model or models.DEFAULT
         max_duration = args.max_duration or _default_duration(planner, llm_model)
@@ -466,7 +491,8 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         "authorization": {"by": by, "date": dt.date.today(), "reference": reference,
                           "valid_until": valid_until, "note": note},
         "window": window,
-        "segments": {"traceroute": traceroute},
+        "segments": {"traceroute": traceroute, "passive": passive, "ipv6": ipv6,
+                     **({"interface": interface} if ipv6 and interface else {})},
         "max_duration_s": max_duration,
         "seed": None,
         "audit_path": "out/audit.jsonl",
@@ -515,7 +541,7 @@ def main(args: argparse.Namespace, ask: Ask | None = input, run: Run = _run_ip) 
     print(f"\nwrote {out}")
     if interface:
         env = Path(args.sensor_env)
-        capture = sensor_filter(net, interface)
+        capture = sensor_filter(net, interface, passive=cfg.segments.passive)
         env.write_text(f"ZEEK_INTERFACE={interface}\nZEEK_FILTER={capture}\n", encoding="utf-8")
         print(f"wrote {env} (Zeek listens on {interface}, only for {capture})")
     print(f"scope {', '.join(cfg.scope)}: up to {count_targets(cfg.scope, cfg.exclude)} "

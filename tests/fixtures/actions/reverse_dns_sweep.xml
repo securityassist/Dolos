@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Mon Dec 21 18:02:40 2026 as: /usr/bin/nmap -sL -R -&#45;dns-servers 10.66.2.13 -oX - 10.66.2.8/29 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sL -R -&#45;dns-servers 10.66.2.13 -oX - 10.66.2.8/29" start="1797876160" startstr="Mon Dec 21 18:02:40 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="0"/>
+<debugging level="0"/>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.8" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.9" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.10" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.11" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.12" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.13" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.14" addrtype="ipv4"/>
+</host>
+<host><status state="unknown" reason="user-set" reason_ttl="0"/>
+<address addr="10.66.2.15" addrtype="ipv4"/>
+</host>
+<runstats><finished time="1797876173" timestr="Mon Dec 21 18:02:53 2026" summary="Nmap done at Mon Dec 21 18:02:53 2026; 8 IP addresses (0 hosts up) scanned in 13.05 seconds" elapsed="13.05" exit="success"/><hosts up="0" down="8" total="8"/>
+</runstats>
+</nmaprun>
+

@@ -35,12 +35,26 @@ def _rule(**over):
 
 
 def test_shipped_rules_load_and_cover_every_registry_technique():
-    from pta.cage.actions import REGISTRY
+    from pta.cage.actions import NO_NETWORK_TRACE, REGISTRY
 
     assert len(RULES) >= 7
     claimed = {t for r in RULES for t in r.relevantTechniques}
-    executed = {t for spec in REGISTRY.values() for t in spec.mitre}
+    # Actions that leave no network trace (passive listening, a plain TLS handshake) have no
+    # rule by design; every other action's techniques must be claimed.
+    executed = {t for name, spec in REGISTRY.items() if name not in NO_NETWORK_TRACE
+                for t in spec.mitre}
     assert executed <= claimed, f"no rule claims {executed - claimed}"
+    untraceable = {t for name in NO_NETWORK_TRACE for t in REGISTRY[name].mitre}
+    assert untraceable == {"T1040", "T1590"}
+
+
+def test_actions_without_a_network_trace_are_not_blind_spots():
+    actions = [{"action": "passive_discovery", "mitre": ["T1040"]},
+               {"action": "tls_cert_inspect", "mitre": ["T1590"]},
+               {"action": "port_scan", "mitre": ["T1046"]}]
+    verdicts = {c.technique: c.verdict for c in coverage(RULES, [], actions)}
+    assert verdicts["T1040"] == verdicts["T1590"] == "no network trace"
+    assert verdicts["T1046"] == "blind spot"
 
 
 def test_shipped_rules_are_named_and_entity_mapped_for_sentinel():
@@ -169,7 +183,9 @@ def test_rules_declare_their_data_sources():
     assert have == {"tcp_port_scan", "host_discovery_sweep", "web_sensitive_file_probe",
                     "web_content_discovery", "ai_agent_recon_burst", "ldap_anonymous_rootdse",
                     "udp_port_scan", "snmp_default_community", "smtp_address_probing",
-                    "nfs_export_enumeration", "wordpress_enumeration"}
+                    "nfs_export_enumeration", "wordpress_enumeration",
+                    "password_policy_discovery", "domain_trust_enum", "rpc_endpoint_enum",
+                    "adcs_endpoint_discovery"}
     # The SRV rule needs Zeek's DNS log; it has no data until that table gets rows.
     assert not RULE_BY_KEY["ad_srv_record_enumeration"].has_telemetry(zeek_only)
     assert RULE_BY_KEY["ad_srv_record_enumeration"].has_telemetry(

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.95 scan initiated Mon Dec 21 18:02:34 2026 as: /usr/bin/nmap -sU -Pn -T3 -p 389 -&#45;script=ldap-rootdse -oX - 10.66.2.13 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sU -Pn -T3 -p 389 -&#45;script=ldap-rootdse -oX - 10.66.2.13" start="1797876154" startstr="Mon Dec 21 18:02:34 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="1" services="389"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<hosthint><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="10.66.2.13" addrtype="ipv4"/>
+<address addr="AE:33:D0:22:BC:99" addrtype="mac"/>
+<hostnames>
+</hostnames>
+</hosthint>
+<host starttime="1797876155" endtime="1797876155"><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="10.66.2.13" addrtype="ipv4"/>
+<address addr="AE:33:D0:22:BC:99" addrtype="mac"/>
+<hostnames>
+<hostname name="pta-lab-dc-1.pta-lab_lab" type="PTR"/>
+</hostnames>
+<ports><port protocol="udp" portid="389"><state state="open" reason="udp-response" reason_ttl="64"/><service name="ldap" product="Microsoft Windows Active Directory LDAP" extrainfo="Domain: dolos.lab, Site: Default-First-Site-Name" hostname="DC" ostype="Windows 2008 R2" method="probed" conf="10"/><script id="ldap-rootdse" output="&#xa;LDAP Results&#xa;  &lt;ROOT&gt;&#xa;      configurationNamingContext: CN=Configuration,DC=dolos,DC=lab&#xa;      defaultNamingContext: DC=dolos,DC=lab&#xa;      rootDomainNamingContext: DC=dolos,DC=lab&#xa;      schemaNamingContext: CN=Schema,CN=Configuration,DC=dolos,DC=lab&#xa;      subschemaSubentry: CN=Aggregate,CN=Schema,CN=Configuration,DC=dolos,DC=lab&#xa;      supportedCapabilities: 1.2.840.113556.1.4.800&#xa;      supportedCapabilities: 1.2.840.113556.1.4.1670&#xa;      supportedCapabilities: 1.2.840.113556.1.4.1791&#xa;      supportedCapabilities: 1.2.840.113556.1.4.1935&#xa;      supportedCapabilities: 1.2.840.113556.1.4.2080&#xa;      supportedLDAPVersion: 2&#xa;      supportedLDAPVersion: 3&#xa;      vendorName: Samba Team (https://www.samba.org)&#xa;      isSynchronized: TRUE&#xa;      dsServiceName: CN=NTDS Settings,CN=DC,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=dolos,DC=lab&#xa;      serverName: CN=DC,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=dolos,DC=lab&#xa;      dnsHostName: dc.dolos.lab&#xa;      ldapServiceName: dolos.lab:dc$@DOLOS.LAB&#xa;      currentTime: 20261221180235.0Z&#xa;      supportedControl: 1.2.840.113556.1.4.1413&#xa;      supportedControl: 1.2.840.113556.1.4.1413&#xa;      supportedControl: 1.2.840.113556.1.4.1413&#xa;      supportedControl: 1.2.840.113556.1.4.1413&#xa;      supportedControl: 1.2.840.113556.1.4.1413&#xa;      supportedControl: 1.2.840.113556.1.4.528&#xa;      supportedControl: 1.2.840.113556.1.4.841&#xa;      supportedControl: 1.2.840.113556.1.4.319&#xa;      supportedControl: 2.16.840.1.113730.3.4.9&#xa;      supportedControl: 1.2.840.113556.1.4.473&#xa;      supportedControl: 1.2.840.113556.1.4.1504&#xa;      supportedControl: 1.2.840.113556.1.4.801&#xa;      supportedControl: 1.2.840.113556.1.4.801&#xa;      supportedControl: 1.2.840.113556.1.4.801&#xa;      supportedControl: 1.2.840.113556.1.4.805&#xa;      supportedControl: 1.2.840.113556.1.4.1338&#xa;      supportedControl: 1.2.840.113556.1.4.529&#xa;      supportedControl: 1.2.840.113556.1.4.417&#xa;      supportedControl: 1.2.840.113556.1.4.2064&#xa;      supportedControl: 1.2.840.113556.1.4.1339&#xa;      supportedControl: 1.2.840.113556.1.4.1340&#xa;      supportedControl: 1.2.840.113556.1.4.1413&#xa;      supportedControl: 1.2.840.113556.1.4.1341&#xa;      namingContexts: DC=dolos,DC=lab&#xa;      namingContexts: CN=Configuration,DC=dolos,DC=lab&#xa;      namingContexts: CN=Schema,CN=Configuration,DC=dolos,DC=lab&#xa;      namingContexts: DC=DomainDnsZones,DC=dolos,DC=lab&#xa;      namingContexts: DC=ForestDnsZones,DC=dolos,DC=lab&#xa;      highestCommittedUSN: 4207&#xa;      domainFunctionality: 4&#xa;      forestFunctionality: 4&#xa;      domainControllerFunctionality: 4&#xa;      isGlobalCatalogReady: TRUE&#xa;"/></port>
+</ports>
+<times srtt="1481" rttvar="6450" to="100000"/>
+</host>
+<runstats><finished time="1797876155" timestr="Mon Dec 21 18:02:35 2026" summary="Nmap done at Mon Dec 21 18:02:35 2026; 1 IP address (1 host up) scanned in 1.06 seconds" elapsed="1.06" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>
+

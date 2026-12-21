@@ -17,11 +17,17 @@ data, because it can be linked to a person:
 | Names in shares, exports and web page titles | SMB share list, NFS exports, HTTP titles | Sometimes (a share called `home-jdevries`) | Audit log, results |
 | Possible attack paths | Derived from the rows above by fixed rules | No: they count accounts and never name them, but share names can appear | Audit log, results, report |
 | Network metadata of Dolos's own traffic | The Zeek sensor, filtered to the Dolos host's own address | No user traffic: only Dolos's scans and the answers to them | `out/field/zeek/` |
+| **Device names announced on the link** (e.g. `iPhone-van-Jan`) | The sensor's name packets (mDNS, LLMNR, NBT-NS, multicast and broadcast only), read back by `passive_discovery`; on by default, `segments.passive: false` turns it off | **Sometimes**: a device name can hold a person's name | Sensor log (`dns.log`); results and audit log keep only names of in-scope, not excluded addresses |
+| Host names in certificates and PTR records | `tls_cert_inspect`, `reverse_dns_sweep` | Usually not; can be for a workstation used by one person | Audit log, results |
+| IPv6 addresses that answer on the link | `ipv6_discovery`, opt-in (`segments.ipv6`) | Usually not | Audit log, results |
 
 What Dolos does **not** process: passwords or hashes (it never asks for or tries one), the
 content of files or mail (it never opens a share, mounts an export or sends a message), and
 other users' traffic (the sensor's capture filter only admits traffic to or from the Dolos
-host).
+host, plus the name announcements devices send to everyone on the link when passive discovery
+is on). From those announcements no user name is ever kept, nor the names a device merely asked
+for: only a host name tied to an in-scope, not excluded address. The raw sensor log falls
+under `retention_days` and `dolos purge` like the rest.
 
 Dolos does not look up, combine or enrich account names with other sources. The user lists
 it checks are fixed, bundled lists of common names

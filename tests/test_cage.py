@@ -115,6 +115,21 @@ BYPASSES = [
     ("no target", "port_scan", {"top_ports": 10}),
     ("too many targets", "port_scan",
      {"targets": [f"10.66.2.{i}" for i in range(1, 40)]}),
+    # the actions added in 1.1
+    ("DNS server outside scope", "reverse_dns_sweep",
+     {"network": "10.66.2.0/24", "dns_server": "8.8.8.8"}),
+    ("PTR sweep too wide", "reverse_dns_sweep",
+     {"network": "10.66.0.0/16", "dns_server": "10.66.2.13"}),
+    ("IPv6 while off", "ipv6_discovery", {"interface": "eth0"}),
+    ("interface with flags", "ipv6_discovery", {"interface": "eth0 -oN/tmp/x"}),
+    ("TLS port not listed", "tls_cert_inspect", {"target": "10.66.2.10", "ports": [8080]}),
+    ("DB port not listed", "db_fingerprint", {"target": "10.66.2.10", "ports": [5432]}),
+    ("domain with a filter", "domain_trust_enum",
+     {"target": "10.66.2.13", "domain": "dolos.lab)(objectClass=*"}),
+    ("domain with spaces", "password_policy_discovery",
+     {"target": "10.66.2.13", "domain": "dolos lab"}),
+    ("passive outside scope", "passive_discovery", {"network": "10.66.0.0/16"}),
+    ("unknown probe", "ping_sweep", {"network": "10.66.2.0/24", "probes": "udp"}),
 ]
 
 
@@ -181,3 +196,67 @@ def test_local_source_ips_sends_nothing_and_survives_no_route():
 
     assert local_source_ips([ipaddress.ip_network("127.0.0.0/8")]) == ["127.0.0.1"]
     assert local_source_ips([]) == []
+
+
+# --- the actions added in 1.1 ---------------------------------------------------------
+
+
+def test_new_actions_build_their_fixed_argv(env):
+    ex, runner, _ = env
+    assert ex.execute("reverse_dns_sweep",
+                      {"network": "10.66.2.8/29", "dns_server": "10.66.2.13"}).allowed
+    assert ex.execute("ping_sweep", {"network": "10.66.2.8/29", "probes": "arp"}).allowed
+    assert ex.execute("rpc_endpoint_enum", {"target": "10.66.2.13"}).allowed
+    assert ex.execute("db_fingerprint", {"target": "10.66.2.10", "ports": [1433]}).allowed
+    assert runner.calls[0] == ["nmap", "-sL", "-R", "--dns-servers", "10.66.2.13", "-oX", "-",
+                               "10.66.2.8/29"]
+    assert "-PR" in runner.calls[1] and "--send-ip" not in runner.calls[1]
+    assert runner.calls[2] == ["rpcclient", "-U", "", "-N", "-c", "epmlookup", "10.66.2.13"]
+    # SQL Server: the TCP port and the browser on UDP 1434
+    assert any("-sU" in c and "1434" in c for c in runner.calls[3:])
+
+
+def test_passive_discovery_runs_no_process_and_is_audited(tmp_path):
+    runner = RecordingRunner()
+    path = tmp_path / "audit.jsonl"
+    ex = CageExecutor(Scope(["10.66.2.8/29"], exclude=["10.66.2.14/32"]), AuditLog(path),
+                      runner=runner, sleep=lambda s: None, sensor_dir="tests/fixtures/passive")
+    ex.start_run(mode="test")
+    ex.started = 1797876100.0     # the fixture's time: what was heard during this run
+    out = ex.execute("passive_discovery", {"network": "10.66.2.8/29",
+                                           "exclude": ["10.66.2.14/32"]})
+    assert out.allowed and runner.calls == []
+    rec = last_record(path)
+    assert rec["action"] == "passive_discovery" and rec["allowed"] is True
+    assert rec["invocations"][0]["argv"][:2] == ["read", "zeek/dns.log"]
+    text = out.results[0].stdout
+    assert "web01" in text and "nas" in text and "printer.local" in text
+    # excluded, outside the scope, only asked for, or from before the run: never kept
+    for absent in ("excluded", "outside", "filesrv", "wpad", "before-run", "10.66.2.40",
+                   "_ipp", "dc.dolos.lab"):
+        assert absent not in text.lower(), absent
+    assert verify_chain(path)
+
+
+def test_passive_discovery_can_be_switched_off(tmp_path):
+    from pta.cage.policy import Policy
+
+    runner = RecordingRunner()
+    ex = CageExecutor(Scope(["10.66.2.0/24"]), AuditLog(tmp_path / "a.jsonl"), runner=runner,
+                      sleep=lambda s: None, policy=Policy(passive=False),
+                      sensor_dir="tests/fixtures/passive")
+    ex.start_run(mode="test")
+    out = ex.execute("passive_discovery", {"network": "10.66.2.0/24"})
+    assert not out.allowed and "passive" in out.reason
+
+
+def test_ipv6_discovery_only_when_on_and_only_on_its_interface(tmp_path):
+    from pta.cage.policy import Policy
+
+    runner = RecordingRunner()
+    ex = CageExecutor(Scope(["10.66.2.0/24"]), AuditLog(tmp_path / "a.jsonl"), runner=runner,
+                      sleep=lambda s: None, policy=Policy(ipv6=True, interface="ens33"))
+    ex.start_run(mode="test")
+    assert not ex.execute("ipv6_discovery", {"interface": "eth1"}).allowed
+    assert ex.execute("ipv6_discovery", {"interface": "ens33"}).allowed
+    assert runner.calls[-1][:5] == ["nmap", "-6", "-sn", "-e", "ens33"]

@@ -36,10 +36,11 @@ def rows(result, table, **match):
 
 # The lab run talks to no mail, SNMP or NFS server; the services run does (tests/fixtures/services).
 SERVICES_ONLY = {"zeek-smtp", "zeek-snmp", "zeek-rpc"}
+ACTIONS_ONLY = {"zeek-dce-rpc"}   # tests/fixtures/actions: the actions added in 1.1
 
 
 def test_every_source_produced_rows(result):
-    assert set(result.missing) == SERVICES_ONLY
+    assert set(result.missing) == SERVICES_ONLY | ACTIONS_ONLY
     assert all(n > 0 for n in result.counts.values()), result.counts
 
 
@@ -280,3 +281,15 @@ def test_kerberos_as_req_enumeration_is_recorded(result):
     one = next(r for r in asreq if r.get("TargetUsername"))
     assert one["TargetIpAddr"] == "10.66.2.13" and one["TargetDomain"] == "DOLOS.LAB"
     assert "KDC_ERR" in one["EventOriginalResultDetails"]
+
+
+def test_dce_rpc_calls_become_network_sessions_with_their_operation():
+    rows = normalize("tests/fixtures/actions").tables["ASimNetworkSessionLogs"]
+    calls = [r for r in rows if r.get("EventOriginalType") == "dce_rpc"]
+    ops = {(r["AdditionalFields"]["DceRpcEndpoint"], r["AdditionalFields"]["DceRpcOperation"])
+           for r in calls}
+    assert ("samr", "SamrGetDomainPasswordInformation") in ops
+    assert ("netlogon", "DsrEnumerateDomainTrusts") in ops
+    assert ("epmapper", "ept_lookup") in ops
+    assert all(r["SrcIpAddr"] == "10.66.2.100" and r["DstPortNumber"] in (135, 445) for r in calls)
+    assert {r["NetworkApplicationProtocol"] for r in calls} >= {"DCERPC-SAMR"}

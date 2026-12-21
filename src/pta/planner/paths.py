@@ -90,6 +90,7 @@ def _password_spraying(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
     if not where or not logins:
         return None
     evidence += [f"{ip} accepts logons over {', '.join(names)}" for ip, names in logins.items()]
+    evidence += _policy_evidence(hosts)
     steps = [("try a few common passwords against every known account", "T1110.003"),
              ("log on with an account that was guessed", "T1078.002")]
     shares = _shares(hosts)
@@ -106,6 +107,64 @@ def _password_spraying(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
                 "no second factor or lockout stops the attempts"],
         close, "Failed logons for many accounts from one source in a short time (Windows events "
         "4625 and 4771).")
+
+
+def _policy_evidence(hosts: Hosts) -> list[str]:
+    """The measured password policy, as the defender reads it: how much guessing it allows."""
+    out = []
+    for ip, h in hosts.items():
+        policy = h.password_policy
+        if not policy:
+            continue
+        parts = []
+        if isinstance(policy.get("min_length"), int):
+            parts.append(f"minimum length {policy['min_length']}")
+        if "complexity" in policy:
+            parts.append("complexity " + ("required" if policy["complexity"] else "not required"))
+        threshold = policy.get("lockout_threshold")
+        if isinstance(threshold, int):
+            parts.append("no account lockout" if threshold == 0
+                         else f"lockout after {threshold} failed logons")
+        if parts:
+            out.append(f"{ip} gave its password policy without a logon: {', '.join(parts)}")
+    return out
+
+
+def _adcs_web(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = [ip for ip, h in hosts.items() if h.adcs]
+    if not where:
+        return None
+    return AttackPath(
+        "adcs-web-enrollment", "Certificate enrollment open over the web", _sorted(where),
+        [f"{ip} publishes AD Certificate Services web enrollment (/certsrv/)"
+         for ip in _sorted(where)],
+        [("pass an intercepted logon on to the enrollment pages and obtain a certificate "
+          "for that account", "T1649"),
+         ("log on with that certificate", "T1550")],
+        ["the attacker can intercept a logon, for example of a domain controller",
+         "the enrollment pages accept NTLM without Extended Protection"],
+        "Turn off web enrollment if it is not needed; otherwise require HTTPS with Extended "
+        "Protection for Authentication and turn off NTLM on it.",
+        "Certificate requests (CA event 4886 and 4887) for machine or admin accounts from an "
+        "unexpected source.")
+
+
+def _trusts(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    found = {ip: h.trusts for ip, h in hosts.items() if h.trusts}
+    if not found:
+        return None
+    return AttackPath(
+        "domain-trusts", "Routes into other domains", _sorted(list(found)),
+        [f"{ip} names trusts with {_names(list(t))}, readable without a logon"
+         for ip, t in found.items()],
+        [("use an account of one domain to read or log on in a domain that trusts it",
+          "T1078.002")],
+        ["the trust direction lets accounts of this domain in",
+         "the attacker first holds an account in one of the domains"],
+        "Review each trust: remove the ones not needed, and use selective authentication and "
+        "SID filtering on the others.",
+        "Logons and Kerberos referrals (Windows event 4769) across the trust from accounts that "
+        "never used it before.")
 
 
 def _smb_relay(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
@@ -250,7 +309,7 @@ def _remote_management(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
 
 RULES: tuple[Callable[[Hosts, dict[str, Any]], AttackPath | None], ...] = (
     _password_spraying, _smb_relay, _smbv1, _open_shares, _nfs_exports, _snmp_public,
-    _zone_transfer, _wordpress, _phishing, _remote_management)
+    _zone_transfer, _wordpress, _phishing, _remote_management, _adcs_web, _trusts)
 
 
 def attack_paths(hosts: Hosts, network: dict[str, Any]) -> list[dict[str, Any]]:

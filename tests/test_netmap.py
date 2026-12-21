@@ -222,3 +222,17 @@ def test_a_host_never_port_scanned_is_not_said_to_have_no_open_ports():
     ]})
     first, second = text.split("10.66.2.11")
     assert "no open ports" in first and "not port-scanned" in second
+
+
+def test_certificate_names_and_ipv6_answers_are_listed_not_scanned():
+    import ipaddress as ip_
+
+    from pta.planner.netmap import network_map
+
+    net = network_map({}, [ip_.ip_network("10.66.2.8/29")],
+                      names={"mail.example.lab": {"certificate of 10.66.2.10"}},
+                      ipv6=["fe80::2", "fe80::1"])
+    assert net["names_seen"] == [{"name": "mail.example.lab",
+                                  "sources": ["certificate of 10.66.2.10"]}]
+    assert net["ipv6_seen"] == ["fe80::1", "fe80::2"]
+    assert "names_seen" not in network_map({}, [ip_.ip_network("10.66.2.8/29")])

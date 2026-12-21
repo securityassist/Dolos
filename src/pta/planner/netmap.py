@@ -89,7 +89,8 @@ def _segment_of(ip: str, subnets: list[Net]) -> tuple[Net, str]:
 
 def network_map(
     hosts: Mapping[str, HostState], scope: list[Net], excluded: Iterable[Net] = (),
-    *, traceroute: bool = False,
+    *, traceroute: bool = False, names: Mapping[str, Iterable[str]] | None = None,
+    ipv6: Iterable[str] = (),
 ) -> dict[str, Any]:
     excluded = list(excluded)
     subnets = _known_subnets(hosts)
@@ -179,6 +180,11 @@ def network_map(
         "routers": [{"ip": r, "in_scope": _in(r, inside), "segments": nets}
                     for r, nets in routers.items()],
         "seen_not_scanned": seen_list[:64],
+        # Host names without an address in the scope (certificate names): seen, never resolved.
+        **({"names_seen": [{"name": n, "sources": sorted(src)}
+                           for n, src in sorted((names or {}).items())][:64]} if names else {}),
+        # Answers to the IPv6 multicast ping (opt-in): listed, never scanned.
+        **({"ipv6_seen": sorted(set(ipv6))[:128]} if ipv6 else {}),
         "observations": observations(segments, seen_list, traceroute),
     }
 

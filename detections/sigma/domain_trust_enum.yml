@@ -1,0 +1,31 @@
+title: Dolos - Domain trusts enumerated
+id: 4e1ed3f9-a77d-4ca3-a472-74695b053d7e
+status: experimental
+description: A host asked a domain controller over Netlogon which other domains it trusts
+  (DsrEnumerateDomainTrusts or NetrEnumerateTrustedDomains), as nltest /domain_trusts does.
+  Needs Zeek's DCE/RPC analyzer (dce_rpc.log). The Sentinel rule also catches the LDAP way
+  (a search for trustedDomain objects); in Sigma that is a second logsource, so a second rule.
+  Sigma version of the Dolos Sentinel rule domain_trust_enum.
+author: Security Assist
+date: 2026-12-21
+references:
+  - https://github.com/securityassist/Dolos/blob/main/detections/domain_trust_enum.yaml
+related:
+  - id: 3fa7db68-59c0-4739-9eca-1acf2998b543
+    type: derived
+logsource:
+  product: zeek
+  service: dce_rpc
+detection:
+  selection:
+    operation:
+      - DsrEnumerateDomainTrusts
+      - NetrEnumerateTrustedDomains
+      - NetrEnumerateTrustedDomainsEx
+  condition: selection
+falsepositives:
+  - Domain members and admin tools that read trusts routinely; list them
+tags:
+  - attack.discovery
+  - attack.t1482
+level: low

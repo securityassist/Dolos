@@ -245,6 +245,7 @@ const VERDICT = {
   "detected": ["detected", "ok"],
   "blind spot": ["blind spot", "bad"],
   "no telemetry": ["no telemetry", "warn"],
+  "no network trace": ["no network trace", "muted"],
 };
 
 function renderReport(view) {

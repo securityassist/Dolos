@@ -328,3 +328,16 @@ def rpc(lines: Iterable[str], *, sensor: str = "zeek") -> Iterator[dict[str, Any
             extra={"RpcProgram": z.get("program"), "RpcProgramName": name,
                    "RpcVersion": z.get("version"), "RpcProcedure": z.get("procedure"),
                    "RpcProcedureName": z.get("procedure_name"), "RpcStatus": z.get("status")})
+
+
+def dce_rpc(lines: Iterable[str], *, sensor: str = "zeek") -> Iterator[dict[str, Any]]:
+    """One row per DCE/RPC call Zeek decoded (stock Zeek writes dce_rpc.log): which
+    interface (endpoint) and operation, over which named pipe. Into NetworkSession with the
+    details in AdditionalFields, like rpc."""
+    for z in _json_lines(lines):
+        endpoint = z.get("endpoint") or "unknown"
+        yield _session(
+            z, kind="dce_rpc", app=f"DCERPC-{endpoint.upper()}", ok=True,
+            sensor=sensor, proto=None,
+            extra={"DceRpcEndpoint": endpoint, "DceRpcOperation": z.get("operation"),
+                   "NamedPipe": z.get("named_pipe")})

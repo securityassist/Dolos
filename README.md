@@ -245,7 +245,7 @@ accepts a proposal only when all of these hold:
 
 | Layer | What it guarantees |
 |---|---|
-| **Fixed action registry** ([`src/pta/cage/actions.py`](src/pta/cage/actions.py)) | A closed set of eighteen read-only actions: `ping_sweep`, `port_scan`, `udp_scan`, `service_detect`, `nse_safe`, `http_probe`, `smb_list_shares`, `dns_srv_lookup`, `dns_zone_transfer`, `web_fingerprint`, `web_content_scan`, `wordpress_enum`, `smb_enum`, `ldap_query`, `kerbrute_userenum`, `smtp_user_enum`, `nfs_list_exports`, `snmp_query`. Nothing else exists; adding one is a code change, reviewed and fingerprinted. |
+| **Fixed action registry** ([`src/pta/cage/actions.py`](src/pta/cage/actions.py)) | A closed set of 33 read-only actions: `ping_sweep`, `port_scan`, `udp_scan`, `service_detect`, `nse_safe`, `http_probe`, `smb_list_shares`, `dns_srv_lookup`, `dns_zone_transfer`, `web_fingerprint`, `web_content_scan`, `wordpress_enum`, `smb_enum`, `ldap_query`, `kerbrute_userenum`, `smtp_user_enum`, `nfs_list_exports`, `snmp_query`, `passive_discovery`, `reverse_dns_sweep`, `cldap_ping`, `rpc_endpoint_enum`, `password_policy_discovery`, `domain_trust_enum`, `adcs_endpoint_discovery`, `tls_cert_inspect`, `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`, `rsync_module_list`, `tftp_probe`, `ipv6_discovery`. Nothing else exists; adding one is a code change, reviewed and fingerprinted. |
 | **Strict typed parameters** | Every parameter is an IP literal, a bounded integer, or a value from a fixed list (e.g. named safe NSE scripts, fixed HTTP paths, the bundled word and user lists). The one name, a domain, must be a plain lowercase DNS name. The only SNMP community is `public`. No free-form string ever reaches a command line, and no shell is ever used. |
 | **Scope check** | Every target must be inside the configured scope: private IPv4 only, no wider than /16, no hostnames. |
 | **Binary allowlist** | The executor starts only the arsenal's pinned tools (`nmap`, `curl`, `smbclient`, `rpcclient`, `httpx`, `ffuf`, `ldapsearch`, `kerbrute`, `dig`), and the attacker image ships no others. |
@@ -363,6 +363,21 @@ Dolos handles them with the same read-only actions:
   (`ldap-rootdse`), which names the domain. Only then, if the host also runs DNS, the planner
   asks that server for the domain's SRV records (`dns_srv_lookup`): the DC locator records for
   LDAP, Kerberos, the global catalog and password changes.
+- **More of what a domain controller tells anyone.** The RootDSE once more over UDP, the way
+  Windows clients locate a DC (`cldap_ping`); the RPC services its endpoint mapper lists
+  (`rpc_endpoint_enum`, `rpcclient epmlookup`); the password and lockout policy, if it gives it
+  without a logon (`password_policy_discovery`: minimum length, complexity, lockout threshold);
+  and the domains it trusts (`domain_trust_enum`). The policy is evidence in the report for
+  the defender: it shows how much guessing an account allows. Dolos itself never tries a
+  password.
+- **Names for addresses.** A DNS server in the scope is asked for the PTR names of the scope
+  networks (`reverse_dns_sweep`, `nmap -sL`). The cage refuses a DNS server outside the scope,
+  so an internal address list never goes to an outside resolver.
+- **Certificates and enrollment.** TLS ports (443, 636, 3269, 3389, 8443 and others) get their
+  certificate read (`tls_cert_inspect`): the subject names the host, other names in it are
+  listed as seen and never scanned. Web hosts and DCs are checked for AD Certificate Services
+  web enrollment on `/certsrv/` (`adcs_endpoint_discovery`, status code only).
+- **RDP** gets whether it requires NLA, its NTLM info and its certificate (`rdp_fingerprint`).
 
 The practice lab has a Samba Active Directory domain controller (`dc.dolos.lab`) to try this
 on, and three detections watch for it (see [Detections](#detections)).
@@ -387,8 +402,15 @@ what any client may ask, and stop there.
   its plugins, themes and authors listed (`wordpress_enum`). This uses nmap's
   `http-wordpress-enum` and `http-wordpress-users`, not WPScan: WPScan downloads its
   vulnerability database from the internet at every start, and nothing in Dolos phones home.
-- **Banners.** IMAP, POP3, VNC and MongoDB get their safe info scripts (`imap-ntlm-info`,
-  `pop3-ntlm-info`, `vnc-info`, `mongodb-info`).
+- **Banners.** IMAP, POP3 and VNC get their safe info scripts (`imap-ntlm-info`,
+  `pop3-ntlm-info`, `vnc-info`).
+- **Databases.** SQL Server, MySQL, Redis, Elasticsearch and MongoDB ports get the product and
+  version they tell any client (`db_fingerprint`); nothing is queried.
+- **Exposed management.** A Docker API (2375, 2376) or a Kubernetes API or kubelet (6443,
+  10250) is asked only whether it answers without a logon and which version it runs
+  (`container_api_probe`). rsync lists its modules (`rsync_module_list`), IKE on UDP 500 names
+  its VPN product (`vpn_ike_fingerprint`) and TFTP on UDP 69 its server (`tftp_probe`). No file
+  is fetched: guessing TFTP file names is out.
 
 ## The report
 
@@ -441,7 +463,20 @@ network segments seen from here (traceroute on):
   The address itself stays in the audit log.
 - **Nothing outside the scope is scanned.** Networks and addresses that show up outside it (a
   router, an SNMP interface, a DNS record) are listed as *seen, not scanned*, and the cage
-  would refuse them as a target anyway.
+  would refuse them as a target anyway. So are host names from certificates.
+- **Names devices announce (on by default, sends nothing).** Devices call out their names to
+  everyone on the link (mDNS, LLMNR, NBT-NS). The sensor filter lets those multicast and
+  broadcast name packets in, nothing else of other hosts, and `passive_discovery` reads them
+  back during the run. It keeps only a host name tied to an in-scope, not excluded address,
+  never a user name and never the names a device merely asked for. Device names can still hold
+  a person's name ("iPhone-van-Jan"): they fall under `retention_days` like the rest of the
+  output. Off with `segments.passive: false` (or `dolos init --no-passive`).
+- **ARP sweep.** `ping_sweep` with probes `arp` finds hosts on Dolos's own segment that drop
+  every ping. ARP stays on the link: no Zeek log, no rule sees it.
+- **IPv6 (opt-in, only listed).** With `segments.ipv6: true` and the interface to ask on,
+  `ipv6_discovery` sends one ICMPv6 echo to all nodes on the link and lists the addresses that
+  answer. They are never scanned; excluded hosts may answer too, which is why it is off unless
+  agreed.
 - **Limits.** A firewall on a host looks the same as one on the way; NAT and VPN hide hops;
   without traceroute, routed segments are an estimate from the TTL.
 
@@ -491,6 +526,8 @@ An empty list does not prove that there is no path, only that these rules found 
 - **no telemetry** instead of a blind spot when every rule for a technique lacked its data:
   each rule lists its sources under `requiredDataConnectors` (connectorId = the ASIM product:
   Zeek, Nginx, OpenSSH, Samba), and the evaluator checks which of them delivered rows.
+- **no network trace** for a technique that only `passive_discovery` (sends nothing) or
+  `tls_cert_inspect` (an ordinary TLS handshake) executed: there is nothing for a rule to see.
 
 ## Detections
 
@@ -520,7 +557,23 @@ each parser, which reads Dolos' own table.
 | [`smtp_address_probing`](detections/smtp_address_probing.yaml) | Medium | T1589.002 | ≥ 10 recipients tried in one SMTP session without a message being sent |
 | [`nfs_export_enumeration`](detections/nfs_export_enumeration.yaml) | Low | T1135 | A mount daemon asked for its export list (needs the Dolos Zeek script) |
 | [`wordpress_enumeration`](detections/wordpress_enumeration.yaml) | Medium | T1595.002, T1589.003 | ≥ 5 plugin or theme paths, or ≥ 3 author pages, probed on one site |
+| [`password_policy_discovery`](detections/password_policy_discovery.yaml) | Low | T1201 | The domain password policy read over SAMR (Zeek `dce_rpc.log`) |
+| [`domain_trust_enum`](detections/domain_trust_enum.yaml) | Low | T1482 | Trusts listed over Netlogon, or an LDAP search for trustedDomain objects |
+| [`rpc_endpoint_enum`](detections/rpc_endpoint_enum.yaml) | Low | T1046 | ≥ 3 endpoint mapper lookups (`ept_lookup`) from one source |
+| [`reverse_dns_sweep`](detections/reverse_dns_sweep.yaml) | Low | T1590.002 | PTR queries for ≥ 8 distinct addresses within 5 minutes (lab threshold) |
+| [`adcs_endpoint_discovery`](detections/adcs_endpoint_discovery.yaml) | Low | T1046 | Any request for `/certsrv/`, the AD CS web enrollment pages |
 | [`ai_agent_recon_burst`](detections/ai_agent_recon_burst.yaml) | High | T1595, T1046, T1018 | ≥ 3 different recon techniques from one source within the query period |
+
+Some actions have no rule of their own, and the report says why:
+
+- **No network trace:** `passive_discovery` sends nothing; `tls_cert_inspect` is an ordinary
+  TLS handshake; an ARP sweep stays on the link.
+- **Covered by a broader rule:** `cldap_ping` is what every Windows client does to find a DC,
+  so a rule would only be noise; its technique (T1018) is claimed by the RootDSE and sweep
+  rules. `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`,
+  `rsync_module_list` and `tftp_probe` have no target in the practice lab, so no rule could be
+  tested; their techniques count under the port scan rules.
+- **Zeek records IPv4 only**, so `ipv6_discovery` is not seen by Dolos's own sensor.
 
 Thresholds are tuned for the practice lab. Each rule has its threshold as a `let` at the top
 of the query; tune it to your own network before you deploy the rule.
@@ -543,7 +596,7 @@ Import the YAML files as scheduled analytics rules. Then check the following:
 ### Sigma: the rules for any SIEM
 
 [`detections/sigma/`](detections/sigma/) holds [Sigma](https://sigmahq.io/) versions of the
-twelve rules that translate well. Sigma is an open rule format that converters such as
+seventeen rules that translate well. Sigma is an open rule format that converters such as
 [`sigma-cli`](https://github.com/SigmaHQ/sigma-cli) turn into Splunk SPL, Elastic queries,
 QRadar AQL, KQL and more:
 
@@ -551,14 +604,14 @@ QRadar AQL, KQL and more:
 sigma convert -t splunk -p splunk_windows detections/sigma/tcp_port_scan.yml
 ```
 
-The counting rules (10 ports, 5 names, 3 hosts) are Sigma *correlation* rules (`value_count`):
-a building-block rule that matches single events, and a correlation that counts them per
-source within 15 minutes. Not every converter supports correlations. The tests convert every
+The counting rules (10 ports, 5 names, 3 hosts) are Sigma *correlation* rules (`value_count`,
+or `event_count` for the endpoint mapper lookups): a building-block rule that matches single
+events, and a correlation that counts them per source within 15 minutes (5 for the PTR sweep). Not every converter supports correlations. The tests convert every
 rule with pySigma:
 
-- **Splunk:** all twelve convert, the counts included (`stats dc(id.resp_p) ... | search
+- **Splunk:** all seventeen convert, the counts included (`stats dc(id.resp_p) ... | search
   value_count >= 10`).
-- **Kusto (Sentinel, Defender):** the backend has no correlation support, so only the five
+- **Kusto (Sentinel, Defender):** the backend has no correlation support, so only the eight
   single-event rules convert. In Sentinel, use the KQL rules in [`detections/`](detections/)
   instead; they are the tested originals.
 

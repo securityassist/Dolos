@@ -47,6 +47,8 @@ from pta.planner.observe import (
     parse_nfs_exports,
     parse_nmap_xml,
     parse_nse_output,
+    parse_passive,
+    parse_ptr_names,
     parse_rpcclient_users,
     parse_smb_shares,
     parse_smtp_users,
@@ -55,10 +57,14 @@ from pta.planner.observe import (
     parse_wordpress_users,
 )
 from pta.planner.subnet_recon import (
+    CONTAINER_PORTS,
+    DB_PORTS,
     DC_ONLY_PORTS,
+    TLS_PORTS,
     Proposal,
     Stage,
     SubnetReconPlanner,
+    _extras,
     _is_web,
     looks_like_dc,
     scan_targets,
@@ -67,11 +73,28 @@ from pta.planner.subnet_recon import (
 DEFAULT_MODEL = "qwen3.5:4b"
 DISCOVERY_ACTIONS = ("ping_sweep", "port_scan", "udp_scan", "service_detect")
 LLM_ACTIONS = DISCOVERY_ACTIONS + (
+    "passive_discovery", "reverse_dns_sweep", "cldap_ping", "ipv6_discovery",
     "nse_safe", "http_probe", "smb_list_shares", "dns_srv_lookup", "web_fingerprint",
     "web_content_scan", "smb_enum", "ldap_query", "kerbrute_userenum", "wordpress_enum",
-    "nfs_list_exports", "smtp_user_enum", "snmp_query", "dns_zone_transfer")
+    "nfs_list_exports", "smtp_user_enum", "snmp_query", "dns_zone_transfer",
+    "rpc_endpoint_enum", "password_policy_discovery", "domain_trust_enum",
+    "adcs_endpoint_discovery", "tls_cert_inspect", "db_fingerprint", "rdp_fingerprint",
+    "vpn_ike_fingerprint", "container_api_probe", "rsync_module_list", "tftp_probe")
+# Offered to the model only when the configuration has them on; the cage refuses them otherwise.
+OPT_IN_ACTIONS = {"passive_discovery": "passive", "ipv6_discovery": "ipv6"}
 _STAGE: dict[str, Stage] = {"ping_sweep": "discovery", "port_scan": "scan", "udp_scan": "scan",
-                            "service_detect": "scan"}
+                            "service_detect": "scan", "passive_discovery": "discovery",
+                            "reverse_dns_sweep": "discovery", "cldap_ping": "discovery",
+                            "ipv6_discovery": "discovery"}
+# The actions added in 1.1 report through the host state, not their own parser here.
+_STATE_KEYS: dict[str, tuple[str, ...]] = {
+    "cldap_ping": ("domain",), "rpc_endpoint_enum": ("rpc_endpoints",),
+    "password_policy_discovery": ("password_policy",), "domain_trust_enum": ("trusts",),
+    "adcs_endpoint_discovery": ("adcs_web_enrollment",),
+    "tls_cert_inspect": ("certificates", "names"),
+    "rdp_fingerprint": ("rdp_nla", "certificates"), "db_fingerprint": ("databases",),
+    "vpn_ike_fingerprint": ("vpn",), "container_api_probe": ("container_api",),
+    "rsync_module_list": ("rsync_modules",), "tftp_probe": ("tftp",)}
 HISTORY_LINES = 15
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -127,7 +150,55 @@ TOOL_NOTES: dict[str, str] = {
                   "network interfaces, if the agent answers the default community.",
     "dns_zone_transfer": "Needs a DNS server (port 53) and a domain a result named. Reveals "
                          "every record of the zone, if the server allows transfers.",
+    "passive_discovery": "Sends nothing. Reveals the host names that devices of a network "
+                         "announced (mDNS, LLMNR, NBT-NS) while Dolos was running; more after "
+                         "the scans have run a while.",
+    "reverse_dns_sweep": "Needs a DNS server inside the scope (port 53). Reveals the PTR names "
+                         "of a network (at most /22) without touching its hosts.",
+    "cldap_ping": "Needs a likely domain controller (LDAP 389). Reveals its AD domain over "
+                  "connectionless LDAP (UDP 389), as Windows clients ask.",
+    "ipv6_discovery": "Reveals which devices answer an IPv6 multicast ping on the configured "
+                      "interface. Listed only: nothing found over IPv6 is scanned.",
+    "rpc_endpoint_enum": "Needs SMB (port 445). Reveals the RPC services a Windows host or "
+                         "domain controller registers with its endpoint mapper.",
+    "password_policy_discovery": "Needs the AD domain and a domain controller. Reveals the "
+                                 "minimum password length, complexity and lockout threshold, "
+                                 "if readable without a logon.",
+    "domain_trust_enum": "Needs the AD domain and a domain controller. Reveals which other "
+                         "domains it trusts, if readable without a logon.",
+    "adcs_endpoint_discovery": "Needs a web port. Reveals whether AD Certificate Services web "
+                               "enrollment (/certsrv/) is published.",
+    "tls_cert_inspect": "Needs a TLS port (443, 636, 3389, 8443, ...). Reveals the names in its "
+                        "certificate: host names, sometimes of other systems.",
+    "db_fingerprint": "Needs a database port (1433, 3306, 6379, 9200, 27017). Reveals the "
+                      "product and version it tells any client.",
+    "rdp_fingerprint": "Needs RDP (port 3389). Reveals whether it requires NLA, and the "
+                       "computer and domain names in its NTLM challenge and certificate.",
+    "vpn_ike_fingerprint": "Needs IKE (UDP 500, found by udp_scan). Reveals the VPN product.",
+    "container_api_probe": "Needs port 2375, 2376, 6443 or 10250. Reveals whether a Docker or "
+                           "Kubernetes API answers without a logon, and its version.",
+    "rsync_module_list": "Needs rsync (port 873). Reveals the modules it lists to anyone.",
+    "tftp_probe": "Needs TFTP (UDP 69, found by udp_scan). Reveals the TFTP server.",
 }
+
+
+def _cleaned(value: Any, depth: int = 0) -> Any:
+    """Every string in a nested value cleaned for the prompt, lists and dicts capped."""
+    if isinstance(value, str):
+        return clean(value, 80)
+    if isinstance(value, dict) and depth < 3:
+        return {clean(str(k), 60): _cleaned(v, depth + 1) for k, v in list(value.items())[:30]}
+    if isinstance(value, list | tuple | set) and depth < 3:
+        return [_cleaned(v, depth + 1) for v in list(value)[:30]]
+    if isinstance(value, bool | int | float) or value is None:
+        return value
+    return clean(str(value), 80)
+
+
+def llm_actions(passive: bool = False, ipv6: bool = False) -> tuple[str, ...]:
+    """The actions the model may choose, given what the configuration turned on."""
+    on = {"passive": passive, "ipv6": ipv6}
+    return tuple(a for a in LLM_ACTIONS if a not in OPT_IN_ACTIONS or on[OPT_IN_ACTIONS[a]])
 
 
 class LlmError(RuntimeError):
@@ -255,11 +326,12 @@ def _params(name: str, traceroute: bool) -> dict[str, Any]:
     return params
 
 
-def action_catalog(traceroute: bool = False) -> list[dict[str, Any]]:
+def action_catalog(traceroute: bool = False,
+                   actions: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
     return [{"action": name, "description": REGISTRY[name].description,
              "reveals": TOOL_NOTES[name],
              "params": _params(name, traceroute)}
-            for name in LLM_ACTIONS]
+            for name in (actions or llm_actions())]
 
 
 def _params_schema(name: str, traceroute: bool = False) -> dict[str, Any]:
@@ -275,7 +347,8 @@ def _params_schema(name: str, traceroute: bool = False) -> dict[str, Any]:
             "additionalProperties": False}
 
 
-def answer_schema(traceroute: bool = False) -> dict[str, Any]:
+def answer_schema(traceroute: bool = False,
+                  actions: tuple[str, ...] | None = None) -> dict[str, Any]:
     """One step per answer, with the model's reasoning, or done. Each action comes with its
     own parameters, so Ollama's constrained output cannot name a script, wordlist or option
     that does not exist. The cage still validates every step; this only saves wasted turns."""
@@ -285,7 +358,7 @@ def answer_schema(traceroute: bool = False) -> dict[str, Any]:
                         "action": {"type": "string", "enum": [name]},
                         "params": _params_schema(name, traceroute)},
          "required": ["thought", "done", "action", "params"]}
-        for name in LLM_ACTIONS]}
+        for name in (actions or llm_actions())]}
 
 
 ASSESSMENT_SCHEMA: dict[str, Any] = {
@@ -398,8 +471,11 @@ class LlmPlanner(SubnetReconPlanner):
         max_steps: int = 30,
         max_invalid: int = 3,
         traceroute: bool = False,
+        passive: bool = False,
+        ipv6_interface: str | None = None,
     ):
         self.client = client
+        self.actions = llm_actions(passive, ipv6_interface is not None)
         self.seed = seed
         self.max_steps = max_steps
         self.max_invalid = max_invalid
@@ -421,9 +497,10 @@ class LlmPlanner(SubnetReconPlanner):
         self._ran_on: set[tuple[str, str]] = set()   # (action, host) that the cage ran
         self._model_ran: set[str] = set()        # action + params of the model's steps
         self._system = SYSTEM_PROMPT.replace(
-            "{catalog}", json.dumps(action_catalog(traceroute), indent=1))
+            "{catalog}", json.dumps(action_catalog(traceroute, self.actions), indent=1))
         # Its own sweep proposals are dropped by _add.
-        super().__init__(networks, rng, excluded, traceroute=traceroute)
+        super().__init__(networks, rng, excluded, traceroute=traceroute, passive=passive,
+                         ipv6_interface=ipv6_interface)
 
     # While the model drives, the scripted planner's own ideas are dropped: every step that
     # runs was chosen by the model. They come back only after a fallback.
@@ -672,6 +749,7 @@ class LlmPlanner(SubnetReconPlanner):
             ports = set(services)
             smb, web = bool(ports & {139, 445}), any(_is_web(s) for s in services.values())
             udp = set(self.hosts[ip].udp)
+            dc = looks_like_dc(ports)
             possible = {
                 "port_scan": True, "udp_scan": True,
                 "service_detect": bool(ports), "nse_safe": bool(ports),
@@ -683,8 +761,17 @@ class LlmPlanner(SubnetReconPlanner):
                 "wordpress_enum": web, "nfs_list_exports": bool(ports & {111, 2049}),
                 "smtp_user_enum": bool(ports & {25, 587}), "snmp_query": 161 in udp,
                 "dns_zone_transfer": bool(self._known_domains()) and 53 in ports | udp,
+                "reverse_dns_sweep": 53 in ports | udp,
+                "cldap_ping": dc, "rpc_endpoint_enum": 445 in ports,
+                "password_policy_discovery": dc and domain_known,
+                "domain_trust_enum": dc and domain_known,
+                "adcs_endpoint_discovery": web, "tls_cert_inspect": bool(ports & TLS_PORTS),
+                "db_fingerprint": bool(ports & DB_PORTS), "rdp_fingerprint": 3389 in ports,
+                "vpn_ike_fingerprint": 500 in udp,
+                "container_api_probe": bool(ports & CONTAINER_PORTS),
+                "rsync_module_list": 873 in ports, "tftp_probe": 69 in udp,
             }
-            left = [a for a in LLM_ACTIONS if possible.get(a) and (a, ip) not in self._ran_on]
+            left = [a for a in self.actions if possible.get(a) and (a, ip) not in self._ran_on]
             if left:
                 out[ip] = left
         return out
@@ -724,6 +811,10 @@ class LlmPlanner(SubnetReconPlanner):
                 entry["snmp_system"] = clean(h.snmp, 120)
             if h.zone:
                 entry["zone_names"] = [clean(z, 60) for z in h.zone[:30]]
+            extras = _extras(h)
+            if extras:
+                # Parsed and validated by the planner; cleaned again for the prompt.
+                entry["learned"] = _cleaned(extras)
             hosts.append(entry)
         return json.dumps(hosts, indent=1) if hosts else "[] (no hosts known yet)"
 
@@ -755,7 +846,7 @@ class LlmPlanner(SubnetReconPlanner):
         answer = self.client.chat(
             [{"role": "system", "content": self._system},
              {"role": "user", "content": self._user_message()}],
-            answer_schema(self.traceroute), seed=self.seed + self.turns,
+            answer_schema(self.traceroute, self.actions), seed=self.seed + self.turns,
             # Stuck (an unusable answer or a repeat): sample more freely for the next answer.
             temperature=min(1.0, 0.4 + 0.3 * self.invalid))
         thought = clean(answer.get("thought") or "", 300)
@@ -788,7 +879,7 @@ class LlmPlanner(SubnetReconPlanner):
     def _take(self, answer: dict[str, Any]) -> str | None:
         """Turn the model's answer into the pending step; or say why it cannot be one."""
         action, params = answer.get("action"), answer.get("params")
-        if not isinstance(action, str) or action not in LLM_ACTIONS \
+        if not isinstance(action, str) or action not in self.actions \
                 or not isinstance(params, dict):
             return ("(answer without a valid action and params; ignored: "
                     f"{clean(json.dumps(answer, default=str), 160)})")
@@ -886,6 +977,24 @@ class LlmPlanner(SubnetReconPlanner):
                                   else f"{n} entries, no {query} readable anonymously")
         if p.action in ("wordpress_enum", "nfs_list_exports", "smtp_user_enum", "snmp_query"):
             return f"{what}: " + self._summarize_services(p, out)
+        if p.action == "passive_discovery":
+            names = [f"{ip} {clean(n, 40)} ({proto})" for ip, n, proto in parse_passive(out)[0]]
+            return f"{what}: " + (f"announced {', '.join(names[:20])}" if names
+                                  else "no names announced in scope")
+        if p.action == "reverse_dns_sweep":
+            names = [f"{ip} {clean(n, 60)}" for ip, n in parse_ptr_names(out)]
+            return f"{what}: " + (f"PTR names {', '.join(names[:30])}" if names
+                                  else "no PTR names")
+        if p.action == "ipv6_discovery":
+            return f"{what}: " + (f"answered over IPv6: {', '.join(self.ipv6_seen[:20])} "
+                                  "(listed only, never scanned)" if self.ipv6_seen
+                                  else "no IPv6 answers")
+        if p.action in _STATE_KEYS:
+            host = self.hosts.get(str(p.params.get("target")))
+            state = {**_extras(host), "domain": host.domain} if host else {}
+            seen = {k: state[k] for k in _STATE_KEYS[p.action] if state.get(k) is not None}
+            return f"{what}: " + (clean(json.dumps(seen), 240) if seen
+                                  else "no answer (not that service, or refused)")
         if p.action == "dns_zone_transfer":
             records = parse_axfr(out)
             names = sorted({name for name, _t, _v in records})

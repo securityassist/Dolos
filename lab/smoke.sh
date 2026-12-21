@@ -24,6 +24,19 @@ pta smb_list_shares '{"target": "10.66.2.13"}'                                  
 pta smb_enum        '{"target": "10.66.2.13"}'                                   > /dev/null
 pta ldap_query      '{"target": "10.66.2.13", "query": "users", "domain": "dolos.lab"}' > /dev/null
 pta kerbrute_userenum '{"target": "10.66.2.13", "domain": "dolos.lab"}'          > /dev/null
+# The actions added in 1.1, against the domain controller and the web host.
+pta cldap_ping      '{"target": "10.66.2.13"}'                                   > /dev/null
+pta rpc_endpoint_enum '{"target": "10.66.2.13"}'                                 > /dev/null
+pta password_policy_discovery '{"target": "10.66.2.13", "domain": "dolos.lab"}'  > /dev/null
+pta domain_trust_enum '{"target": "10.66.2.13", "domain": "dolos.lab"}'          > /dev/null
+pta reverse_dns_sweep '{"network": "10.66.2.8/29", "dns_server": "10.66.2.13"}'  > /dev/null
+pta tls_cert_inspect '{"target": "10.66.2.13", "ports": [636]}'                  > /dev/null
+pta adcs_endpoint_discovery '{"target": "10.66.2.10"}'                           > /dev/null
+pta ping_sweep      '{"network": "10.66.2.8/29", "probes": "arp"}'               > /dev/null
+# Passive: sends nothing, reads back what the lab sensor heard. The DC registers its NetBIOS
+# names only when it starts, so names show only if the sensor ran then; the summary always.
+pta passive_discovery '{"network": "10.66.2.8/29"}' | grep -q '"heard"' \
+  || { echo "FAIL: passive_discovery did not read the sensor log"; exit 1; }
 
 echo "== the cage must still refuse out-of-scope targets"
 # 10.66.3.10: another network. 10.66.2.1: the Docker gateway, which is the host itself.
@@ -32,6 +45,10 @@ for target in 10.66.3.10 10.66.2.1; do
     echo "FAIL: out-of-scope target $target was allowed"; exit 1
   fi
 done
+# A PTR sweep may only ask a DNS server inside the scope.
+if pta reverse_dns_sweep '{"network": "10.66.2.8/29", "dns_server": "10.66.2.1"}' > /dev/null; then
+  echo "FAIL: reverse_dns_sweep asked an out-of-scope DNS server"; exit 1
+fi
 
 fail=0
 # expect <description> <file> <needle> [re]; waits up to 40s for the sensor to flush.
@@ -60,6 +77,12 @@ expect "zeek kerberos.log: kerbrute AS-REQ sweep"    "$OUT/zeek/kerberos.log" '"
 expect "zeek ldap_search.log: RootDSE read on the DC"  "$OUT/zeek/ldap_search.log" '"id.resp_h":"10.66.2.13"'
 expect "DC samba log: logon from the attacker"         "$OUT/dc/samba.log"   '"remoteAddress": "ipv4:10.66.2.100'
 expect "audit log: denied out-of-scope proposal"     "../out/audit.jsonl"  'outside scope'
+expect "zeek dce_rpc.log: SAMR password policy read"  "$OUT/zeek/dce_rpc.log" '"operation":"SamrGetDomainPasswordInformation"'
+expect "zeek dce_rpc.log: Netlogon trust listing"     "$OUT/zeek/dce_rpc.log" '"operation":"DsrEnumerateDomainTrusts"'
+expect "zeek dce_rpc.log: endpoint mapper lookups"    "$OUT/zeek/dce_rpc.log" '"operation":"ept_lookup"'
+expect "zeek dns.log: PTR sweep at the DC"            "$OUT/zeek/dns.log"   '"query":"9.2.66.10.in-addr.arpa"'
+expect "zeek http.log: /certsrv/ probe"               "$OUT/zeek/http.log"  '"uri":"/certsrv/"'
+expect "zeek conn.log: CLDAP ping (UDP 389)"          "$OUT/zeek/conn.log"  '"id.resp_p":389,"proto":"udp"'
 
 # Detections are tested against these logs, so nothing but the simulator may appear in them.
 for f in "$OUT/web/access.json" "$OUT/ssh/auth.log"; do
@@ -111,7 +134,9 @@ echo "== detections: every rule must run, and the ones this run should trigger m
 if ! dc run --rm -T pipeline pta evaluate --require \
     tcp_port_scan host_discovery_sweep web_sensitive_file_probe \
     ssh_fingerprinting smb_null_session ai_agent_recon_burst \
-    ldap_anonymous_rootdse ad_srv_record_enumeration kerberos_user_enumeration; then
+    ldap_anonymous_rootdse ad_srv_record_enumeration kerberos_user_enumeration \
+    password_policy_discovery domain_trust_enum rpc_endpoint_enum reverse_dns_sweep \
+    adcs_endpoint_discovery; then
   echo "  FAIL  detection evaluation (see out/report.md)"; fail=1
 fi
 

@@ -82,6 +82,12 @@ class Policy:
     valid_until: dt.date | None = None
     window: Window | None = None
     traceroute: bool = False
+    # Listen for the names in-scope devices announce (passive_discovery): on unless switched
+    # off. Sends nothing.
+    passive: bool = True
+    # One ICMPv6 echo to all nodes on the link (ipv6_discovery), on this interface only.
+    ipv6: bool = False
+    interface: str | None = None
     fragile_ports: dict[int, str] = field(default_factory=lambda: dict(FRAGILE_PORTS))
     clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
 

@@ -33,6 +33,21 @@ SAMPLE_PARAMS: dict[str, dict] = {
     "udp_scan": {"target": "10.66.2.28", "ports": [53, 161]},
     "snmp_query": {"target": "10.66.2.28"},
     "dns_zone_transfer": {"target": "10.66.2.28", "domain": "branch.lab"},
+    "passive_discovery": {"network": "10.66.2.0/24"},
+    "reverse_dns_sweep": {"network": "10.66.2.0/24", "dns_server": "10.66.2.13"},
+    "cldap_ping": {"target": "10.66.2.13"},
+    "rpc_endpoint_enum": {"target": "10.66.2.13"},
+    "password_policy_discovery": {"target": "10.66.2.13", "domain": "dolos.lab"},
+    "domain_trust_enum": {"target": "10.66.2.13", "domain": "dolos.lab"},
+    "adcs_endpoint_discovery": {"target": "10.66.2.13"},
+    "tls_cert_inspect": {"target": "10.66.2.10", "ports": [443, 636]},
+    "db_fingerprint": {"target": "10.66.2.30", "ports": [1433, 3306, 6379, 9200, 27017]},
+    "rdp_fingerprint": {"target": "10.66.2.31"},
+    "vpn_ike_fingerprint": {"target": "10.66.2.1"},
+    "container_api_probe": {"target": "10.66.2.32"},
+    "rsync_module_list": {"target": "10.66.2.33"},
+    "tftp_probe": {"target": "10.66.2.34"},
+    "ipv6_discovery": {"interface": "eth0"},
 }
 
 # Credential flags are per binary: `-p` is a port to nmap but a password to smbclient. For each
@@ -66,6 +81,9 @@ def test_every_action_has_a_safety_sample():
 @pytest.mark.parametrize("action", sorted(REGISTRY))
 def test_action_uses_only_allowed_binaries(action):
     for argv in _argvs(action):
+        if REGISTRY[action].reader:   # reads the sensor's logs: no process at all
+            assert argv[0] == "read" and argv[1] == "zeek/dns.log"
+            continue
         assert argv and argv[0] in ALLOWED_BINARIES, (action, argv[:1])
 
 

@@ -6,7 +6,9 @@ Two views:
   * per ATT&CK technique the run actually executed (taken from the cage's audit log): did at
     least one rule that claims that technique fire? A technique that was executed but caught
     by no rule is a blind spot, unless every rule for it lacked its data source: then the
-    verdict is "no telemetry", which is a gap in what was collected, not in the rules.
+    verdict is "no telemetry", which is a gap in what was collected, not in the rules. A
+    technique that only actions without any network trace executed (NO_NETWORK_TRACE, such
+    as passive listening) is "no network trace": nothing exists for a rule to see.
 
 It also tells who drove the run, from the audit log: the scripted planner (no AI) or a local
 LLM agent. For an agent it shows its trace (each step, who chose it, its reasoning, the cage's
@@ -21,6 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pta.cage.actions import NO_NETWORK_TRACE
 from pta.detections.rules import Rule
 from pta.telemetry.kusto import Kusto, KustoError
 
@@ -49,6 +52,7 @@ class TechniqueCoverage:
     rules_fired: list[str]      # keys of rules that claim it and fired
     rules_silent: list[str]     # keys of rules that claim it, had data, and did not fire
     rules_no_data: list[str] = field(default_factory=list)  # claim it, but got no data
+    no_trace: bool = False      # only executed by actions that leave no network trace
 
     @property
     def detected(self) -> bool:
@@ -60,6 +64,8 @@ class TechniqueCoverage:
             return "detected"
         if self.rules_no_data and not self.rules_silent:
             return "no telemetry"
+        if self.no_trace:
+            return "no network trace"
         return "blind spot"
 
 
@@ -249,6 +255,7 @@ def coverage(rules: list[Rule], results: list[RuleResult],
             rules_fired=[k for k in claiming if k in fired],
             rules_silent=[k for k in claiming if k not in fired and k not in no_data],
             rules_no_data=[k for k in claiming if k in no_data],
+            no_trace=all(a in NO_NETWORK_TRACE for a in by_technique[technique]),
         ))
     return out
 
@@ -417,11 +424,16 @@ def to_markdown(report: Report) -> str:
         lines += ["| Technique | Executed by | Detected by | Verdict |", "|---|---|---|---|"]
         for c in report.coverage:
             verdict = {"detected": "detected", "blind spot": "**blind spot**",
-                       "no telemetry": "no telemetry"}[c.verdict]
+                       "no telemetry": "no telemetry",
+                       "no network trace": "no network trace"}[c.verdict]
             lines.append(f"| {c.technique} | {', '.join(c.actions)} | "
                          f"{', '.join(c.rules_fired) or '-'} | {verdict} |")
         if report.no_telemetry:
             lines += ["", "*No telemetry*: every rule for this technique needs a log source "
                       "that delivered nothing (for example the servers' own logs, which live "
                       "in your SIEM, not in Dolos). Check those rules in your SIEM."]
+        if any(c.verdict == "no network trace" for c in report.coverage):
+            lines += ["", "*No network trace*: " + "; ".join(
+                f"{a}: {why}" for a, why in NO_NETWORK_TRACE.items()) + ". No rule can see "
+                "these; they are not counted as blind spots."]
     return "\n".join(lines) + "\n"

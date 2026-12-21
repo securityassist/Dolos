@@ -1,0 +1,41 @@
+id: fcc23b53-8035-4eca-b295-b740cce3b0ad
+name: Dolos - RPC endpoint mapper enumerated
+description: |
+  A host walked a Windows host's RPC endpoint mapper with repeated ept_lookup calls, listing
+  every registered RPC service: what `rpcclient epmlookup`, rpcdump and nmap's msrpc-enum do.
+  Ordinary clients ask for one interface with ept_map instead. Needs Zeek's DCE/RPC analyzer
+  (stock Zeek, dce_rpc.log). List management tools in `KnownRpcBrowsers`.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1046
+query: |
+  let KnownRpcBrowsers = dynamic([]);
+  _Im_NetworkSession()
+  | where EventOriginalType == "dce_rpc"
+  | where tostring(AdditionalFields.DceRpcEndpoint) == "epmapper"
+      and tostring(AdditionalFields.DceRpcOperation) == "ept_lookup"
+  | where SrcIpAddr !in (KnownRpcBrowsers)
+  | summarize Lookups = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+  | where Lookups >= 3
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

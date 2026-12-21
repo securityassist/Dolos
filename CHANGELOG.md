@@ -7,6 +7,25 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+### Added
+
+- Fifteen read-only actions (33 in all): `passive_discovery` (reads back the host names
+  in-scope devices announce on the link; sends nothing, keeps no user names; on by default),
+  `reverse_dns_sweep` (only at a DNS server in scope), `cldap_ping`, `rpc_endpoint_enum`,
+  `password_policy_discovery`, `domain_trust_enum`, `adcs_endpoint_discovery`,
+  `tls_cert_inspect`, `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`,
+  `container_api_probe`, `rsync_module_list`, `tftp_probe` and `ipv6_discovery` (opt-in,
+  answers only listed). `ping_sweep` gains probes `arp` for Dolos's own segment.
+- Five detections, with Sigma versions: `password_policy_discovery` (T1201),
+  `domain_trust_enum` (T1482), `rpc_endpoint_enum`, `reverse_dns_sweep` and
+  `adcs_endpoint_discovery`, tested on lab telemetry. Zeek's `dce_rpc.log` is now normalized.
+- The coverage verdict "no network trace" for techniques only passive listening or a plain TLS
+  handshake executed: nothing for a rule to see, so no blind spot.
+- Attack paths for AD CS web enrollment and for domain trusts; a measured password policy is
+  evidence on the account path.
+- `segments.passive`, `segments.ipv6` and `segments.interface`, asked by `dolos init`. With
+  passive discovery on, the sensor filter also admits multicast and broadcast name packets.
+
 ### Changed
 
 - The dashboard is on while Dolos is up; `./dolos dashboard` shows its link, which stays the

@@ -1,0 +1,45 @@
+id: 3fa7db68-59c0-4739-9eca-1acf2998b543
+name: Dolos - Domain trusts enumerated
+description: |
+  A host asked a domain controller which other domains it trusts: over Netlogon
+  (DsrEnumerateDomainTrusts, what `nltest /domain_trusts` does) or with an LDAP search for
+  trustedDomain objects (what AD recon tools do). Trusts are the routes from one domain into
+  the next. Needs Zeek's DCE/RPC and LDAP analyzers (dce_rpc.log, ldap_search.log).
+  Domain members can call DsrEnumerateDomainTrusts themselves: list hosts that do so
+  routinely in `KnownTrustReaders`.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimNetworkSessionLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1482
+query: |
+  let KnownTrustReaders = dynamic([]);
+  _Im_NetworkSession()
+  | where (EventOriginalType == "dce_rpc"
+        and tostring(AdditionalFields.DceRpcOperation) in ("DsrEnumerateDomainTrusts",
+            "NetrEnumerateTrustedDomains", "NetrEnumerateTrustedDomainsEx"))
+      or (EventOriginalType == "ldap_search"
+        and tostring(AdditionalFields.LdapFilter) contains "trusteddomain")
+  | where SrcIpAddr !in (KnownTrustReaders)
+  | summarize Requests = count(), How = make_set(EventOriginalType),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

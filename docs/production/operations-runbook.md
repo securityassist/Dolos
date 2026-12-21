@@ -28,7 +28,9 @@ The operator and the authorizer are different people.
    but it can only recognize those by their ports; known fragile hosts belong in `exclude`.
 4. **Inform the SOC.** Send the Dolos host's address, the window and the reference. Agree
    that alerts from that address in the window are triaged as the exercise, and that
-   anything else is treated as real.
+   anything else is treated as real. Besides scans, the SOC may see bursts of PTR lookups at
+   a DNS server, SAMR and Netlogon calls to domain controllers (password policy, trusts),
+   endpoint mapper lookups and requests for `/certsrv/`: all from the Dolos host.
 5. **Decide on traceroute.** Every report shows the network segments Dolos could see from
    its position, built from the scan's own results. `segments.traceroute: true` also
    traces the route to the hosts found, so the routers between segments show. The probes

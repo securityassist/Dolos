@@ -45,6 +45,8 @@ EVIDENCE = {
     "wordpress": host(FILES, [80], wordpress=["plugin contact-form-7 5.3.1"]),
     "phishing": host(FILES, [25], users_by={"SMTP": {"info"}}),
     "remote-management": host(FAR, [22, 3389], ttl=63),
+    "adcs-web-enrollment": host(DC, [80], adcs=True),
+    "domain-trusts": host(DC, [], trusts=["partner.example"]),
 }
 
 
@@ -164,3 +166,34 @@ def test_one_account_in_two_spellings_is_listed_once():
     assert planner._record_users(DC, ["Administrator", "a.jansen"], "SMB null session")
     assert not planner._record_users(DC, ["administrator"], "Kerberos")
     assert planner.hosts[DC].users == ["Administrator", "a.jansen"]
+
+
+# --- the evidence and paths of the actions added in 1.1 ---------------------------------
+
+
+def test_the_measured_password_policy_is_evidence_for_the_account_path():
+    from pta.planner.observe import Service
+    from pta.planner.paths import attack_paths
+    from pta.planner.subnet_recon import HostState
+
+    dc = HostState("10.66.2.13")
+    dc.services[88] = Service(88, "kerberos-sec")
+    dc.users_by["Kerberos"] = {"administrator"}
+    dc.password_policy = {"min_length": 7, "complexity": True, "lockout_threshold": 0}
+    (path,) = [p for p in attack_paths({"10.66.2.13": dc}, {})
+               if p["id"] == "password-spraying"]
+    line = next(e for e in path["evidence"] if "password policy" in e)
+    assert "minimum length 7" in line and "no account lockout" in line
+
+
+def test_web_enrollment_and_trusts_become_paths_only_when_seen():
+    from pta.planner.paths import attack_paths
+    from pta.planner.subnet_recon import HostState
+
+    dc = HostState("10.66.2.13")
+    dc.trusts = []           # asked, none: no path
+    dc.adcs = False
+    assert attack_paths({"10.66.2.13": dc}, {}) == []
+    dc.trusts, dc.adcs = ["partner.example"], True
+    ids = {p["id"] for p in attack_paths({"10.66.2.13": dc}, {})}
+    assert ids == {"adcs-web-enrollment", "domain-trusts"}

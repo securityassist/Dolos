@@ -58,7 +58,9 @@ def test_non_interactive_init_excludes_this_host_and_the_gateway(tmp_path):
     assert cfg.exclude == ["192.168.20.10", "192.168.20.129", "192.168.20.2"]
     assert cfg.approve_followups is True and cfg.authorization.by == "Jane Doe"
     assert (tmp_path / "sensor.env").read_text() == (
-        "ZEEK_INTERFACE=ens33\nZEEK_FILTER=ip and (host 192.168.20.129)\n")
+        "ZEEK_INTERFACE=ens33\nZEEK_FILTER=ip and (host 192.168.20.129 or "
+        f"{setup_wizard.PASSIVE_FILTER})\n")
+    assert cfg.segments.passive is True and cfg.segments.ipv6 is False
 
 
 def test_the_sensor_only_records_this_hosts_own_traffic():
@@ -83,6 +85,8 @@ def test_interactive_init(tmp_path):
         "900",                 # max duration
         "",                    # interface: accept ens33
         "yes",                 # trace the route to the segments
+        "",                    # passive names: accept yes
+        "yes",                 # IPv6 multicast ping
         "yes",                 # authorized
         "Jane Doe",
         "CHG-42",              # reference
@@ -99,6 +103,8 @@ def test_interactive_init(tmp_path):
     assert cfg.planner == "llm" and cfg.llm.model == "qwen3.5:4b"
     assert cfg.authorization.reference == "CHG-42" and cfg.authorization.note == "SOC informed"
     assert cfg.environment == "production"
+    assert cfg.segments.passive is True and cfg.segments.ipv6 is True
+    assert cfg.segments.interface == "ens33"
     assert str(cfg.authorization.valid_until) == "2027-01-31"
     assert cfg.window.days == ["mon", "tue", "wed", "thu", "fri"]
     assert (cfg.window.start, cfg.window.end) == ("19:00", "07:00")
@@ -106,7 +112,7 @@ def test_interactive_init(tmp_path):
 
 
 def test_saying_no_to_authorization_writes_nothing(tmp_path):
-    answers = iter(["", "", "", "", "", "", "", "no"])
+    answers = iter(["", "", "", "", "", "", "", "", "", "no"])
     a = args(tmp_path)
     with pytest.raises(SystemExit, match="not authorized"):
         setup_wizard.main(a, ask=lambda q: next(answers), run=fake_ip)
@@ -170,6 +176,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
         "an hour", "99999", "900",
         "",                                             # interface
         "tes", "no",                                    # traceroute
+        "", "",                                         # passive, IPv6: the defaults
         "tes", "", "yes",                               # authorized: no default, so ask again
         "", "Jane Doe",
         "", "CHG-42",
@@ -200,3 +207,20 @@ def test_init_says_when_the_scan_window_is_closed(tmp_path, capsys):
     b = args(tmp_path, window="mon-sun 00:00-24:00", **base)
     assert setup_wizard.main(b, ask=None, run=fake_ip) == 0
     assert "closed now" not in capsys.readouterr().out
+
+
+def test_passive_listening_adds_only_name_announcements_to_the_filter():
+    net = setup_wizard.detect(fake_ip)
+    capture = setup_wizard.sensor_filter(net, "ens33", passive=True)
+    assert capture == ("ip and (host 192.168.20.129 or (udp and (port 5353 or port 5355 or "
+                       "port 137) and (dst net 224.0.0.0/4 or broadcast)))")
+
+
+def test_ipv6_is_opt_in_and_asks_on_the_sensor_interface(tmp_path):
+    a = args(tmp_path, yes=True, authorized_by="Jane Doe", reference="CHG-1", ipv6=True,
+             no_passive=True)
+    assert setup_wizard.main(a, ask=None, run=fake_ip) == 0
+    cfg = load_config(a.out)
+    assert cfg.segments.ipv6 is True and cfg.segments.interface == "ens33"
+    assert cfg.segments.passive is False
+    assert "5353" not in (tmp_path / "sensor.env").read_text()

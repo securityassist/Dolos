@@ -369,3 +369,174 @@ def parse_axfr(text: str) -> list[tuple[str, str, str]]:
             records.append((m.group(1).lower(), m.group(2), m.group(3)[:120]))
     # A real transfer holds more than the SOA it starts and ends with.
     return records if any(t != "SOA" for _, t, _ in records) else []
+
+
+# --- the actions added in 1.1: what each one learned -----------------------------------
+#
+# Every value comes from a scanned host: only short, plain values are kept (names, versions,
+# numbers), so a crafted answer cannot slip text into what the planner or the report reads.
+
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9*]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                       r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+_VERSION = re.compile(r"[A-Za-z0-9 ._()+:/-]{1,80}")
+
+
+def _plain(value: str, pattern: re.Pattern[str] = _VERSION) -> str | None:
+    value = value.strip()
+    return value if pattern.fullmatch(value) else None
+
+
+def parse_cert(text: str) -> dict[str, object]:
+    """ssl-cert output: the subject and issuer common names and the DNS alternative names."""
+    out: dict[str, object] = {}
+    sans: list[str] = []
+    for line in text.splitlines():
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        if key in ("subject", "issuer"):
+            cn = re.search(r"commonName=([^/]+)", value)
+            if cn and _plain(cn.group(1), _HOSTNAME):
+                out[key] = cn.group(1).strip().lower()
+            elif cn and _plain(cn.group(1)):
+                out[key] = cn.group(1).strip()
+        elif key == "subject alternative name":
+            for item in value.split(","):
+                kind, _, name = item.strip().partition(":")
+                if kind == "DNS" and _plain(name, _HOSTNAME) and name.lower() not in sans:
+                    sans.append(name.strip().lower())
+    if sans:
+        out["san"] = sans[:50]
+    return out
+
+
+def parse_ptr_names(text: str) -> list[tuple[str, str]]:
+    """(address, name) pairs from `nmap -sL -R` output: the PTR names a DNS server gave."""
+    if not text.strip():
+        return []
+    try:
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, DefusedXmlException):
+        return []
+    found = []
+    for host in root.iter("host"):
+        addr = next((a.get("addr") for a in host.iter("address")
+                     if a.get("addrtype") == "ipv4"), None)
+        for name in host.iter("hostname"):
+            value = (name.get("name") or "").rstrip(".").lower()
+            if addr and name.get("type") == "PTR" and _plain(value, _HOSTNAME):
+                found.append((addr, value))
+    return found
+
+
+def parse_password_policy(rpc: str, ldif: str) -> dict[str, object]:
+    """What getdompwinfo (null session) and an anonymous read of the domain object told."""
+    policy: dict[str, object] = {}
+    length = re.search(r"min_password_length:\s*(\d{1,3})", rpc)
+    if length:
+        policy["min_length"] = int(length.group(1))
+    if "DOMAIN_PASSWORD_COMPLEX" in rpc:
+        policy["complexity"] = True
+    elif length:
+        policy["complexity"] = False
+    for attr, key in (("minPwdLength", "min_length"), ("lockoutThreshold", "lockout_threshold"),
+                      ("pwdHistoryLength", "history")):
+        values = parse_ldif_values(ldif, attr)
+        if values and values[0].isdigit():
+            policy[key] = int(values[0])
+    duration = parse_ldif_values(ldif, "lockoutDuration")
+    if duration and re.fullmatch(r"-?\d{1,20}", duration[0]):
+        policy["lockout_minutes"] = abs(int(duration[0])) // 600_000_000
+    return policy
+
+
+def parse_trusts(ldif: str, rpc: str, own_domain: str | None) -> list[str]:
+    """Domains this one trusts or is trusted by. The domain itself, which the list from
+    DsrEnumerateDomainTrusts also names, is left out."""
+    names = [v.lower() for v in parse_ldif_values(ldif, "trustPartner")]
+    for line in rpc.splitlines():
+        m = re.match(r"^\s*([A-Za-z0-9.-]{1,253})\s+\(([A-Za-z0-9_-]{1,15})\)\s*$", line)
+        if m and _plain(m.group(1), _HOSTNAME):
+            names.append(m.group(1).lower())
+    own = (own_domain or "").lower()
+    return sorted({n for n in names if n and n != own})[:50]
+
+
+def parse_epm(text: str) -> list[str]:
+    """The interface names the RPC endpoint mapper listed (rpcclient epmlookup)."""
+    names = set()
+    for line in text.splitlines():
+        if "ncacn_" not in line:
+            continue
+        name = line.rsplit(": ", 1)[-1].strip()
+        if re.fullmatch(r"[A-Za-z0-9_ .-]{1,40}", name):
+            names.add(name)
+    return sorted(names)[:80]
+
+
+def parse_script_version(text: str) -> str | None:
+    """The version line of a service fingerprint script (mysql-info, redis-info, ...)."""
+    for line in text.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip().lower() in ("version", "server version") and _plain(value):
+            return value.strip()
+    return None
+
+
+def parse_json_version(text: str) -> str | None:
+    """A version from a JSON answer: Elasticsearch's version.number, Kubernetes' gitVersion."""
+    body = text.rsplit("\n", 1)[0] if re.search(r"\n\d{3}$", text) else text
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    version = data.get("version")
+    value = version.get("number") if isinstance(version, dict) else data.get("gitVersion")
+    return _plain(str(value)) if value else None
+
+
+def http_status_of(text: str) -> int | None:
+    """The status code curl appended (-w '\\n%{http_code}'); 000 means no answer."""
+    m = re.search(r"(?:^|\n)(\d{3})\s*$", text)
+    return int(m.group(1)) if m and m.group(1) != "000" else None
+
+
+def parse_rsync_modules(text: str) -> list[str]:
+    names = []
+    for line in text.splitlines():
+        m = re.match(r"^\s{2,}([A-Za-z0-9_.-]{1,40})(?:\s|$)", line)
+        if m and m.group(1) not in names:
+            names.append(m.group(1))
+    return names[:50]
+
+
+def parse_ipv6_addresses(text: str) -> list[str]:
+    """IPv6 addresses that answered the all-nodes echo (targets-ipv6-multicast-echo)."""
+    found = []
+    for token in re.findall(r"IP:\s*([0-9a-fA-F:]{3,45})", text):
+        try:
+            addr = ipaddress.ip_address(token)
+        except ValueError:
+            continue
+        if isinstance(addr, ipaddress.IPv6Address) and str(addr) not in found:
+            found.append(str(addr))
+    return found[:256]
+
+
+def parse_passive(text: str) -> tuple[list[tuple[str, str, str]], int]:
+    """passive_discovery output: (ip, name, protocol) per name, and how many queries it heard."""
+    names, heard = [], 0
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if "heard" in row and isinstance(row["heard"], int):
+            heard = row["heard"]
+        elif _is_ipv4(str(row.get("ip"))) and _plain(str(row.get("name")), _HOSTNAME) \
+                and row.get("protocol") in ("mDNS", "LLMNR", "NBT-NS"):
+            names.append((str(row["ip"]), str(row["name"]).lower(), str(row["protocol"])))
+    return names, heard

@@ -32,6 +32,7 @@ LAB_SOURCES: tuple[Source, ...] = (
     Source("zeek-smtp", "zeek/smtp.log", "ASimNetworkSessionLogs", zeek.smtp),
     Source("zeek-snmp", "zeek/snmp.log", "ASimNetworkSessionLogs", zeek.snmp),
     Source("zeek-rpc", "zeek/rpc.log", "ASimNetworkSessionLogs", zeek.rpc),
+    Source("zeek-dce-rpc", "zeek/dce_rpc.log", "ASimNetworkSessionLogs", zeek.dce_rpc),
     Source("nginx", "web/access.json", "ASimWebSessionLogs", partial(nginx.access, host="web")),
     Source("sshd", "ssh/auth.log", "*", partial(sshd.parse, host="ssh")),
     Source("samba", "smb/smbd.log", "ASimAuthenticationEventLogs",
@@ -52,6 +53,7 @@ FIELD_SOURCES: tuple[Source, ...] = (
     Source("zeek-smtp", "zeek/smtp.log", "ASimNetworkSessionLogs", zeek.smtp),
     Source("zeek-snmp", "zeek/snmp.log", "ASimNetworkSessionLogs", zeek.snmp),
     Source("zeek-rpc", "zeek/rpc.log", "ASimNetworkSessionLogs", zeek.rpc),
+    Source("zeek-dce-rpc", "zeek/dce_rpc.log", "ASimNetworkSessionLogs", zeek.dce_rpc),
 )
 
 SOURCE_SETS: dict[str, tuple[Source, ...]] = {"lab": LAB_SOURCES, "field": FIELD_SOURCES}

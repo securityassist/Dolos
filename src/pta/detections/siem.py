@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pta.cage.actions import NO_NETWORK_TRACE
 from pta.detections.rules import Rule
 
 # Alerts are written after the activity they describe (query period, ingestion delay), and an
@@ -359,7 +360,12 @@ class TechniqueMatch:
 
     @property
     def verdict(self) -> str:
-        return "detected" if self.alerts else "missed"
+        if self.alerts:
+            return "detected"
+        # Passive listening and the like: nothing on the network for any SIEM to see.
+        if self.actions and all(a in NO_NETWORK_TRACE for a in self.actions):
+            return "no network trace"
+        return "missed"
 
 
 @dataclass
@@ -438,7 +444,7 @@ def to_markdown(c: Comparison) -> str:
         "| Technique | Executed by | Steps | Alerts | Verdict |", "|---|---|---|---|---|",
     ]
     for t in c.techniques:
-        verdict = "detected" if t.verdict == "detected" else "**missed**"
+        verdict = {"detected": "detected", "missed": "**missed**"}.get(t.verdict, t.verdict)
         lines.append(f"| {t.technique} | {', '.join(t.actions)} | {t.steps} | "
                      f"{_cell(', '.join(t.alerts)) or '-'} | {verdict} |")
     lines += ["", "*Missed*: the run did this and no alert on the Dolos host covers that "

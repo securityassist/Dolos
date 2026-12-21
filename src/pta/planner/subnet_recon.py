@@ -44,23 +44,34 @@ from pta.planner.observe import (
     domain_from_rootdse,
     domain_of_host,
     hostname_from_smtp,
+    http_status_of,
     parse_axfr,
+    parse_cert,
+    parse_epm,
     parse_ffuf,
     parse_http_status,
     parse_httpx,
+    parse_ipv6_addresses,
+    parse_json_version,
     parse_kerbrute_valid,
     parse_ldif_entries,
     parse_ldif_values,
     parse_nfs_exports,
     parse_nmap_xml,
     parse_nse_output,
+    parse_passive,
+    parse_password_policy,
+    parse_ptr_names,
     parse_rpcclient_users,
+    parse_rsync_modules,
+    parse_script_version,
     parse_smb_shares,
     parse_smb_signing,
     parse_smbv1,
     parse_smtp_users,
     parse_snmp_interfaces,
     parse_snmp_sysdescr,
+    parse_trusts,
     parse_wordpress,
     parse_wordpress_users,
 )
@@ -92,6 +103,10 @@ NFS_PORTS = {111, 2049}
 IMAP_PORTS, POP3_PORTS = {143, 993}, {110, 995}
 VNC_PORTS = {5900, 5901}
 MONGO_PORTS = {27017}
+TLS_PORTS = {443, 465, 636, 993, 995, 3269, 3389, 5986, 8443, 9443}
+DB_PORTS = {1433, 3306, 6379, 9200, 27017}
+CONTAINER_PORTS = {2375, 2376, 6443, 10250}
+RSYNC_PORT, IKE_PORT, TFTP_PORT = 873, 500, 69
 SNMP_PORT = 161
 # The UDP services worth a look on a server: DNS, DHCP, TFTP, NTP, NetBIOS, SNMP, IKE, syslog,
 # SSDP. A short list: UDP scanning is slow.
@@ -148,6 +163,19 @@ class HostState:
     closed: int = 0                    # TCP ports that answered with a reset
     snmp_nets: list[str] = field(default_factory=list)   # its interfaces, from SNMP
     zone_addrs: list[tuple[str, str]] = field(default_factory=list)   # A records it served
+    # From the actions added in 1.1. Names: where each name for this host came from.
+    names: dict[str, set[str]] = field(default_factory=dict)   # name -> {"PTR", "mDNS", ...}
+    cert: dict[int, dict[str, object]] = field(default_factory=dict)   # TLS port -> cert
+    password_policy: dict[str, object] = field(default_factory=dict)
+    trusts: list[str] | None = None       # None: not asked; []: asked, none found
+    rpc_endpoints: list[str] = field(default_factory=list)
+    adcs: bool | None = None              # AD CS web enrollment answered on /certsrv/
+    db: dict[int, str] = field(default_factory=dict)          # port -> product and version
+    vpn: str | None = None
+    container_api: dict[str, str] = field(default_factory=dict)   # api -> what answered
+    rsync: list[str] = field(default_factory=list)
+    tftp: str | None = None
+    rdp_nla: bool | None = None           # RDP asks for a logon before the session (NLA)
 
 
 def scan_targets(params: dict[str, Any]) -> list[str]:
@@ -155,6 +183,31 @@ def scan_targets(params: dict[str, Any]) -> list[str]:
     if params.get("targets"):
         return [str(t) for t in params["targets"]]
     return [str(params["target"])] if params.get("target") else []
+
+
+def _extras(h: HostState) -> dict[str, Any]:
+    """What the actions added in 1.1 learned about a host; only what is there."""
+    out: dict[str, Any] = {}
+    if h.names:
+        out["names"] = {n: sorted(s) for n, s in sorted(h.names.items())[:50]}
+    if h.cert:
+        out["certificates"] = {str(port): c for port, c in sorted(h.cert.items())}
+    if h.password_policy:
+        out["password_policy"] = dict(h.password_policy)
+    if h.trusts is not None:
+        out["trusts"] = list(h.trusts)
+    if h.rpc_endpoints:
+        out["rpc_endpoints"] = list(h.rpc_endpoints[:100])
+    if h.adcs is not None:
+        out["adcs_web_enrollment"] = h.adcs
+    if h.rdp_nla is not None:
+        out["rdp_nla"] = h.rdp_nla
+    for key, value in (("databases", {str(k): v for k, v in sorted(h.db.items())}),
+                       ("vpn", h.vpn), ("container_api", dict(h.container_api)),
+                       ("rsync_modules", list(h.rsync)), ("tftp", h.tftp)):
+        if value:
+            out[key] = value
+    return out
 
 
 def _is_web(svc: Service) -> bool:
@@ -179,8 +232,16 @@ class SubnetReconPlanner:
         excluded: tuple[ipaddress.IPv4Network, ...] | list[ipaddress.IPv4Network] = (),
         *,
         traceroute: bool = False,
+        passive: bool = False,
+        ipv6_interface: str | None = None,
     ):
         self.rng = rng
+        # passive_discovery and ipv6_discovery: only when the configuration has them on.
+        self.passive = passive
+        self.ipv6_interface = ipv6_interface
+        self.passive_heard = 0
+        self.ipv6_seen: list[str] = []
+        self.seen_names: dict[str, set[str]] = {}   # out-of-scope names, from certs and PTRs
         # Sweeps also trace the route to each host; only when the configuration agreed to it
         # (segments.traceroute). The cage refuses it otherwise.
         self.traceroute = traceroute
@@ -213,6 +274,11 @@ class SubnetReconPlanner:
                 params["exclude"] = skip
             note = f"map live hosts in {chunk}" + (f", skipping {', '.join(skip)}" if skip else "")
             self._add(Proposal("ping_sweep", params, note, f"sweep:{chunk}", stage="discovery"))
+        if self.ipv6_interface:
+            self._add(Proposal(
+                "ipv6_discovery", {"interface": self.ipv6_interface},
+                "which devices answer over IPv6 on this link? Listed only, never scanned",
+                "ipv6", stage="discovery"))
 
     # --- planning ------------------------------------------------------------------
 
@@ -295,6 +361,7 @@ class SubnetReconPlanner:
                     "port_scanned": ip in self.port_scanned,
                     **({"vendor": h.vendor} if h.vendor else {}),
                     **({"domain": h.domain} if h.domain else {}),
+                    **_extras(h),
                     "ports": [
                         {"port": s.port, "service": s.label, "product": s.product,
                          "version": s.version}
@@ -310,6 +377,8 @@ class SubnetReconPlanner:
             ],
             "skipped": sorted(self.skipped, key=ipaddress.ip_address),
             "network": self.network_map(),
+            **({"passive_heard": self.passive_heard} if self.passive else {}),
+            **({"ipv6_seen": list(self.ipv6_seen)} if self.ipv6_seen else {}),
         }
 
     def attack_paths(self) -> list[dict[str, Any]]:
@@ -320,7 +389,7 @@ class SubnetReconPlanner:
     def network_map(self) -> dict[str, Any]:
         """The network segments seen from Dolos's position (netmap.py). Sends nothing."""
         return network_map(self.hosts, self.networks, self.excluded,
-                           traceroute=self.traced)
+                           traceroute=self.traced, names=self.seen_names, ipv6=self.ipv6_seen)
 
     def findings(self) -> list[dict[str, Any]]:
         """What the run learned, for the audit log's run_end: the basis for scoring a run
@@ -348,6 +417,7 @@ class SubnetReconPlanner:
                 entry["snmp"] = h.snmp
             if h.zone:
                 entry["zone"] = list(h.zone[:200])
+            entry.update(_extras(h))
             out.append(entry)
         return out
 
@@ -376,6 +446,16 @@ class SubnetReconPlanner:
                 continue
             found = True
             self._propose_port_scan(scan.ip)
+        if found and self.passive:
+            # Listening costs nothing: what did devices announce while Dolos was here?
+            # Proposed in the scan phase, so it runs after the scans have had time.
+            net = p.params["network"]
+            self._add(Proposal(
+                "passive_discovery",
+                {"network": net, **({"exclude": p.params["exclude"]}
+                                    if p.params.get("exclude") else {})},
+                f"listen: which host names did devices in {net} announce (mDNS, LLMNR, "
+                "NBT-NS)? Sends nothing", f"passive:{net}", stage="scan"))
         return found
 
     def _propose_port_scan(self, ip: str) -> None:
@@ -408,7 +488,29 @@ class SubnetReconPlanner:
                 f"snmp:{ip}", host=ip))
         if DNS_PORT in host.udp:
             self._maybe_zone_transfers()
+            self._maybe_reverse_dns(ip)
+        if IKE_PORT in host.udp:
+            self._add(Proposal("vpn_ike_fingerprint", {"target": ip},
+                               f"IKE answers on {ip}: which VPN endpoint is it?",
+                               f"ike:{ip}", host=ip))
+        if TFTP_PORT in host.udp:
+            self._add(Proposal("tftp_probe", {"target": ip},
+                               f"TFTP answers on {ip}: which server is it?",
+                               f"tftp:{ip}", host=ip))
         return new
+
+    def _maybe_reverse_dns(self, server: str) -> None:
+        """A DNS server in scope: ask it for the PTR names of each scope network (≤ /22)."""
+        for net in self.networks:
+            chunks = [net] if net.prefixlen >= 22 else list(net.subnets(new_prefix=22))[:4]
+            for chunk in chunks:
+                skip = [_fmt(ex) for ex in self.excluded if ex.overlaps(chunk)]
+                self._add(Proposal(
+                    "reverse_dns_sweep",
+                    {"network": str(chunk), "dns_server": server,
+                     **({"exclude": skip} if skip else {})},
+                    f"ask {server} for the PTR names of {chunk}: names for addresses, without "
+                    "touching them", f"ptr:{chunk}", host=server))
 
     def _after_port_scan(self, p: Proposal, outcome: Outcome) -> bool:
         asked = scan_targets(p.params)
@@ -471,6 +573,7 @@ class SubnetReconPlanner:
         if ip in self.skipped:
             return
         rng = self.rng
+        self._follow_up_new(ip, svc)
         if _is_web(svc):
             scheme = "https" if _is_tls(svc) else "http"
             self._add(Proposal(
@@ -528,11 +631,10 @@ class SubnetReconPlanner:
                 f"LDAP on {ip}:{svc.port}: looks like a domain controller; read its RootDSE",
                 f"nse-ldap:{ip}", host=ip))
         elif svc.port in RDP_PORTS or svc.name == "ms-wbt-server":
-            scripts = ["rdp-ntlm-info"] + (["rdp-enum-encryption"] if rng.random() < 0.5 else [])
             self._add(Proposal(
-                "nse_safe", {"target": ip, "ports": [svc.port], "scripts": scripts},
-                f"RDP on {ip}: its NTLM challenge names the computer, domain and Windows build",
-                f"nse-rdp:{ip}", host=ip))
+                "rdp_fingerprint", {"target": ip},
+                f"RDP on {ip}: is NLA required, and what do its NTLM challenge and certificate "
+                "name?", f"rdp:{ip}", host=ip))
         elif svc.port in MSSQL_PORTS or svc.name == "ms-sql-s":
             self._add(Proposal(
                 "nse_safe",
@@ -563,11 +665,8 @@ class SubnetReconPlanner:
                 "nse_safe", {"target": ip, "ports": [svc.port], "scripts": ["vnc-info"]},
                 f"VNC on {ip}:{svc.port}: which protocol and security types does it offer?",
                 f"nse-vnc:{ip}:{svc.port}", host=ip))
-        elif svc.port in MONGO_PORTS or svc.name == "mongodb":
-            self._add(Proposal(
-                "nse_safe", {"target": ip, "ports": [svc.port], "scripts": ["mongodb-info"]},
-                f"MongoDB on {ip}: does it tell its build to anyone?",
-                f"nse-mongo:{ip}", host=ip))
+        elif svc.port in DB_PORTS:
+            return   # db_fingerprint, proposed in _follow_up_new
         elif svc.port == DNS_PORT or svc.name == "domain":
             # DNS on its own tells little. On a domain controller the SRV records are queried
             # once the RootDSE has named the domain; any DNS server gets a zone transfer
@@ -582,6 +681,47 @@ class SubnetReconPlanner:
                 "nse_safe", {"target": ip, "ports": [svc.port], "scripts": ["banner"]},
                 f"unknown service on {ip}:{svc.port}: grab its banner",
                 f"nse-banner:{ip}:{svc.port}", host=ip))
+
+    def _follow_up_new(self, ip: str, svc: Service) -> None:
+        """The follow-ups added in 1.1, by open port. Several can apply to one service."""
+        if svc.port in TLS_PORTS:
+            self._add(Proposal(
+                "tls_cert_inspect", {"target": ip, "ports": [svc.port]},
+                f"TLS on {ip}:{svc.port}: which names does its certificate carry?",
+                f"cert:{ip}:{svc.port}", host=ip))
+        if svc.port in DB_PORTS:
+            self._add(Proposal(
+                "db_fingerprint", {"target": ip, "ports": [svc.port]},
+                f"database port {svc.port} on {ip}: which product and version does it tell "
+                "any client?", f"db:{ip}:{svc.port}", host=ip))
+        if svc.port in CONTAINER_PORTS:
+            self._add(Proposal(
+                "container_api_probe", {"target": ip},
+                f"{ip}:{svc.port} looks like a Docker or Kubernetes API: does it answer without "
+                "a logon?", f"container:{ip}", host=ip))
+        if svc.port == DNS_PORT:
+            self._maybe_reverse_dns(ip)
+        if svc.port == RSYNC_PORT:
+            self._add(Proposal(
+                "rsync_module_list", {"target": ip},
+                f"rsync on {ip}: which modules does it list to anyone?",
+                f"rsync:{ip}", host=ip))
+        services = self.hosts[ip].services if ip in self.hosts else {}
+        if svc.port in {80, 443} and (looks_like_dc(services) or 443 in services):
+            self._add(Proposal(
+                "adcs_endpoint_discovery", {"target": ip},
+                f"does {ip} publish AD Certificate Services web enrollment (/certsrv/)?",
+                f"adcs:{ip}", host=ip))
+        if looks_like_dc(services) and svc.port in LDAP_PORTS:
+            self._add(Proposal(
+                "cldap_ping", {"target": ip},
+                f"{ip} looks like a domain controller: ask it over connectionless LDAP (UDP "
+                "389), as Windows clients do", f"cldap:{ip}", host=ip))
+        if looks_like_dc(services) and svc.port in SMB_PORTS:
+            self._add(Proposal(
+                "rpc_endpoint_enum", {"target": ip},
+                f"which RPC services does {ip} register with its endpoint mapper?",
+                f"epm:{ip}", host=ip))
 
     def _after_http_probe(self, p: Proposal, outcome: Outcome) -> bool:
         # Optional parameters may be left out (a model often does): use the action's defaults.
@@ -684,6 +824,14 @@ class SubnetReconPlanner:
             "ldap_query", {"target": ip, "port": 389, "query": "users", "domain": domain},
             f"ask {ip} over anonymous LDAP for the user objects of {domain}",
             f"ldapusers:{ip}", host=ip))
+        self._add(Proposal(
+            "password_policy_discovery", {"target": ip, "domain": domain},
+            f"read the password and lockout policy of {domain} from {ip} without a logon",
+            f"pwpolicy:{ip}", host=ip))
+        self._add(Proposal(
+            "domain_trust_enum", {"target": ip, "domain": domain},
+            f"which other domains does {domain} trust? Ask {ip} without a logon",
+            f"trusts:{ip}", host=ip))
 
     def _after_smb_list_shares(self, p: Proposal, outcome: Outcome) -> bool:
         host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
@@ -772,6 +920,173 @@ class SubnetReconPlanner:
         names = [n for _port, script, text in parse_nse_output(out) if script == "smtp-enum-users"
                  for n in parse_smtp_users(text)]
         return self._record_users(p.params["target"], names, "SMTP")
+
+    # --- the actions added in 1.1 ------------------------------------------------------
+
+    def _out(self, outcome: Outcome, i: int = 0) -> str:
+        return outcome.results[i].stdout if len(outcome.results) > i else ""
+
+    def _name(self, ip: str, name: str, source: str) -> bool:
+        """Record a name for an address: on the host if it is one of ours, else as seen."""
+        if ip in self.hosts:
+            sources = self.hosts[ip].names.setdefault(name, set())
+            new = source not in sources
+            sources.add(source)
+            return new
+        if not self._is_excluded(ip) and any(ipaddress.ip_address(ip) in n
+                                             for n in self.networks):
+            return False   # in scope but not live: a name without a host, left out
+        self.seen_names.setdefault(name, set()).add(source)
+        return True
+
+    def _after_passive_discovery(self, p: Proposal, outcome: Outcome) -> bool:
+        names, heard = parse_passive(self._out(outcome))
+        self.passive_heard += heard
+        return any([self._name(ip, name, proto) for ip, name, proto in names])
+
+    def _after_reverse_dns_sweep(self, p: Proposal, outcome: Outcome) -> bool:
+        return any([self._name(ip, name, "PTR")
+                    for ip, name in parse_ptr_names(self._out(outcome))])
+
+    def _after_cldap_ping(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        for _port, script, text in parse_nse_output(self._out(outcome)):
+            if script == "ldap-rootdse" and host.domain is None:
+                host.domain = domain_from_rootdse(text)
+                if host.domain:
+                    self._on_domain_found(ip, host.domain)
+                    return True
+        return False
+
+    def _after_rpc_endpoint_enum(self, p: Proposal, outcome: Outcome) -> bool:
+        host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
+        host.rpc_endpoints = parse_epm(self._out(outcome))
+        return bool(host.rpc_endpoints)
+
+    def _after_password_policy_discovery(self, p: Proposal, outcome: Outcome) -> bool:
+        host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
+        host.password_policy = parse_password_policy(self._out(outcome, 0),
+                                                     self._out(outcome, 1))
+        return bool(host.password_policy)
+
+    def _after_domain_trust_enum(self, p: Proposal, outcome: Outcome) -> bool:
+        host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
+        host.trusts = parse_trusts(self._out(outcome, 0), self._out(outcome, 1),
+                                   p.params.get("domain"))
+        return bool(host.trusts)
+
+    def _after_adcs_endpoint_discovery(self, p: Proposal, outcome: Outcome) -> bool:
+        host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
+        codes = [parse_http_status(r.stdout) for r in outcome.results]
+        # 200 or 401 (asks for a logon): the enrollment pages are there. 404: not here.
+        host.adcs = any(c in (200, 401, 403) for c in codes if c)
+        return host.adcs
+
+    def _after_tls_cert_inspect(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        learned = False
+        for port, script, text in parse_nse_output(self._out(outcome)):
+            if script != "ssl-cert":
+                continue
+            cert = parse_cert(text)
+            if cert:
+                host.cert[port] = cert
+                learned = True
+                subject = cert.get("subject")
+                if isinstance(subject, str) and "." in subject and "*" not in subject:
+                    host.names.setdefault(subject, set()).add("certificate")
+                # The other names a certificate carries can be other systems: listed as seen,
+                # never resolved or scanned.
+                for name in cert.get("san") or []:
+                    if isinstance(name, str) and name != subject and name not in host.names:
+                        self.seen_names.setdefault(name, set()).add(f"certificate of {ip}")
+        return learned
+
+    def _after_rdp_fingerprint(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        learned = False
+        for port, script, text in parse_nse_output(self._out(outcome)):
+            if script == "ssl-cert" and parse_cert(text):
+                host.cert[port] = parse_cert(text)
+                learned = True
+            if script == "rdp-enum-encryption":
+                host.rdp_nla = "CredSSP" in text
+                learned = True
+        return learned
+
+    def _after_db_fingerprint(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        for result in outcome.results:
+            if result.argv and result.argv[0] == "curl":
+                version = parse_json_version(result.stdout)
+                if version:
+                    host.db[9200] = f"Elasticsearch {version}"
+                continue
+            for port, script, text in parse_nse_output(result.stdout):
+                version = parse_script_version(text)
+                product = {"mysql-info": "MySQL", "redis-info": "Redis",
+                           "mongodb-info": "MongoDB", "ms-sql-info": "SQL Server"}.get(script)
+                if product and version:
+                    host.db[port or 1433] = f"{product} {version}"
+                elif product and text.strip():
+                    host.db.setdefault(port or 1433, f"{product} (answered)")
+        return bool(host.db)
+
+    def _after_vpn_ike_fingerprint(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        for scan in parse_nmap_xml(self._out(outcome)):
+            svc = scan.udp_ports.get(IKE_PORT)
+            if svc is not None:
+                host.vpn = " ".join(x for x in (svc.product, svc.version) if x) or "IKE"
+        return host.vpn is not None
+
+    def _after_container_api_probe(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        for result in outcome.results:
+            if result.argv and result.argv[0] == "nmap":
+                for port, script, text in parse_nse_output(result.stdout):
+                    if script == "docker-version" and text.strip():
+                        version = parse_script_version(text) or "answered"
+                        host.container_api[f"docker:{port}"] = version
+                for scan in parse_nmap_xml(result.stdout):
+                    for port, svc in scan.open_ports.items():
+                        if svc.product and "docker" in svc.product.lower():
+                            label = " ".join(x for x in (svc.product, svc.version) if x)
+                            host.container_api.setdefault(f"docker:{port}", label)
+                continue
+            code = http_status_of(result.stdout)
+            api = "kubernetes" if ":6443/" in result.argv[-1] else "kubelet"
+            if code is not None:
+                version = parse_json_version(result.stdout)
+                host.container_api[api] = f"HTTP {code}" + (f", {version}" if version else "")
+        return bool(host.container_api)
+
+    def _after_rsync_module_list(self, p: Proposal, outcome: Outcome) -> bool:
+        host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
+        for _port, script, text in parse_nse_output(self._out(outcome)):
+            if script == "rsync-list-modules":
+                host.rsync = parse_rsync_modules(text)
+        return bool(host.rsync)
+
+    def _after_tftp_probe(self, p: Proposal, outcome: Outcome) -> bool:
+        ip = p.params["target"]
+        host = self.hosts.setdefault(ip, HostState(ip))
+        for scan in parse_nmap_xml(self._out(outcome)):
+            svc = scan.udp_ports.get(TFTP_PORT)
+            if svc is not None:
+                host.tftp = " ".join(x for x in (svc.product, svc.version) if x) or "TFTP"
+        return host.tftp is not None
+
+    def _after_ipv6_discovery(self, p: Proposal, outcome: Outcome) -> bool:
+        new = [a for a in parse_ipv6_addresses(self._out(outcome)) if a not in self.ipv6_seen]
+        self.ipv6_seen.extend(new)
+        return bool(new)
 
     def _after_snmp_query(self, p: Proposal, outcome: Outcome) -> bool:
         ip = p.params["target"]

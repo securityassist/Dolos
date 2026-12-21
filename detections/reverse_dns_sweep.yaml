@@ -1,0 +1,42 @@
+id: bdc73c61-4110-4b69-998f-1df9dc23f079
+name: Dolos - Reverse DNS sweep
+description: |
+  One source asked for the PTR names of at least 8 different addresses within 5 minutes:
+  names for a whole range of addresses, without touching the hosts themselves (what
+  `nmap -sL` and dnsrecon's reverse lookups do). Mail servers, log collectors and
+  monitoring resolve addresses too: list them in `KnownResolvers`. The threshold is set for
+  the Dolos practice lab (a /29); raise it for a real network, where a sweep of a /24 asks
+  for 254 names.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Zeek
+    dataTypes:
+      - ASimDnsActivityLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+relevantTechniques:
+  - T1590.002
+query: |
+  let KnownResolvers = dynamic([]);
+  _Im_Dns()
+  | where DnsQueryTypeName == "PTR"
+  | where SrcIpAddr !in (KnownResolvers)
+  | summarize Names = dcount(DnsQuery), Sample = make_set(DnsQuery, 10),
+      FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, DstIpAddr, bin(TimeGenerated, 5m)
+  | where Names >= 8
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: DstIpAddr
+version: 1.0.0
+kind: Scheduled

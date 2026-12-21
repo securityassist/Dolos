@@ -46,6 +46,16 @@ retention_days: 90
 # probes and may log them. Off unless the engagement agrees.
 segments:
   traceroute: false
+  # Read back the host names in-scope devices announced on the link (mDNS, LLMNR, NBT-NS)
+  # while Dolos ran: from Dolos's own sensor, nothing is sent. Only names of in-scope, not
+  # excluded addresses are kept, never user names. Device names can still hold a person's
+  # name ("iPhone-van-Jan"): they fall under retention_days like the rest of the output.
+  passive: true
+  # One ICMPv6 echo to all nodes on the link, to list the IPv6 addresses that answer. They are
+  # never scanned, but excluded hosts may answer too. Off unless the engagement agrees; needs
+  # the interface to ask on.
+  ipv6: false
+  # interface: ens33
 
 # The report lists possible attack paths: analysis of the findings, nothing is tested.
 # false leaves them out, for example when the report goes to a wider audience.

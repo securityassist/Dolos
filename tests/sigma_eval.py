@@ -20,6 +20,8 @@ FIXTURES = Path("tests/fixtures/lab")
 # The services scenario's Zeek logs (WordPress, SMTP, NFS, SNMP, zone transfer): read next to
 # the lab's, as one sensor would have logged both runs.
 SERVICES = Path("tests/fixtures/services")
+# The Zeek logs of the actions added in 1.1, against the lab's domain controller.
+ACTIONS = Path("tests/fixtures/actions")
 
 
 def _webserver(path: Path) -> list[dict[str, Any]]:
@@ -36,7 +38,7 @@ def _webserver(path: Path) -> list[dict[str, Any]]:
 def _zeek(name: str):
     def read() -> list[dict[str, Any]]:
         rows = []
-        for base in (FIXTURES, SERVICES):
+        for base in (FIXTURES, SERVICES, ACTIONS):
             path = base / "zeek" / f"{name}.log"
             if path.is_file():
                 rows += [json.loads(line) for line in path.read_text().splitlines() if line]
@@ -52,6 +54,7 @@ LOGSOURCES = {
     ("zeek", "http", None): _zeek("http"),
     ("zeek", "snmp", None): _zeek("snmp"),
     ("zeek", "rpc", None): _zeek("rpc"),
+    ("zeek", "dce_rpc", None): _zeek("dce_rpc"),
     (None, None, "webserver"): lambda: _webserver(FIXTURES / "web" / "access.json"),
 }
 

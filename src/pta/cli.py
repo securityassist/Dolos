@@ -12,7 +12,7 @@ from pathlib import Path
 from pta import __version__
 from pta.cage import REGISTRY, AuditLog, CageExecutor, registry_fingerprint, verify_chain
 from pta.cage.executor import ProcResult, interruptible_runner, subprocess_runner
-from pta.config import load_config
+from pta.config import RunConfig, load_config
 
 KUSTO_URL = os.environ.get("PTA_KUSTO_URL", "http://127.0.0.1:8080")
 OLLAMA_URL = os.environ.get("PTA_OLLAMA_URL", "http://127.0.0.1:11434")
@@ -42,6 +42,11 @@ def cmd_verify_audit(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _sensor_dir(cfg: RunConfig) -> Path:
+    """Dolos's own Zeek logs, which passive_discovery reads (and nothing else)."""
+    return Path("out") / ("lab" if cfg.environment == "lab" else "field") / "zeek"
+
+
 def cmd_exec(args: argparse.Namespace) -> int:
     """Send one proposal through the cage. Handy for testing the boundary by hand."""
     cfg = load_config(args.config)
@@ -50,6 +55,7 @@ def cmd_exec(args: argparse.Namespace) -> int:
         AuditLog(cfg.audit_path),
         runner=_dry_runner if args.dry_run else subprocess_runner,
         policy=cfg.build_policy(),
+        sensor_dir=_sensor_dir(cfg),
     )
     executor.start_run(mode="manual", dry_run=args.dry_run)
     outcome = executor.execute(args.action, json.loads(args.params))
@@ -291,7 +297,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if blocked and not args.dry_run:
         print(f"not starting: {blocked}", file=sys.stderr)
         return 2
-    executor = CageExecutor(scope, AuditLog(cfg.audit_path), runner=runner, policy=policy)
+    executor = CageExecutor(scope, AuditLog(cfg.audit_path), runner=runner, policy=policy,
+                            sensor_dir=_sensor_dir(cfg))
+    segment_opts = {
+        "traceroute": cfg.segments.traceroute,
+        "passive": cfg.segments.passive,
+        "ipv6_interface": cfg.segments.interface if cfg.segments.ipv6 else None,
+    }
     if cfg.planner == "llm":
         from pta.planner.llm import LlmError, LlmPlanner, OllamaClient
 
@@ -302,11 +314,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 2
         planner = LlmPlanner(list(scope.networks), rng, scope.excluded, client=client,
                              seed=seed, max_steps=cfg.llm.max_steps,
-                             max_invalid=cfg.llm.max_invalid,
-                             traceroute=cfg.segments.traceroute)
+                             max_invalid=cfg.llm.max_invalid, **segment_opts)
     else:
         planner = SubnetReconPlanner(list(scope.networks), rng, scope.excluded,
-                                     traceroute=cfg.segments.traceroute)
+                                     **segment_opts)
     started = datetime.now(UTC)
 
     if cfg.approve_followups:
@@ -571,6 +582,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--interface", help="network interface for the Zeek sensor")
     p.add_argument("--no-approve", action="store_true",
                    help="do not wait for approval after the nmap scan")
+    p.add_argument("--no-passive", action="store_true",
+                   help="do not read back the names devices announce (segments.passive)")
+    p.add_argument("--ipv6", action="store_true",
+                   help="list devices that answer an IPv6 multicast ping (segments.ipv6)")
     p.add_argument("--traceroute", action="store_true",
                    help="also trace the route to the hosts found (segments.traceroute)")
     p.add_argument("--max-duration", type=int,

@@ -153,7 +153,8 @@ def test_dc_rootdse_leads_to_srv_lookup(tmp_path, seed):
     assert steps[0].action == "ping_sweep" and steps[0].params["probes"] == "tcp"
     assert planner.hosts[DC].domain == "dolos.lab"
     keys = [p.key for p in steps]
-    rootdse = keys.index(f"nse-ldap:{DC}")
+    # The RootDSE over TCP (nse ldap-rootdse) or over UDP (cldap_ping), whichever ran first.
+    rootdse = min(keys.index(k) for k in (f"nse-ldap:{DC}", f"cldap:{DC}") if k in keys)
     srv = keys.index(f"srv:{DC}:dolos.lab")
     assert rootdse < srv          # the domain comes from the RootDSE, never guessed
     assert steps[srv].params == {"target": DC, "domain": "dolos.lab"}
