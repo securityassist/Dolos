@@ -91,6 +91,7 @@ def test_interactive_init(tmp_path):
         "Jane Doe",
         "CHG-42",              # reference
         "2027-01-31",          # valid until
+        "",                    # environment: accept production
         "mon-fri 19:00-07:00", # window
         "",                    # time zone: Europe/Amsterdam
         "SOC informed",
@@ -110,6 +111,32 @@ def test_interactive_init(tmp_path):
     assert cfg.window.days == ["mon", "tue", "wed", "thu", "fri"]
     assert (cfg.window.start, cfg.window.end) == ("19:00", "07:00")
     assert cfg.segments.traceroute is True
+
+
+def test_interactive_init_for_a_test_network_has_no_window(tmp_path):
+    answers = iter(["", "", "", "", "", "", "", "", "", "",   # defaults up to the question
+                    "yes", "Jane Doe", "CHG-7", "2027-01-31",
+                    "test",                                    # environment
+                    ""])                                       # note
+    a = args(tmp_path)
+    assert setup_wizard.main(a, ask=lambda q: next(answers), run=fake_ip) == 0
+    cfg = load_config(a.out)
+    assert cfg.environment == "test" and cfg.window is None
+    assert "\nwindow:" not in open(a.out).read()
+    assert cfg.authorization.reference == "CHG-7"
+    assert cfg.build_policy().max_timing == 4
+
+
+def test_non_interactive_init_for_a_test_network(tmp_path):
+    a = args(tmp_path, yes=True, authorized_by="Jane Doe", reference="CHG-1",
+             environment="test")
+    assert setup_wizard.main(a, ask=None, run=fake_ip) == 0
+    cfg = load_config(a.out)
+    assert cfg.environment == "test" and cfg.window is None
+    with pytest.raises(SystemExit, match="no scan window"):
+        setup_wizard.main(args(tmp_path, yes=True, authorized_by="Jane Doe",
+                               reference="CHG-1", environment="test",
+                               window="mon-fri 09:00-17:00"), ask=None, run=fake_ip)
 
 
 def test_saying_no_to_authorization_writes_nothing(tmp_path):
@@ -183,6 +210,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
         "", "Jane Doe",
         "", "CHG-42",
         "31-01-2027", "2020-01-01", "2099-01-01", dt.date.today().isoformat(),
+        "prd", "",                                      # environment: a typo, then production
         "weekdays", "mon-fry 09:00-17:00", "mon-fri 9:00-17:00", "mon-fri 09:00-09:00",
         "mon-fri 09:00-17:00",
         "Amsterdam", "Europe/Amsterdam",
@@ -199,6 +227,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
     said = capsys.readouterr().out
     assert said.count("please answer yes or no") == 4
     assert "HH:MM" in said and "YYYY-MM-DD" in said and "unknown time zone" in said
+    assert "answer production or test" in said
 
 
 def test_init_says_when_the_scan_window_is_closed(tmp_path, capsys):

@@ -181,6 +181,8 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         f"  max_steps: {cfg.llm.max_steps}",
         "",
         "# production: authorization period, scan window and nmap timing up to -T3 enforced.",
+        "# test: a test network; the authorization period holds, but there is no scan window",
+        "# (runs may act at any hour) and nmap timing goes up to -T4.",
         f"environment: {cfg.environment}",
         "",
         "# Who confirmed that Dolos may scan this scope, under which engagement or change, and",
@@ -313,6 +315,17 @@ def _pace(text: str) -> str:
     if text not in PACES:
         raise ValueError(f"choose one of: {', '.join(PACES)}")
     return text
+
+
+ENVIRONMENTS = {"production": "production", "prod": "production", "p": "production",
+                "test": "test", "t": "test"}
+
+
+def _environment(text: str) -> str:
+    try:
+        return ENVIRONMENTS[text.strip().lower()]
+    except KeyError:
+        raise ValueError("answer production or test") from None
 
 
 # A slow run needs the time to be slow in.
@@ -477,10 +490,16 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
             args.valid_until or (dt.date.today()
                                  + dt.timedelta(days=DEFAULT_VALID_DAYS)).isoformat(),
             _valid_until)
-        window = _until_valid(ask, "Scan window (days and local hours)",
-                              args.window or DEFAULT_WINDOW, _window)
-        window["timezone"] = _until_valid(ask, "Time zone", args.timezone or DEFAULT_TIMEZONE,
-                                          _timezone)
+        environment = _until_valid(
+            ask, "Production or test network? Test has no scan window: runs may act at any"
+            " hour (production/test)", getattr(args, "environment", None) or "production",
+            _environment)
+        window = None
+        if environment == "production":
+            window = _until_valid(ask, "Scan window (days and local hours)",
+                                  args.window or DEFAULT_WINDOW, _window)
+            window["timezone"] = _until_valid(ask, "Time zone",
+                                              args.timezone or DEFAULT_TIMEZONE, _timezone)
         note = _until_valid(ask, "Note (SOC informed, contact, ...)", args.note or "",
                             _length(0, 500))
     else:
@@ -490,7 +509,15 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         reference = args.reference
         valid_until = (dt.date.fromisoformat(args.valid_until) if args.valid_until
                        else dt.date.today() + dt.timedelta(days=DEFAULT_VALID_DAYS))
-        window = parse_window(args.window or DEFAULT_WINDOW, args.timezone or DEFAULT_TIMEZONE)
+        environment = getattr(args, "environment", None) or "production"
+        if environment == "test":
+            if args.window or args.timezone:
+                raise SystemExit("--environment test has no scan window: leave out --window "
+                                 "and --timezone")
+            window = None
+        else:
+            window = parse_window(args.window or DEFAULT_WINDOW,
+                                  args.timezone or DEFAULT_TIMEZONE)
         approve_followups = not args.no_approve
         traceroute = bool(args.traceroute)
         passive = not getattr(args, "no_passive", False)
@@ -503,6 +530,7 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         by, note = args.authorized_by, args.note or ""
 
     cfg = RunConfig.model_validate({
+        "environment": environment,
         "scope": scope,
         "exclude": [format_network(parse_exclusion(e)) for e in exclude],
         "approve_followups": approve_followups,
@@ -567,6 +595,8 @@ def main(args: argparse.Namespace, ask: Ask | None = input, run: Run = _run_ip) 
         print(f"wrote {env} (Zeek listens on {interface}, only for {capture})")
     print(f"scope {', '.join(cfg.scope)}: up to {count_targets(cfg.scope, cfg.exclude)} "
           f"addresses; excluded {', '.join(cfg.exclude) or 'nothing'}")
+    if cfg.environment == "test":
+        print("environment test: no scan window, runs may act at any hour (nmap up to -T4)")
     if cfg.window and not cfg.window.build().contains(dt.datetime.now(dt.UTC)):
         print(f"note: the scan window is closed now; `dolos start` will refuse until it opens "
               f"({cfg.window.build().describe()}). To change it: {out}")

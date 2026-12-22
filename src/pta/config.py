@@ -136,8 +136,10 @@ class RunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # production (the default): authorization with reference and end date, a scan window and
-    # nmap timing no higher than -T3 are required. lab: for the practice lab and tests.
-    environment: Literal["production", "lab"] = "production"
+    # nmap timing no higher than -T3 are required. test: a test network; the same
+    # authorization, but no scan window (runs may act at any hour) and timing up to -T4.
+    # lab: for the practice lab and tests.
+    environment: Literal["production", "test", "lab"] = "production"
     scope: list[str] = Field(min_length=1)
     # Addresses or CIDRs inside the scope that must never be touched.
     exclude: list[str] = Field(default_factory=list, max_length=64)
@@ -201,7 +203,7 @@ class RunConfig(BaseModel):
 
     @model_validator(mode="after")
     def _production_rules(self) -> RunConfig:
-        if self.environment != "production":
+        if self.environment == "lab":
             return self
         problems = []
         auth = self.authorization
@@ -212,10 +214,10 @@ class RunConfig(BaseModel):
                 problems.append("authorization.reference (engagement letter or change ticket)")
             if auth.valid_until is None:
                 problems.append("authorization.valid_until")
-        if self.window is None:
+        if self.environment == "production" and self.window is None:
             problems.append("a scan window (window: days, start, end, timezone)")
         if problems:
-            raise ValueError("environment production needs " + "; ".join(problems)
+            raise ValueError(f"environment {self.environment} needs " + "; ".join(problems)
                              + " (or set environment: lab for the practice lab)")
         return self
 
@@ -234,7 +236,11 @@ class RunConfig(BaseModel):
                           passive=self.segments.passive, ipv6=self.segments.ipv6,
                           interface=self.segments.interface)
         auth = self.authorization
-        return Policy(environment="production", max_timing=min(3, pace.max_timing), **paced,
+        # test: the lab's timing ceiling, but the authorization period still holds, and a
+        # window if one was written by hand.
+        ceiling = 4 if self.environment == "test" else 3
+        return Policy(environment=self.environment, max_timing=min(ceiling, pace.max_timing),
+                      **paced,
                       valid_from=auth.date if auth else None,
                       valid_until=auth.valid_until if auth else None,
                       window=self.window.build() if self.window else None,

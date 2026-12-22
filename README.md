@@ -993,11 +993,14 @@ default gateway are excluded automatically; you add anything else that must neve
 such as critical servers. It asks which model drives the run, the [pace](#pace-fast-to-low-and-slow),
 whether to wait for your approval after the scan, the maximum run time, the interface for the
 network sensor, and an explicit confirmation that you are authorized to test
-the scope: your name, the engagement letter or change ticket, the last day the authorization
-covers, and the scan window. The result is `config/scope.yaml`, validated before it is
+the scope: your name, the engagement letter or change ticket, and the last day the authorization
+covers. Then it asks whether this is a production or a test network: production asks for the
+scan window (office hours by default), test has none, so runs may act at any hour (see
+[Production safeguards](#production-safeguards)). The result is `config/scope.yaml`, validated before it is
 written; edit it by hand or run the wizard again. Flags make it scriptable:
 `./dolos init --yes --authorized-by "Jane Doe" --reference CHG-1234 --valid-until 2027-03-31
---window "mon-fri 09:00-17:00" --scope 192.168.10.0/24 --exclude 192.168.10.5`.
+--window "mon-fri 09:00-17:00" --scope 192.168.10.0/24 --exclude 192.168.10.5`; for a test
+network, `--environment test` without `--window`.
 
 ### Following and approving a run
 
@@ -1071,9 +1074,10 @@ always shown as text, never as HTML.
 
 ### Production safeguards
 
-A config written by `dolos init` says `environment: production`, and that is also the
-default for a config that names no environment. The practice lab's configs say
-`environment: lab`. In production the cage enforces, on every single step:
+A config written by `dolos init` says `environment: production` unless you chose a test
+network, and production is also the default for a config that names no environment. The
+practice lab's configs say `environment: lab`. In production the cage enforces, on every single
+step:
 
 | Safeguard | What happens |
 |---|---|
@@ -1083,6 +1087,12 @@ default for a config that names no environment. The practice lab's configs say
 | **Pace** | At `slow` and `crawl` nmap runs no faster than `-T2`; at `crawl` every probe waits 120 seconds and a scan covers at most 100 ports. The cage sets these on every scan, whatever the planner asks, and records them (`capped`). No action runs past the end of the scan window or the run. See [Pace](#pace-fast-to-low-and-slow). |
 | **Fragile devices** (every environment) | As soon as a scan shows a printer port (9100, 515, 631) or an industrial or building control port (Modbus 502, S7 102, DNP3 20000, EtherNet/IP 44818, BACnet 47808, IEC 104 2404, OPC UA 4840, Niagara Fox 1911) open on a host, the cage excludes that host for the rest of the run. Raw print ports print what they receive, and old controllers can hang on a probe. The host stays in the results, with a `fragile_host` record in the audit log. |
 | **Retention** | `retention_days` (default 90). The audit log, results, reports and sensor logs contain host names and account names, which can be personal data. `./dolos purge` lists what is older than that; `./dolos purge --yes` deletes it. |
+
+**`environment: test`** is for a test network: the authorization period holds just as in
+production, the fragile-device rule, pace and retention too, but there is no scan window (runs
+may act at any hour) and the timing ceiling is `-T4`. A `window:` written by hand is still
+enforced. Choose it only when the authorizer agrees that nobody needs to watch the run as it
+happens.
 
 Every run records the policy it ran under (`environment`, pace, timing ceiling, period, window) in
 its `run_start` audit record, next to the authorization.

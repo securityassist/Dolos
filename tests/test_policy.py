@@ -75,6 +75,20 @@ def test_production_caps_timing_at_t3_and_the_lab_does_not():
     assert RunConfig(environment="lab", scope=["10.66.2.0/24"]).build_policy().max_timing == 4
 
 
+def test_test_needs_an_authorization_but_no_window_and_allows_t4():
+    test = {"environment": "test", **{k: v for k, v in PROD.items() if k != "window"}}
+    with pytest.raises(ValidationError, match="environment test needs an authorization"):
+        RunConfig(**{k: v for k, v in test.items() if k != "authorization"})
+    policy = RunConfig(**test).build_policy()
+    assert policy.environment == "test" and policy.max_timing == 4 and policy.window is None
+    policy.clock = lambda: at("2026-12-27 03:00")   # a Sunday night
+    assert policy.blocked() is None
+    policy.clock = lambda: at("2027-02-01 10:00")
+    assert "authorization expired" in policy.blocked()
+    # A window written by hand still holds.
+    assert RunConfig(**{**test, "window": PROD["window"]}).build_policy().window is not None
+
+
 def test_the_wizard_reads_a_window():
     assert parse_window("mon-fri 09:00-17:00")["days"] == ["mon", "tue", "wed", "thu", "fri"]
     assert parse_window("fri-mon 22:00-06:00")["days"] == ["mon", "fri", "sat", "sun"]

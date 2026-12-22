@@ -634,6 +634,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reference", help="engagement letter or change ticket of the authorization")
     p.add_argument("--valid-until", metavar="YYYY-MM-DD",
                    help="last day the authorization covers (default: 30 days from today)")
+    p.add_argument("--environment", choices=["production", "test"],
+                   help="production (scan window, -T3) or test (no window, -T4); "
+                        "default: ask, or production with --yes")
     p.add_argument("--window", metavar="'DAYS HH:MM-HH:MM'",
                    help="when runs may act, e.g. 'mon-fri 09:00-17:00' (the default)")
     p.add_argument("--timezone", help="time zone of the window (default Europe/Amsterdam)")

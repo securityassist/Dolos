@@ -17,6 +17,10 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- `dolos init` asks whether the network is production or test (`--environment`).
+  Production works as before, with office hours as the default scan window. The new
+  `environment: test` keeps the authorization period but has no scan window, so runs may act
+  at any hour, and allows nmap timing up to `-T4`.
 - `llm.num_ctx` sets the model's context window (default 16384 tokens, was a fixed 8192).
 
 ### Fixed
