@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,9 @@ class StepVisibility:
     targets: list[str]
     seen_by: list[str] = field(default_factory=list)   # e.g. "Zeek conn", "Samba"
     sends_nothing: bool = False
+    rows: int = 0                     # log rows recorded for the step
+    first_s: float | None = None      # first row's time minus the step's start
+    interval_s: float | None = None   # average time between its rows: the step's pace
 
     @property
     def visible(self) -> bool:
@@ -72,6 +76,7 @@ def run_steps(audit_path: str | Path, run_id: str) -> tuple[list[str], list[dict
         steps.append({"n": len(steps) + 1, "action": r.get("action"),
                       "techniques": list(r.get("mitre") or []),
                       "targets": list(r.get("targets") or []),
+                      "begin": end - timedelta(seconds=took),
                       "start": end - timedelta(seconds=took) - BEFORE, "end": end + AFTER})
     return sources, steps
 
@@ -118,24 +123,49 @@ def query(sources: list[str], steps: list[dict[str, Any]]) -> str | None:
         "| extend K = 1 | join kind=inner (Steps | extend K = 1) on K\n"
         "| where TimeGenerated between (StepStart .. StepEnd)\n"
         "| where DstIpAddr == Host or (isnotempty(Range) and ipv4_is_in_range(DstIpAddr, Range))"
-        "\n| summarize SeenBy = make_set(Seen, 20) by N")
+        "\n| summarize SeenBy = make_set(Seen, 20), Rows = count(), First = min(TimeGenerated),"
+        " Last = max(TimeGenerated) by N")
 
 
 def step_visibility(kusto: Kusto, audit_path: str | Path, run_id: str) -> list[StepVisibility]:
     sources, steps = run_steps(audit_path, run_id)
-    seen: dict[int, list[str]] = {}
+    seen: dict[int, dict[str, Any]] = {}
     # Passive listening sends nothing: other steps' traffic in its time span is not its own.
     text = query(sources, [s for s in steps if s["action"] not in SENDS_NOTHING])
     if text:
         try:
             for row in kusto.query(text):
-                seen[int(row["N"])] = sorted(str(x) for x in row.get("SeenBy") or [])
+                seen[int(row["N"])] = row
         except KustoError:
             seen = {}
-    return [StepVisibility(n=s["n"], action=str(s["action"]), techniques=s["techniques"],
-                           targets=s["targets"], seen_by=seen.get(s["n"], []),
-                           sends_nothing=s["action"] in SENDS_NOTHING)
-            for s in steps]
+    out = []
+    for s in steps:
+        row = seen.get(s["n"]) or {}
+        rows = int(row.get("Rows") or 0)
+        first = _when(row.get("First"))
+        last = _when(row.get("Last"))
+        out.append(StepVisibility(
+            n=s["n"], action=str(s["action"]), techniques=s["techniques"],
+            targets=s["targets"], seen_by=sorted(str(x) for x in row.get("SeenBy") or []),
+            sends_nothing=s["action"] in SENDS_NOTHING, rows=rows,
+            first_s=round((first - s["begin"]).total_seconds(), 1) if first else None,
+            interval_s=round((last - first).total_seconds() / (rows - 1), 2)
+            if first and last and rows > 1 else None))
+    return out
+
+
+def _when(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        # Kusto gives 7 fractional digits; Python reads at most 6.
+        value = re.sub(r"(\.\d{6})\d+", r"\1", value)
+        try:
+            t = _parse(value)
+        except ValueError:
+            return None
+        return t if t.tzinfo else t.replace(tzinfo=UTC)
+    return None
 
 
 __all__ = ["StepVisibility", "query", "run_steps", "step_visibility"]

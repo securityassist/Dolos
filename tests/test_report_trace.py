@@ -20,8 +20,10 @@ def test_an_agent_run_shows_every_step_with_the_models_reasoning(tmp_path):
     trace, md = report_for(tmp_path)
     assert trace.label == "local LLM agent (fake-model): it chose every step"
     assert [st["by"] for st in trace.steps] == ["model"] * 4
-    assert "| 1 | ping_sweep | 10.66.2.8/29 | model | find the live hosts | allowed |" in md
-    assert "| 4 | http_probe | 8.8.8.8 | model | outside | **refused**: scope" in md
+    assert "| 1 | ping_sweep | 10.66.2.8/29 | model | - | - | find the live hosts | - | " \
+        "hosts up 10.66.2.10, 10.66.2.11, 10.66.2.12 | allowed |" in md
+    assert "| 4 | http_probe | 8.8.8.8 | model | - | - | outside | - | " in md
+    assert "**refused**: scope" in md
     assert "## Agent assessment" not in md   # the model writes no free text any more
     assert "said it was done while objectives were open" in md   # its turns, not only steps
 
@@ -69,3 +71,23 @@ def test_the_trace_is_from_the_run_inside_the_window(tmp_path):
     assert run_trace(tmp_path / "audit.jsonl", ("2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z")) \
         is None                                     # the run started after that window
     assert run_trace(tmp_path / "audit.jsonl", (start, start)) is not None
+
+
+def test_each_step_says_its_goal_what_it_builds_on_and_what_it_learned(tmp_path):
+    sweep = {**SWEEP, "objective": 1, "expect": "the live hosts"}
+    # step 2 builds on step 1; 7 never ran and 0 is not a step: both are dropped
+    scan = {**SCAN_ALL, "objective": 2, "based_on": [1, 7, 0], "expect": "open ports"}
+    bad = {**step("smb_list_shares", "shares", target="10.66.2.12"), "objective": 9}
+    model = FakeModel(sweep, scan, bad)
+    run(tmp_path, model)
+    trace, md = report_for(tmp_path)
+    by_n = {st["n"]: st for st in trace.steps}
+    assert by_n[1]["goal"] == 1 and by_n[1]["expect"] == "the live hosts"
+    assert by_n[2]["goal"] == 2 and by_n[2]["based_on"] == [1]
+    assert by_n[3]["goal"] is None                      # 9 is not an objective
+    assert "hosts up 10.66.2.10" in by_n[1]["learned"]  # read from the output, not the model
+    assert "| 2 | port_scan |" in md and "| 2 | 1 | scan them all at once | open ports |" in md
+    # the model is offered only steps that ran, as numbers it can build on
+    schemas = [q["schema"] for q in model.step_questions()]
+    third = schemas[2]["anyOf"][0]["properties"]["based_on"]["items"]["enum"]
+    assert third == [1, 2] and "based_on" not in schemas[0]["anyOf"][0]["properties"]

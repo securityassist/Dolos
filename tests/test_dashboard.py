@@ -217,3 +217,26 @@ def test_the_link_says_so_when_nothing_answers(tmp_path, capsys, monkeypatch):
         assert link(str(tmp_path / "t"), s.getsockname()[1]) == 1
     said = capsys.readouterr().out
     assert "does not answer" in said and "token=" not in said
+
+
+def test_the_full_report_comes_along_as_text_and_capped(dash, monkeypatch):
+    port, dashboard = dash
+    Path("out").mkdir()
+    Path("out/report.json").write_text(json.dumps({"rules": [], "coverage": []}))
+    Path("out/report.md").write_text("# Dolos report\n\n<script>alert(1)</script>\n")
+    dashboard.run_dir.update_state(status="finished", started="2000-01-01T00:00:00Z")
+    report = call(port, "GET", "/api/state")[1]["report"]
+    assert report["markdown"].startswith("# Dolos report") and report["markdown_cut"] is False
+    monkeypatch.setattr("pta.dashboard.server.REPORT_MAX_CHARS", 10)
+    report = call(port, "GET", "/api/state")[1]["report"]
+    assert report["markdown"] == "# Dolos re" and report["markdown_cut"] is True
+
+
+def test_the_pace_is_checked_before_a_run_starts(dash, monkeypatch):
+    port, _ = dash
+    seen = {}
+    monkeypatch.setattr(control, "start",
+                        lambda config, run_dir, run_args: seen.update(args=run_args) or 1)
+    assert call(port, "POST", "/api/start", {"pace": "slow"})[0] == 200
+    assert seen["args"][-2:] == ["--pace", "slow"]
+    assert call(port, "POST", "/api/start", {"pace": "turbo"})[0] == 409

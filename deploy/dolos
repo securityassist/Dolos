@@ -5,7 +5,7 @@
 #   ./dolos init       set the scope for this network (wizard); starts the Zeek sensor
 #   ./dolos model      choose which local model drives LLM runs, and download it [NAME]
 #   ./dolos llm-pull   only download the chosen model [MODEL]
-#   ./dolos start      start a run in the background
+#   ./dolos start      start a run in the background  [--pace fast|normal|slow|crawl]
 #   ./dolos status     phase, steps, scan results; whether it waits for approval
 #   ./dolos approve    continue after the scan results  [--skip-host IP ...]
 #   ./dolos stop       emergency stop: ends the run and kills the running tool at once
@@ -15,7 +15,8 @@
 #   ./dolos report     show the last detection report
 #   ./dolos siem       the query that finds the last run's alerts in your SIEM
 #                      [--siem sentinel|splunk|elastic]
-#   ./dolos compare F  compare a CSV export of that query with what the run did
+#   ./dolos compare F  compare the export of that query with what the run did
+#                      [more files: an Elastic telemetry export, for the chain]
 #   ./dolos logs       follow the run's output
 #   ./dolos down       stop everything (runs, sensor, Kusto)
 set -euo pipefail
@@ -206,15 +207,19 @@ case "$cmd" in
     in_dolos pta siem-query "$@"
     ;;
   compare)
-    [ $# -ge 1 ] || { echo "usage: $self compare <siem-export.csv> [--map role=column ...]" >&2; exit 2; }
-    src="$1"; shift
-    # The container sees only out/: bring the export there first.
-    abs="$(realpath -- "$src")"; outdir="$(realpath out)"
-    case "$abs" in
-      "$outdir"/*) rel="out/${abs#"$outdir"/}" ;;
-      *) cp -- "$src" out/siem_export.csv; rel="out/siem_export.csv" ;;
-    esac
-    in_dolos pta compare "$rel" "$@"
+    [ $# -ge 1 ] || { echo "usage: $self compare <siem-export> [more exports] [--map role=column ...]" >&2; exit 2; }
+    # The container sees only out/: bring each export there first.
+    outdir="$(realpath out)"; files=(); n=0
+    while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do
+      abs="$(realpath -- "$1")"
+      case "$abs" in
+        "$outdir"/*) files+=("out/${abs#"$outdir"/}") ;;
+        *) n=$((n + 1)); ext="${1##*.}"; [ "$ext" = "$1" ] && ext=csv
+           cp -- "$1" "out/siem_export_$n.$ext"; files+=("out/siem_export_$n.$ext") ;;
+      esac
+      shift
+    done
+    in_dolos pta compare "${files[@]}" "$@"
     ;;
   logs)
     tail -n 50 -f out/run/run.log
@@ -227,7 +232,7 @@ case "$cmd" in
     in_dolos pta "$@"
     ;;
   help|-h|--help)
-    sed -n '2,19p' "$self" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "$self" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "unknown command: $cmd (see ./dolos help)" >&2

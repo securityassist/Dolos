@@ -25,6 +25,7 @@ from typing import TypeVar
 from pydantic import ValidationError
 
 from pta import models
+from pta.cage.policy import PACES
 from pta.cage.scope import (
     MAX_SCOPE_PREFIX,
     Scope,
@@ -221,6 +222,11 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         "# Days to keep run output (it holds host and account names): ./dolos purge",
         f"retention_days: {cfg.retention_days}",
         "",
+        "# How fast a run moves: fast, normal, slow (pauses of minutes) or crawl (low and slow:",
+        "# 120 s between probes, at most 100 ports a scan, hours). slow and crawl may run up to",
+        "# 12 hours, inside the scan window.",
+        f"pace: {cfg.pace}",
+        "",
         "# Hard stop for a run, in seconds (the wait for approval does not count).",
         f"max_duration_s: {cfg.max_duration_s}",
         "",
@@ -289,10 +295,28 @@ def _exclusions(text: str) -> list[str]:
     return [format_network(parse_exclusion(x)) for x in _split(text)]
 
 
+def _duration_for(pace: str) -> Callable[[str], int]:
+    most = PACES[pace].max_duration_s
+
+    def parse(text: str) -> int:
+        if not text.isdigit() or not 10 <= int(text) <= most:
+            raise ValueError(f"give a number of seconds, from 10 to {most}")
+        return int(text)
+    return parse
+
+
 def _duration(text: str) -> int:
-    if not text.isdigit() or not 10 <= int(text) <= 3600:
-        raise ValueError("give a number of seconds, from 10 to 3600")
-    return int(text)
+    return _duration_for("normal")(text)
+
+
+def _pace(text: str) -> str:
+    if text not in PACES:
+        raise ValueError(f"choose one of: {', '.join(PACES)}")
+    return text
+
+
+# A slow run needs the time to be slow in.
+PACE_DURATION = {"slow": 4 * 3600, "crawl": 12 * 3600}
 
 
 def _length(low: int, high: int) -> Callable[[str], str]:
@@ -419,9 +443,13 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         # The local LLM agent drives every run; the scripted planner is test infrastructure.
         planner = "llm"
         llm_model = ask_model(ask, args.llm_model)
+        pace = _until_valid(
+            ask, "Pace: fast, normal, slow (pauses of minutes) or crawl (low and slow, hours)",
+            getattr(args, "pace", None) or "normal", _pace)
         max_duration = _until_valid(
             ask, "Maximum run time in seconds",
-            str(args.max_duration or _default_duration(planner, llm_model)), _duration)
+            str(args.max_duration or PACE_DURATION.get(pace)
+                or _default_duration(planner, llm_model)), _duration_for(pace))
         interface = _ask(ask, "Interface for the Zeek sensor", interface or "")
         traceroute = _until_valid(
             ask, "Trace the route to the hosts found, to show the network segments in between?"
@@ -469,7 +497,9 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         ipv6 = bool(getattr(args, "ipv6", False))
         planner = "llm"
         llm_model = args.llm_model or models.DEFAULT
-        max_duration = args.max_duration or _default_duration(planner, llm_model)
+        pace = getattr(args, "pace", None) or "normal"
+        max_duration = args.max_duration or PACE_DURATION.get(pace) \
+            or _default_duration(planner, llm_model)
         by, note = args.authorized_by, args.note or ""
 
     cfg = RunConfig.model_validate({
@@ -483,6 +513,7 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         "window": window,
         "segments": {"traceroute": traceroute, "passive": passive, "ipv6": ipv6,
                      **({"interface": interface} if ipv6 and interface else {})},
+        "pace": pace,
         "max_duration_s": max_duration,
         "seed": None,
         "audit_path": "out/audit.jsonl",

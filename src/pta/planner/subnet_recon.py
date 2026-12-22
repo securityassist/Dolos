@@ -128,6 +128,9 @@ class Proposal:
     host: str | None = None
     stage: Stage = "followup"
     thought: str | None = None   # an LLM agent's reasoning for the step, for the audit log
+    # An LLM agent's structured reason: the goal (1-5), the earlier steps it builds on, and
+    # what it expects. Checked by the planner; for the audit log and the report only.
+    explain: dict[str, Any] = field(default_factory=dict)
 
     @property
     def discovery(self) -> bool:

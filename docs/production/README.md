@@ -35,6 +35,7 @@ a procedure.
 | Only private addresses inside the configured scope, exclusions honoured | [`src/pta/cage/scope.py`](../../src/pta/cage/scope.py) | `tests/test_cage.py`, `tests/test_exclusions.py` |
 | Only within the authorization period and the scan window (production) | [`src/pta/cage/policy.py`](../../src/pta/cage/policy.py) | `tests/test_policy.py` |
 | nmap no faster than `-T3` (production) | `policy.py`, `executor.py` | `tests/test_policy.py` |
+| The pace (timing, delay between probes, port cap) is set by the cage on every scan; no action runs past the scan window or the run | `policy.py`, `executor.py` | `tests/test_pace.py` |
 | Printers and industrial controllers get nothing after the scan that found them | `policy.py` | `tests/test_policy.py` |
 | Every proposal, allowed or refused, is logged in a hash chain | [`src/pta/cage/audit.py`](../../src/pta/cage/audit.py) | `tests/test_cage.py` (`pta verify-audit`) |
 | An operator can stop a run at once | [`src/pta/control.py`](../../src/pta/control.py) | `tests/test_control.py`, `tests/test_phases.py` |

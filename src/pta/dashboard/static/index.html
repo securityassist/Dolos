@@ -30,6 +30,15 @@
       </div>
       <dl id="config-list" class="facts"></dl>
       <div class="actions">
+        <label class="field">Pace
+          <select id="pace-select">
+            <option value="">as configured</option>
+            <option value="fast">fast</option>
+            <option value="normal">normal</option>
+            <option value="slow">slow (pauses of minutes)</option>
+            <option value="crawl">crawl (low and slow, hours)</option>
+          </select>
+        </label>
         <label class="field">Seed <input id="seed-input" type="number" min="0" placeholder="random"></label>
         <button id="start-btn" class="btn btn-primary">Start run</button>
       </div>
@@ -127,6 +136,13 @@
           <tbody></tbody>
         </table>
       </div>
+      <details id="full-report-box" hidden>
+        <summary><h3 class="inline">Full report</h3></summary>
+        <p class="muted small">The whole of <span id="full-report-path" class="mono"></span>: the
+          evidence per route with its references, the pace and chain sections, the network
+          segments and who drove the run.</p>
+        <div id="full-report" class="full-report"></div>
+      </details>
     </section>
 
     <section class="card">

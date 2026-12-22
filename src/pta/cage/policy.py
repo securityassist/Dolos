@@ -12,6 +12,9 @@ Three rules, enforced by the executor next to the scope check:
   a raw print port prints the probe, an old PLC can hang. As soon as any scan shows one of
   their ports open on a host, the cage excludes that host for the rest of the run, in every
   environment. The host stays in the results; nothing more is sent to it.
+* **Pace.** fast, normal, slow or crawl (low and slow). The pace sets the agent's pauses and,
+  in the cage, the nmap timing ceiling, a fixed delay between probes and a cap on how many
+  ports one scan may cover. The planner cannot change any of it.
 * **Traceroute only when agreed.** A ping sweep may trace the route to the hosts it finds
   (routers on the way answer, which shows the segments between them), but only when the
   configuration turns it on. Off by default, in every environment.
@@ -66,9 +69,51 @@ class Window:
         # Crosses midnight: the evening part belongs to today, the morning part to yesterday.
         return (day in self.days and now >= self.start) or (prev in self.days and now < end)
 
+    def seconds_left(self, moment: dt.datetime) -> float:
+        """Seconds until the window closes, from a moment inside it; 0 outside it."""
+        if not self.contains(moment):
+            return 0.0
+        local = moment.astimezone(self.tz)
+        day = local.date()
+        if self.end is None:
+            close = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), self.tz)
+        elif self.end > self.start or local.time() < self.end:
+            close = dt.datetime.combine(day, self.end, self.tz)
+        else:   # the evening part of a window that crosses midnight
+            close = dt.datetime.combine(day + dt.timedelta(days=1), self.end, self.tz)
+        return max(0.0, (close - local).total_seconds())
+
     def describe(self) -> str:
         end = "24:00" if self.end is None else self.end.strftime("%H:%M")
         return f"{','.join(self.days)} {self.start.strftime('%H:%M')}-{end} {self.tz.key}"
+
+
+@dataclass(frozen=True)
+class Pace:
+    """How fast a run moves. `speed` divides the agent's pauses; the rest is enforced by the
+    cage on every scan action."""
+
+    speed: float
+    max_timing: int            # nmap -T ceiling (the environment's ceiling may be lower)
+    scan_delay_s: int          # nmap --scan-delay between probes; 0 for none
+    max_top_ports: int | None  # most ports one port or UDP scan may cover
+    max_duration_s: int        # longest run this pace allows
+    action_timeout_s: int = 300   # longest one action may run
+
+
+PACES: dict[str, Pace] = {
+    "fast": Pace(speed=4.0, max_timing=4, scan_delay_s=0, max_top_ports=None,
+                 max_duration_s=3600),
+    "normal": Pace(speed=1.0, max_timing=4, scan_delay_s=0, max_top_ports=None,
+                   max_duration_s=3600),
+    # Pauses of minutes, polite nmap timing.
+    "slow": Pace(speed=0.1, max_timing=2, scan_delay_s=0, max_top_ports=None,
+                 max_duration_s=12 * 3600, action_timeout_s=3600),
+    # Low and slow: pauses of minutes to most of an hour, 120 s between probes, at most 100
+    # ports a scan. One 100-port scan then takes over three hours, so an action may run four.
+    "crawl": Pace(speed=1 / 200, max_timing=2, scan_delay_s=120, max_top_ports=100,
+                  max_duration_s=12 * 3600, action_timeout_s=4 * 3600),
+}
 
 
 @dataclass
@@ -88,6 +133,10 @@ class Policy:
     # One ICMPv6 echo to all nodes on the link (ipv6_discovery), on this interface only.
     ipv6: bool = False
     interface: str | None = None
+    pace: str = "normal"
+    scan_delay_s: int = 0
+    max_top_ports: int | None = None
+    action_timeout_s: float = 300.0
     fragile_ports: dict[int, str] = field(default_factory=lambda: dict(FRAGILE_PORTS))
     clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
 
@@ -103,6 +152,10 @@ class Policy:
         if self.window and not self.window.contains(now):
             return f"outside the scan window ({self.window.describe()})"
         return None
+
+    def seconds_left(self) -> float | None:
+        """Seconds until the scan window closes; None without a window."""
+        return self.window.seconds_left(self.clock()) if self.window else None
 
     def fragile_in(self, nmap_xml: str) -> dict[str, list[int]]:
         """Hosts in an nmap XML report with a fragile port open: {ip: [ports]}."""

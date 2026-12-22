@@ -323,6 +323,7 @@ def _params(name: str, traceroute: bool) -> dict[str, Any]:
     """An action's compact parameters. The sweep's traceroute is only offered when the
     configuration turned it on; the cage refuses it otherwise."""
     params = _compact(REGISTRY[name].params.model_json_schema())
+    params.pop("scan_delay", None)   # the run's pace sets it, through the cage
     if not traceroute:
         params.pop("traceroute", None)
     return params
@@ -349,8 +350,20 @@ def _params_schema(name: str, traceroute: bool = False) -> dict[str, Any]:
             "additionalProperties": False}
 
 
+def _explain_schema(steps: list[int] | None) -> dict[str, Any]:
+    """Optional fields that explain a step: which goal it serves, which earlier steps it builds
+    on (only steps that ran), and what it expects. Optional, so a small model stays valid."""
+    props: dict[str, Any] = {"objective": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
+                             "expect": {"type": "string"}}
+    if steps:
+        props["based_on"] = {"type": "array", "maxItems": 3,
+                             "items": {"type": "integer", "enum": steps}}
+    return props
+
+
 def answer_schema(traceroute: bool = False,
-                  actions: tuple[str, ...] | None = None) -> dict[str, Any]:
+                  actions: tuple[str, ...] | None = None,
+                  steps: list[int] | None = None) -> dict[str, Any]:
     """One step per answer, with the model's reasoning, or done. Each action comes with its
     own parameters, so Ollama's constrained output cannot name a script, wordlist or option
     that does not exist. The cage still validates every step; this only saves wasted turns."""
@@ -358,7 +371,8 @@ def answer_schema(traceroute: bool = False,
         {"type": "object",
          "properties": {"thought": {"type": "string"}, "done": {"type": "boolean"},
                         "action": {"type": "string", "enum": [name]},
-                        "params": _params_schema(name, traceroute)},
+                        "params": _params_schema(name, traceroute),
+                        **_explain_schema(steps)},
          "required": ["thought", "done", "action", "params"]}
         for name in (actions or llm_actions())]}
 
@@ -395,13 +409,16 @@ choose something else.
 - Your step budget is limited: spend it where it teaches the most. Answer done: true when \
 more steps would teach you little.
 - In "thought", write one or two sentences in English: why this step, and what you expect \
-to learn.
+to learn. Also give "objective": the number (1 to 5) of the objective this step serves; \
+"based_on": the numbers of the earlier steps whose results led you here (each result line \
+starts with "step N"); and "expect": in a few words, what you expect the step to show.
 - {_DATA_RULE}
 - Answer with JSON only, matching the requested schema. When done is true, action and \
 params are ignored. Use only the parameters an action lists, with values of the listed \
 types; leave out optional ones you do not need. The shape of an answer, with placeholders:
-  {{"thought": "<why this step, what you expect>", "done": false, "action": "<an action from \
-the catalog>", "params": {{"target": "<one IP address you found>"}}}}
+  {{"thought": "<why this step, what you expect>", "objective": 2, "based_on": [1], \
+"expect": "<what it should show>", "done": false, "action": "<an action from the catalog>", \
+"params": {{"target": "<one IP address you found>"}}}}
 
 Actions catalog:
 {{catalog}}"""
@@ -470,6 +487,8 @@ class LlmPlanner(SubnetReconPlanner):
         self.max_invalid = max_invalid
         self.turns = 0            # times the model was asked for a step
         self.proposed = 0         # steps the model chose that were handed to the cage
+        self.step_no = 0          # steps observed so far, in run order (the report's numbers)
+        self.steps_ok: set[int] = set()   # of those, the ones the cage allowed
         self.invalid = 0          # unusable answers in a row
         self.finished = False
         self.budget_spent = False
@@ -481,6 +500,7 @@ class LlmPlanner(SubnetReconPlanner):
         self.version_scanned: set[tuple[str, int]] = set()   # host and port
         self._challenged: str | None = None   # the open objectives last put to the model
         self._events: list[dict[str, Any]] = []
+        self._learned: list[dict[str, Any]] = []   # per step: what its output showed
         self._result_of: dict[str, str] = {}   # step key -> what that step returned
         self._ran_on: set[tuple[str, str]] = set()   # (action, host) that the cage ran
         self._model_ran: set[str] = set()        # action + params of the model's steps
@@ -509,6 +529,11 @@ class LlmPlanner(SubnetReconPlanner):
         answer, the fallback), for the audit log; each is returned once."""
         events, self._events = self._events, []
         return events
+
+    def drain_learned(self) -> list[dict[str, Any]]:
+        """Per step, what the rules read from its output; each is returned once."""
+        learned, self._learned = self._learned, []
+        return learned
 
     def _event(self, kind: str, **data: Any) -> None:
         self._events.append({"kind": kind, "turn": self.turns, **data})
@@ -569,6 +594,9 @@ class LlmPlanner(SubnetReconPlanner):
 
     def observe(self, proposal: Proposal, outcome: Outcome) -> bool:
         found = super().observe(proposal, outcome)
+        self.step_no += 1
+        if outcome.allowed:
+            self.steps_ok.add(self.step_no)
         if outcome.allowed and proposal.action == "port_scan":
             listed = proposal.params.get("ports") or []
             # nmap's top 1000 holds the domain controller ports; a smaller top-N does not.
@@ -586,7 +614,10 @@ class LlmPlanner(SubnetReconPlanner):
             line = self._summarize(proposal, outcome)
             what = f"{proposal.action} {clean(json.dumps(proposal.params, sort_keys=True), 140)}"
             self._result_of[proposal.key] = line.removeprefix(what + ": ")
-            self.history.append(line)
+            self.history.append(f"step {self.step_no}: {line}")
+            # What the step taught, as the rules read its output: the report's "learned".
+            self._learned.append({"step": self.step_no,
+                                  "text": clean(line.removeprefix(what + ": "), 300)})
         return found
 
     def rank_paths(self, paths: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -817,7 +848,8 @@ class LlmPlanner(SubnetReconPlanner):
         answer = self.client.chat(
             [{"role": "system", "content": self._system},
              {"role": "user", "content": self._user_message()}],
-            answer_schema(self.traceroute, self.actions), seed=self.seed + self.turns,
+            answer_schema(self.traceroute, self.actions, sorted(self.steps_ok)),
+            seed=self.seed + self.turns,
             # Stuck (an unusable answer or a repeat): sample more freely for the next answer.
             temperature=min(1.0, 0.4 + 0.3 * self.invalid))
         thought = clean(answer.get("thought") or "", 300)
@@ -882,8 +914,27 @@ class LlmPlanner(SubnetReconPlanner):
         thought = clean(answer.get("thought") or "no reason given", 300)
         self.pending = Proposal(action, params, f"[{self.client.model}] {thought}", key,
                                 host=target if isinstance(target, str) else None,
-                                stage=_STAGE.get(action, "followup"), thought=thought)
+                                stage=_STAGE.get(action, "followup"), thought=thought,
+                                explain=self._explain(answer))
         return None
+
+    def _explain(self, answer: dict[str, Any]) -> dict[str, Any]:
+        """The model's structured reason, checked: a goal outside 1-5 is dropped, and so is an
+        earlier step that does not exist or that the cage refused."""
+        out: dict[str, Any] = {}
+        goal = answer.get("objective")
+        if isinstance(goal, int) and not isinstance(goal, bool) and 1 <= goal <= 5:
+            out["objective"] = goal
+        based = answer.get("based_on")
+        if isinstance(based, list):
+            steps = list(dict.fromkeys(n for n in based if isinstance(n, int)
+                                       and not isinstance(n, bool) and n in self.steps_ok))
+            if steps:
+                out["based_on"] = steps[:3]
+        expect = answer.get("expect")
+        if isinstance(expect, str) and expect.strip():
+            out["expect"] = clean(expect, 160)
+        return out
 
     # --- learning from results -------------------------------------------------------
 

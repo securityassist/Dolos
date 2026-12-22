@@ -99,6 +99,7 @@ function renderConfig(cfg, active) {
     add("Who drives the run", cfg.planner === "llm"
       ? `local LLM agent ${cfg.llm_model} (on this host): it chooses every step`
       : "scripted planner (no AI): a test configuration");
+    add("Pace", cfg.pace || "normal");
     add("Time limit", `${Math.round(cfg.max_duration_s / 60)} min`);
     const a = cfg.authorization;
     add("Authorized by", a ? `${a.by} on ${a.date}${a.note ? ` (${a.note})` : ""}` : "not recorded");
@@ -168,13 +169,102 @@ function renderRun(view) {
     el("td", { cls: "nowrap" }, st.phase === "followup" ? "follow-up" : "scan"),
     el("td", { cls: "mono" }, st.action),
     el("td", { cls: "mono" }, st.host || ""),
-    el("td", {}, ...(st.thought ? [st.thought]
+    el("td", {}, ...(st.thought ? [st.thought, ...explainBits(st.explain)]
       : s.planner === "llm" ? [st.note, " ", badge("scripted", "muted")] : [st.note])),
     el("td", {}, st.allowed ? badge("allowed", "ok") : badge("denied", "bad")),
   )));
   if (s.status === "crashed") {
     showBanner("The run's process is gone (crashed or killed). See the run log below.");
   }
+}
+
+// --- the full report: a small markdown renderer -----------------------------------------
+// Only what report.md uses: headings, paragraphs, lists, tables, quotes, **bold** and `code`.
+// Every piece of text goes in as a text node: nothing in a report can become HTML or a link.
+
+function inline(text) {
+  const out = [];
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const tok = m[0];
+    out.push(tok.startsWith("**") ? el("strong", {}, tok.slice(2, -2))
+      : el("code", {}, tok.slice(1, -1)));
+    last = m.index + tok.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function cells(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+function renderMarkdown(md) {
+  const nodes = [];
+  const lines = md.split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    if (line.startsWith("```")) {
+      const code = [];
+      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
+      nodes.push(el("pre", {}, code.join("\n")));
+      i++;
+      continue;
+    }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      nodes.push(el(`h${Math.min(h[1].length + 2, 6)}`, {}, ...inline(h[2])));
+      i++;
+      continue;
+    }
+    if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*\|[\s|:-]+\|\s*$/.test(lines[i + 1])) {
+      const head = cells(line);
+      const body = [];
+      for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) body.push(cells(lines[i]));
+      nodes.push(el("div", { cls: "table-wrap" }, el("table", {},
+        el("thead", {}, el("tr", {}, ...head.map((c) => el("th", {}, ...inline(c))))),
+        el("tbody", {}, ...body.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, ...inline(c)))))))));
+      continue;
+    }
+    const item = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
+    if (item.test(line)) {
+      const ordered = /^\s*\d+\./.test(line);
+      const items = [];
+      for (; i < lines.length && item.test(lines[i]); i++) {
+        const m = lines[i].match(item);
+        items.push(el("li", { cls: m[1].length ? "nested" : "" }, ...inline(m[3])));
+      }
+      nodes.push(el(ordered ? "ol" : "ul", {}, ...items));
+      continue;
+    }
+    if (line.startsWith(">")) {
+      const quote = [];
+      for (; i < lines.length && lines[i].startsWith(">"); i++) quote.push(lines[i].replace(/^>\s?/, ""));
+      nodes.push(el("blockquote", {}, ...inline(quote.join(" "))));
+      continue;
+    }
+    const para = [];
+    for (; i < lines.length && lines[i].trim() && !/^(#|\||>|```|\s*([-*]|\d+\.)\s)/.test(lines[i]); i++) {
+      para.push(lines[i].trim());
+    }
+    if (!para.length) { para.push(line.trim()); i++; }
+    nodes.push(el("p", {}, ...inline(para.join(" "))));
+  }
+  return nodes;
+}
+
+// The agent's structured reason: goal, the steps it builds on, what it expects. Text only.
+function explainBits(e) {
+  if (!e) return [];
+  const bits = [];
+  if (e.objective) bits.push(`goal ${e.objective}`);
+  if (e.based_on && e.based_on.length) bits.push(`builds on step ${e.based_on.join(", ")}`);
+  if (e.expect) bits.push(`expects: ${e.expect}`);
+  return bits.length ? [el("div", { cls: "muted small" }, bits.join(" · "))] : [];
 }
 
 function renderResults(view) {
@@ -246,12 +336,21 @@ const VERDICT = {
   "no network trace": ["no network trace", "muted"],
 };
 
+let renderedReport = null;
+
 function renderReport(view) {
   const rep = view.report;
   $("report-card").hidden = !rep;
   if (!rep) return;
   $("report-meta").textContent = rep.window ? `${rep.path} · telemetry ${rep.window[0]} → ${rep.window[1]}` : rep.path;
   const run = rep.run || null;
+  $("full-report-box").hidden = !rep.markdown;
+  $("full-report-path").textContent = rep.path || "out/report.md";
+  if (rep.markdown && rep.markdown !== renderedReport) {
+    renderedReport = rep.markdown;
+    $("full-report").replaceChildren(...renderMarkdown(rep.markdown),
+      ...(rep.markdown_cut ? [el("p", { cls: "muted" }, "(cut short: open the file for the rest)")] : []));
+  }
   $("report-planner").textContent = run ? `Planner: ${run.label}` : "";
   const sum = (run && run.summary) || null;
   $("summary-box").hidden = !(sum && sum.lines && sum.lines.length);
@@ -338,10 +437,12 @@ $("start-btn").addEventListener("click", () => {
     `Start a run against ${(cfg.scope || []).join(", ")}?\n\n` +
     `Excluded: ${(cfg.exclude || []).join(", ") || "nothing"}\n` +
     `Planner: ${cfg.planner === "llm" ? `local LLM agent ${cfg.llm_model || ""}` : "scripted (no AI, test configuration)"}\n` +
+    `Pace: ${$("pace-select").value || cfg.pace || "normal"}\n` +
     `Authorized by: ${cfg.authorization ? cfg.authorization.by : "?"}`);
   if (!ok) return;
   const raw = $("seed-input").value.trim();
-  act("/api/start", { seed: raw === "" ? null : Number(raw) },
+  const pace = $("pace-select").value || null;
+  act("/api/start", { seed: raw === "" ? null : Number(raw), pace },
     cfg.planner === "llm" ? "Run started; the local model chooses every step (on a CPU each "
       + "step takes a while)." : "Run started.");
 });

@@ -16,6 +16,7 @@ reassess them for yours.
 | R8 | **The AI model makes poor choices**: misses findings or wastes steps. It cannot widen what is possible, and it writes no facts into the report: its summary sentences are dropped when they name anything not in the findings. | Medium | Low | Cage; step and time limits; scripted fallback; grounded summary | Compare the model with the scripted test scenario in the practice lab (`pta eval-agent`) before relying on it | Operator |
 | R9 | **Project maturity**: one maintainer, no independent audit yet, Splunk and Elastic paths tested only by unit tests and Sentinel only in its local emulator. | Present | Medium | Tests, CI, this documentation | Independent code review or penetration test; a second reviewer with branch protection; pilot in a test segment first | CISO |
 | R10 | **Detections differ in your SIEM** from the lab (other parsers, fields, thresholds). | Medium | Low | Rules run against real lab telemetry; thresholds as `let` at the top | Run each query in your own workspace before enabling it | SOC lead |
+| R11 | **The chain numbers are incomplete or skewed**: the logged, ingested and alerted delays come from what your SIEM export carries, and a table that stores no ingestion time or a clock that is off shifts them. The practice lab does not measure ingestion at all. | Medium | Low | Numbers reported as measured, never judged; missing columns shown as missing | Check the source clocks (NTP) and that the export holds the time columns before drawing conclusions | SOC lead |
 
 ## Suggested acceptance path
 

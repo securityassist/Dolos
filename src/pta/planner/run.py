@@ -108,6 +108,7 @@ def run_scenario(
     def left() -> float:
         return max(0.0, max_duration_s - (clock() - start - paused))
 
+    executor.time_left = left
     try:
         while True:
             _flush_events(executor, planner)
@@ -138,7 +139,7 @@ def run_scenario(
                     summary.stopped = f"step limit ({len(summary.steps)})"
                 break
             outcome = executor.execute(proposal.action, proposal.params, note=proposal.note,
-                                       thought=proposal.thought)
+                                       thought=proposal.thought, explain=proposal.explain)
             found = planner.observe(proposal, outcome)
             if outcome.fragile_hosts:   # the cage already refuses them; stop planning for them
                 planner.skip_hosts(outcome.fragile_hosts)
@@ -175,6 +176,8 @@ def _flush_events(executor: CageExecutor, planner: SubnetReconPlanner) -> None:
     """An LLM agent's turns that did not become a step go to the audit log too."""
     for event in getattr(planner, "drain_events", list)():
         executor.audit.record("agent_event", **event)
+    for item in getattr(planner, "drain_learned", list)():
+        executor.audit.record("step_learned", **item)
 
 
 def _finished(summary: RunSummary) -> bool:

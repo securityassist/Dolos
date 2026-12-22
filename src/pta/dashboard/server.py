@@ -63,6 +63,9 @@ def _loopback_port(netloc: str) -> int | None:
     return int(port)
 
 
+REPORT_MAX_CHARS = 1_000_000   # the full report shown in the page, at most
+
+
 class TokenFile:
     """The token of the always-on dashboard, in a file only its owner can read. The server reads
     it on every request, so a new link works at once and the old one stops at once."""
@@ -118,6 +121,7 @@ class Dashboard:
             "exclude": cfg.exclude,
             "approve_followups": cfg.approve_followups,
             "planner": cfg.planner,
+            "pace": cfg.pace,
             "llm_model": cfg.llm.model,
             "max_duration_s": cfg.max_duration_s,
             "seed": cfg.seed,
@@ -162,6 +166,13 @@ class Dashboard:
             if written < run_start.timestamp():
                 return None
         data["path"] = str(path.with_suffix(".md"))
+        # The whole report, as text: the page renders it without HTML (no innerHTML).
+        try:
+            text = path.with_suffix(".md").read_text(encoding="utf-8")
+        except (FileNotFoundError, UnicodeDecodeError):
+            text = ""
+        data["markdown"] = text[:REPORT_MAX_CHARS]
+        data["markdown_cut"] = len(text) > REPORT_MAX_CHARS
         return data
 
     # --- act ----------------------------------------------------------------------
@@ -175,10 +186,15 @@ class Dashboard:
         planner = body.get("planner")
         if planner not in (None, "llm"):
             raise control.ControlError("the dashboard only starts the local LLM agent")
+        pace = body.get("pace")
+        if pace in ("", None):
+            pace = None
+        elif not isinstance(pace, str):
+            raise control.ControlError("pace must be fast, normal, slow or crawl")
         with self._lock:
             pid, _ = control.start_checked(self.config, self.run_dir,
                                            seed=None if seed in (None, "") else seed,
-                                           planner=planner)
+                                           planner=planner, pace=pace)
         return {"started": pid}
 
     def approve(self, body: dict[str, Any]) -> dict[str, Any]:

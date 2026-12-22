@@ -55,6 +55,13 @@ def bundled_path(category: Literal["wordlists", "users"], name: str) -> str:
 
 Port = Annotated[int, Field(ge=1, le=65535)]
 Timing = Literal[2, 3, 4]  # nmap -T2..-T4; -T5 ("insane") is deliberately excluded
+# nmap --scan-delay in seconds. Set by the run's pace through the cage's policy, never by the
+# planner: the cage overwrites whatever a proposal says.
+ScanDelay = Literal[0, 120]
+
+
+def _delay(seconds: int) -> list[str]:
+    return ["--scan-delay", f"{seconds}s"] if seconds else []
 
 # NSE scripts restricted to the "safe"/"discovery" categories, by explicit name only.
 SAFE_NSE_SCRIPTS = Literal[
@@ -173,6 +180,7 @@ class PingSweep(_Params):
     # segments in between. The cage refuses it unless the configuration turns it on.
     traceroute: bool = False
     timing: Timing = 3
+    scan_delay: ScanDelay = 0
 
     @field_validator("network")
     @classmethod
@@ -204,9 +212,10 @@ def build_ping_sweep(p: PingSweep) -> list[list[str]]:
         probes = ["-PE", "-PS" + ",".join(map(str, TCP_DISCOVERY_PORTS)), "-PA80"]
     trace = ["--traceroute"] if p.traceroute else []
     if p.probes == "arp":
-        return [["nmap", "-sn", "-PR", f"-T{p.timing}", *trace, *skip, "-oX", "-", p.network]]
-    return [["nmap", "-sn", "--send-ip", f"-T{p.timing}", *probes, *trace, *skip, "-oX", "-",
-             p.network]]
+        return [["nmap", "-sn", "-PR", f"-T{p.timing}", *_delay(p.scan_delay), *trace, *skip,
+                 "-oX", "-", p.network]]
+    return [["nmap", "-sn", "--send-ip", f"-T{p.timing}", *_delay(p.scan_delay), *probes,
+             *trace, *skip, "-oX", "-", p.network]]
 
 
 # --- port_scan ----------------------------------------------------------------------
@@ -224,6 +233,7 @@ class PortScan(_Params):
     ports: Annotated[list[Port], Field(min_length=1, max_length=1024)] | None = None
     top_ports: Annotated[int, Field(ge=1, le=1000)] | None = None
     timing: Timing = 3
+    scan_delay: ScanDelay = 0
 
     @field_validator("target")
     @classmethod
@@ -250,7 +260,8 @@ class PortScan(_Params):
 def build_port_scan(p: PortScan) -> list[list[str]]:
     flag = "-sT" if p.technique == "connect" else "-sS"
     selector = ["-p", _port_list(p.ports)] if p.ports else ["--top-ports", str(p.top_ports or 100)]
-    return [["nmap", flag, "-Pn", f"-T{p.timing}", *selector, "-oX", "-", *p.scope_targets()]]
+    return [["nmap", flag, "-Pn", f"-T{p.timing}", *_delay(p.scan_delay), *selector, "-oX", "-",
+             *p.scope_targets()]]
 
 
 # --- service_detect -----------------------------------------------------------------
@@ -463,6 +474,7 @@ class UdpScan(_HostParams):
     ports: Annotated[list[Port], Field(min_length=1, max_length=100)] | None = None
     top_ports: Annotated[int, Field(ge=1, le=100)] | None = None
     timing: Timing = 4
+    scan_delay: ScanDelay = 0
 
     @model_validator(mode="after")
     def _one_port_selector(self) -> UdpScan:
@@ -473,7 +485,8 @@ class UdpScan(_HostParams):
 
 def build_udp_scan(p: UdpScan) -> list[list[str]]:
     selector = ["-p", _port_list(p.ports)] if p.ports else ["--top-ports", str(p.top_ports or 20)]
-    return [["nmap", "-sU", "-Pn", f"-T{p.timing}", *selector, "-oX", "-", p.target]]
+    return [["nmap", "-sU", "-Pn", f"-T{p.timing}", *_delay(p.scan_delay), *selector, "-oX", "-",
+             p.target]]
 
 
 class SnmpQuery(_HostParams):

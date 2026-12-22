@@ -122,7 +122,7 @@ def start(config: str, run_dir: RunDir, run_args: list[str]) -> int:
 
 def start_checked(
     config: str, run_dir: RunDir, *, seed: int | None = None, speed: float = 1.0,
-    report: str | None = None, planner: str | None = None,
+    report: str | None = None, planner: str | None = None, pace: str | None = None,
 ) -> tuple[int, Any]:
     """Validate the config, then start. Shared by `dolos start` and the dashboard."""
     from pta.config import load_config
@@ -152,6 +152,15 @@ def start_checked(
         if planner not in {"scripted", "llm"}:
             raise ControlError("planner must be scripted or llm")
         run_args += ["--planner", planner]
+    if pace:
+        from pta.cage.policy import PACES
+        if pace not in PACES:
+            raise ControlError(f"pace must be one of {', '.join(PACES)}")
+        try:   # the config's max_duration_s must fit the pace
+            type(cfg).model_validate({**cfg.model_dump(), "pace": pace})
+        except ValueError as exc:
+            raise ControlError(f"pace {pace}: {exc}") from exc
+        run_args += ["--pace", pace]
     return start(config, run_dir, run_args), cfg
 
 

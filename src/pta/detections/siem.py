@@ -27,6 +27,10 @@ from pathlib import Path
 from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
+from pta.detections.chain import StepChain, is_telemetry, load_telemetry
+from pta.detections.chain import chain as chain_of
+from pta.detections.chain import markdown as chain_markdown
+from pta.detections.chain import to_json as chain_json
 from pta.detections.rules import Rule
 from pta.detections.sources import DECEPTION, product_techniques
 
@@ -72,10 +76,11 @@ def _kql_time(ts: datetime) -> str:
 @dataclass
 class Step:
     n: int
-    ts: str
+    ts: str                 # when the step ended (the audit record's time)
     action: str
     target: str
     techniques: list[str]
+    took_s: float = 0.0     # how long its commands ran: its start is ts minus this
 
 
 @dataclass
@@ -113,8 +118,10 @@ def load_run(audit_path: str | Path, run_id: str | None = None) -> Run:
         params = r.get("params") if isinstance(r.get("params"), dict) else {}
         target = ", ".join(r.get("targets") or []) or params.get("target") \
             or params.get("network") or ""
+        took = sum(float(i.get("duration_s") or 0) for i in r.get("invocations") or [])
         steps.append(Step(n=len(steps) + 1, ts=r["ts"], action=str(r.get("action")),
-                          target=str(target), techniques=list(r.get("mitre") or [])))
+                          target=str(target), techniques=list(r.get("mitre") or []),
+                          took_s=round(took, 3)))
     end = mine[-1]["ts"] if mine else start["ts"]
     return Run(run_id=str(start.get("run_id")), start=start["ts"], end=end,
                source_ips=list(start.get("source_ips") or []),
@@ -156,10 +163,18 @@ pta compare <file.csv> --run-id {run.run_id}```
 search index=notable earliest={lo} latest={hi}
     (src IN ({ip_list}) OR src_ip IN ({ip_list}) OR dest IN ({ip_list})
      OR dest_ip IN ({ip_list}) OR orig_src IN ({ip_list}))
-| eval techniques=mvjoin('annotations.mitre_attack', ",")
-| table _time, info_min_time, info_max_time, search_name, rule_name, severity, urgency,
+| eval techniques=mvjoin('annotations.mitre_attack', ","), Kind="alert"
+| table Kind, _time, info_min_time, info_max_time, search_name, rule_name, severity, urgency,
     techniques, src, dest, event_id
-| sort _time
+| append [search index=* earliest={lo} latest={hi}
+    (src IN ({ip_list}) OR src_ip IN ({ip_list}) OR dest IN ({ip_list})
+     OR dest_ip IN ({ip_list})) NOT index=notable
+  | eval delay=_indextime-_time, Table=index.":".sourcetype
+  | bin _time span=1m
+  | stats min(_time) as FirstGeneratedUtc, min(_indextime) as FirstIngestedUtc,
+      max(delay) as MaxIngestDelaySec, count as Rows by Table, _time
+  | eval Kind="telemetry"]
+| sort Kind, _time
 """
 
 
@@ -168,8 +183,9 @@ def _elastic_query(run: Run, ips: list[str], start: datetime, end: datetime) -> 
     hi = _kql_time(end + ALERT_DELAY)
     ip_list = ", ".join(f'TO_IP("{ip}")' for ip in ips)
     return f"""// Dolos run {run.run_id}: Elastic Security alerts that name the Dolos host.
-// Run in Kibana > Discover (ES|QL), Share > CSV, then:
-//   pta compare <file.csv> --run-id {run.run_id}
+// Run in Kibana > Discover (ES|QL), Share > CSV. For the chain (logged, ingested), also run
+// the second query at the bottom and export it, then give both files:
+//   pta compare <alerts.csv> <telemetry.csv> --run-id {run.run_id}
 FROM .alerts-security.alerts-*
 | WHERE @timestamp >= TO_DATETIME("{lo}") AND @timestamp <= TO_DATETIME("{hi}")
 | WHERE source.ip IN ({ip_list}) OR destination.ip IN ({ip_list})
@@ -177,13 +193,35 @@ FROM .alerts-security.alerts-*
     kibana.alert.severity, kibana.alert.rule.threat.technique.id,
     kibana.alert.rule.threat.technique.subtechnique.id, kibana.alert.uuid
 | SORT @timestamp
+
+// The chain, as a second query: per data set and minute, when rows that name the Dolos
+// host were logged (@timestamp) and ingested (event.ingested).
+// FROM logs-*
+// | WHERE @timestamp >= TO_DATETIME("{lo}") AND @timestamp <= TO_DATETIME("{hi}")
+// | WHERE source.ip IN ({ip_list}) OR destination.ip IN ({ip_list})
+// | EVAL delay = DATE_DIFF("seconds", @timestamp, event.ingested)
+// | STATS FirstGeneratedUtc = MIN(@timestamp), FirstIngestedUtc = MIN(event.ingested),
+//     MaxIngestDelaySec = MAX(delay), Rows = COUNT(*)
+//     BY Table = data_stream.dataset, TelemetryMinuteUtc = BUCKET(@timestamp, 1 minute)
+// | EVAL Kind = "telemetry"
 """
+
+
+# Raw Sentinel tables that can carry the Dolos host's address, and the columns it can be in.
+# ingestion_time() needs the raw table: the ASIM parsers project it away.
+TELEMETRY_TABLES = ("DeviceNetworkEvents", "SecurityEvent", "WindowsEvent", "Syslog",
+                    "CommonSecurityLog", "W3CIISLog", "ASimNetworkSessionLogs",
+                    "ASimDnsActivityLogs", "ASimWebSessionLogs", "ASimAuthenticationEventLogs")
+IP_COLUMNS = ("SrcIpAddr", "DstIpAddr", "RemoteIP", "LocalIP", "IpAddress", "SourceIP",
+              "DestinationIP", "cIP", "SyslogMessage")
 
 
 def _sentinel_query(run: Run, ips: list[str], start: datetime, end: datetime) -> str:
     delay = f"{int(ALERT_DELAY.total_seconds() // 3600)}h"
     ip_list = ", ".join(json.dumps(ip) for ip in ips)
-    return f"""// Dolos run {run.run_id}: alerts that name the Dolos host, from any rule or product.
+    ip_cols = ", ".join(f'tostring(column_ifexists("{c}", ""))' for c in IP_COLUMNS)
+    return f"""// Dolos run {run.run_id}: alerts that name the Dolos host, from any rule or product,
+// and per table and minute when its rows were logged and ingested (the chain).
 // Run in Microsoft Sentinel > Logs, then Export > CSV (all columns) and give the file to:
 //   pta compare <file.csv> --run-id {run.run_id}
 let DolosIps = dynamic([{ip_list}]);
@@ -191,22 +229,36 @@ let RunStart = datetime({_kql_time(start)});
 let RunEnd = datetime({_kql_time(end)});
 let Incidents = SecurityIncident
     | where TimeGenerated >= RunStart
-    | summarize arg_max(TimeGenerated, IncidentNumber, Title, Status, AlertIds) by IncidentName
+    | summarize arg_max(TimeGenerated, IncidentNumber, Title, Status, AlertIds, CreatedTime)
+        by IncidentName
     | mv-expand AlertId = AlertIds to typeof(string)
-    | project AlertId, IncidentNumber, IncidentTitle = Title, IncidentStatus = Status;
+    | project AlertId, IncidentNumber, IncidentTitle = Title, IncidentStatus = Status,
+        IncidentCreatedUtc = tostring(CreatedTime);
 let Alerts = SecurityAlert
     | where TimeGenerated between ((RunStart - 15m) .. (RunEnd + {delay}))
     | where StartTime <= RunEnd + 15m and EndTime >= RunStart - 15m
     | where Entities has_any (DolosIps) or ExtendedProperties has_any (DolosIps)
         or CompromisedEntity has_any (DolosIps)
-    | summarize arg_max(TimeGenerated, *) by SystemAlertId;
-Alerts
-| join kind=leftouter Incidents on $left.SystemAlertId == $right.AlertId
-| project AlertStartUtc = tostring(StartTime), AlertEndUtc = tostring(EndTime),
-    AlertName, AlertSeverity, ProductName, ProviderName, Tactics,
-    Techniques = tostring(Techniques), IncidentNumber, IncidentTitle, IncidentStatus,
-    SystemAlertId
-| order by AlertStartUtc asc
+    | summarize arg_max(TimeGenerated, *) by SystemAlertId
+    | join kind=leftouter Incidents on $left.SystemAlertId == $right.AlertId
+    | project Kind = "alert", AlertStartUtc = tostring(StartTime),
+        AlertEndUtc = tostring(EndTime), AlertCreatedUtc = tostring(TimeGenerated),
+        AlertName, AlertSeverity, ProductName, ProviderName, Tactics,
+        Techniques = tostring(Techniques), IncidentNumber, IncidentTitle, IncidentStatus,
+        IncidentCreatedUtc, SystemAlertId;
+let Telemetry = union isfuzzy=true withsource=Table {", ".join(TELEMETRY_TABLES)}
+    | where TimeGenerated between ((RunStart - 15m) .. (RunEnd + 1h))
+    | extend Ingested = ingestion_time()
+    | extend Ips = strcat_array(pack_array({ip_cols}), " ")
+    | where Ips has_any (DolosIps)
+    | summarize FirstGenerated = min(TimeGenerated), FirstIngested = min(Ingested),
+        MaxDelay = max(Ingested - TimeGenerated), Rows = count()
+        by Table, Minute = bin(TimeGenerated, 1m)
+    | project Kind = "telemetry", Table, TelemetryMinuteUtc = tostring(Minute),
+        FirstGeneratedUtc = tostring(FirstGenerated), FirstIngestedUtc = tostring(FirstIngested),
+        MaxIngestDelaySec = tolong(MaxDelay / 1s), Rows;
+union Alerts, Telemetry
+| order by Kind asc, AlertStartUtc asc, TelemetryMinuteUtc asc
 """
 
 
@@ -220,6 +272,7 @@ class Alert:
     techniques: list[str] = field(default_factory=list)
     incident: str = ""
     dolos_rule: str = ""          # key of the Dolos rule this alert came from, if any
+    created: str = ""             # when the SIEM created the alert, if the export says
 
 
 _TECHNIQUE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
@@ -240,6 +293,7 @@ COLUMNS: dict[str, tuple[str, ...]] = {
     "severity": ("AlertSeverity", "severity", "urgency", "kibana.alert.severity", "level"),
     "product": ("ProductName", "ProviderName", "product", "source", "vendor"),
     "incident": ("IncidentNumber", "incident", "case_id"),
+    "created": ("AlertCreatedUtc", "TimeGenerated", "_time", "@timestamp"),
 }
 
 
@@ -294,20 +348,32 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
-def load_alerts(path: str | Path, rules: list[Rule] | None = None,
+def load_rows(paths: str | Path | list[str | Path]) -> list[dict[str, Any]]:
+    """Every row of one or more exports (an alert export and a telemetry export, say)."""
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    rows: list[dict[str, Any]] = []
+    for p in paths:
+        rows += _rows(Path(p))
+    return rows
+
+
+def load_alerts(path: str | Path | list[str | Path], rules: list[Rule] | None = None,
                 mapping: dict[str, str] | None = None) -> list[Alert]:
     """Alerts from a SIEM export of the `siem-query` result, or of any alert search with a
     time and a name per row: CSV, JSON, newline-delimited JSON, or the result shapes of the
     Azure Logs API, ES|QL and Elasticsearch. `mapping` names columns the defaults miss,
     e.g. {"start": "EventTime", "name": "Offense"}."""
-    p = Path(path)
+    p = Path(path[0] if isinstance(path, list) else path)
     mapping = mapping or {}
     unknown = set(mapping) - set(COLUMNS)
     if unknown:
         raise SiemError(f"unknown column role(s) {sorted(unknown)}; roles: {', '.join(COLUMNS)}")
     by_name = {r.name: r for r in rules or []}
     alerts = []
-    for row in _rows(p):
+    for row in load_rows(path):
+        if is_telemetry(row):   # the chain's rows, not alerts
+            continue
         start = _pick(row, "start", mapping)
         if start in (None, ""):
             raise SiemError(
@@ -329,12 +395,18 @@ def load_alerts(path: str | Path, rules: list[Rule] | None = None,
         end_raw = _pick(row, "end", mapping)
         finish = _parse_ts(_text(end_raw)) if end_raw not in (None, "") else begin
         incident = _text(_pick(row, "incident", mapping))
+        created_raw = _pick(row, "created", mapping)
+        try:
+            created = _parse_ts(_text(created_raw)).isoformat() \
+                if created_raw not in (None, "") else ""
+        except SiemError:
+            created = ""
         alerts.append(Alert(
             name=name, start=begin.isoformat(), end=max(begin, finish).isoformat(),
             severity=_text(_pick(row, "severity", mapping)),
             product=_text(_pick(row, "product", mapping)),
             techniques=techniques, incident=incident if incident not in {"0", "None"} else "",
-            dolos_rule=rule.key if rule else ""))
+            dolos_rule=rule.key if rule else "", created=created))
     return alerts
 
 
@@ -379,6 +451,7 @@ class Comparison:
     steps: list[StepMatch]
     techniques: list[TechniqueMatch]
     unmatched: list[Alert]          # alerts on the Dolos host that fit no step
+    chain: list[StepChain] = field(default_factory=list)   # logged, ingested, alerted
 
     @property
     def missed(self) -> list[str]:
@@ -393,6 +466,7 @@ class Comparison:
                       for s in self.steps],
             "unmatched_alerts": [asdict(a) for a in self.unmatched],
             "missed": self.missed,
+            "chain": chain_json(self.chain),
         }, indent=2)
 
 
@@ -401,12 +475,14 @@ def _overlaps(step: Step, alert: Alert) -> bool:
     return _parse_ts(alert.start) - MATCH_SLACK <= ts <= _parse_ts(alert.end) + MATCH_SLACK
 
 
-def compare(run: Run, alerts: list[Alert]) -> Comparison:
+def compare(run: Run, alerts: list[Alert],
+            telemetry_rows: list[dict[str, Any]] | None = None) -> Comparison:
     """Tie each alert to the steps it is about: same technique (or its parent/child) and a
     time window that covers the step. An alert without techniques ties to nothing, so it is
     listed separately instead of quietly counting as a detection."""
     used: set[int] = set()
     matches = []
+    tied: dict[int, list[Alert]] = {}
     techniques: dict[str, TechniqueMatch] = {}
     for step in run.steps:
         names: set[str] = set()
@@ -421,6 +497,8 @@ def compare(run: Run, alerts: list[Alert]) -> Comparison:
                 if any(_related(t, a) for a in alert.techniques) and _overlaps(step, alert):
                     names.add(alert.name)
                     used.add(i)
+                    if alert not in tied.setdefault(step.n, []):
+                        tied[step.n].append(alert)
                     label = (f"{alert.name} ({alert.product})"
                              if "Defender" in alert.product else alert.name)
                     if label not in tm.alerts:
@@ -428,9 +506,11 @@ def compare(run: Run, alerts: list[Alert]) -> Comparison:
         matches.append(StepMatch(step=step, alerts=sorted(names)))
     for tm in techniques.values():
         tm.alerts.sort()
+    telemetry = load_telemetry(telemetry_rows or [], _parse_ts)
     return Comparison(run=run, alerts=alerts, steps=matches,
                       techniques=[techniques[k] for k in sorted(techniques)],
-                      unmatched=[a for i, a in enumerate(alerts) if i not in used])
+                      unmatched=[a for i, a in enumerate(alerts) if i not in used],
+                      chain=chain_of(run.steps, tied, telemetry, _parse_ts))
 
 
 def add_advice(c: Comparison, rules: list[Rule],
@@ -485,6 +565,7 @@ def to_markdown(c: Comparison) -> str:
                   "| Technique | Executed by | What to do |", "|---|---|---|",
                   *[f"| {t.technique} | {', '.join(t.actions)} | {_cell(t.todo, 300) or '-'} |"
                     for t in missed], ""]
+    lines += chain_markdown(c.chain)
     lines += [
         "## Per technique", "",
         "| Technique | Executed by | Steps | Alerts | Verdict |", "|---|---|---|---|---|",

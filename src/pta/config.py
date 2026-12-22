@@ -14,7 +14,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from pta.cage.policy import WEEKDAYS, Policy, Window
+from pta.cage.policy import PACES, WEEKDAYS, Policy, Window
 from pta.cage.scope import Scope, parse_exclusion
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -147,7 +147,11 @@ class RunConfig(BaseModel):
     planner: Literal["scripted", "llm"] = "llm"
     llm: LlmSettings = Field(default_factory=LlmSettings)
     seed: int | None = None
-    max_duration_s: int = Field(default=600, ge=10, le=3600)
+    # How fast the run moves: fast, normal, slow, or crawl (low and slow, hours). The cage
+    # enforces the nmap timing, the delay between probes and the ports per scan that go with
+    # it; slow and crawl may run up to 12 hours, inside the scan window.
+    pace: Literal["fast", "normal", "slow", "crawl"] = "normal"
+    max_duration_s: int = Field(default=600, ge=10, le=12 * 3600)
     # How long a run waits for `dolos approve` after the scan results. The wait does not
     # count as max_duration_s; the scan window and the authorization still hold.
     approval_wait_s: int = Field(default=8 * 3600, ge=60, le=7 * 86400)
@@ -184,6 +188,15 @@ class RunConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _duration_fits_pace(self) -> RunConfig:
+        most = PACES[self.pace].max_duration_s
+        if self.max_duration_s > most:
+            raise ValueError(f"max_duration_s {self.max_duration_s} is longer than pace "
+                             f"{self.pace} allows ({most}); use pace slow or crawl for longer "
+                             "runs")
+        return self
+
+    @model_validator(mode="after")
     def _production_rules(self) -> RunConfig:
         if self.environment != "production":
             return self
@@ -207,14 +220,18 @@ class RunConfig(BaseModel):
         return Scope(self.scope, self.exclude)
 
     def build_policy(self) -> Policy:
+        pace = PACES[self.pace]
+        paced = {"pace": self.pace, "scan_delay_s": pace.scan_delay_s,
+                 "max_top_ports": pace.max_top_ports,
+                 "action_timeout_s": pace.action_timeout_s}
         if self.environment == "lab":
-            return Policy(environment="lab", max_timing=4,
+            return Policy(environment="lab", max_timing=min(4, pace.max_timing), **paced,
                           window=self.window.build() if self.window else None,
                           traceroute=self.segments.traceroute,
                           passive=self.segments.passive, ipv6=self.segments.ipv6,
                           interface=self.segments.interface)
         auth = self.authorization
-        return Policy(environment="production", max_timing=3,
+        return Policy(environment="production", max_timing=min(3, pace.max_timing), **paced,
                       valid_from=auth.date if auth else None,
                       valid_until=auth.valid_until if auth else None,
                       window=self.window.build() if self.window else None,

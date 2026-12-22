@@ -21,6 +21,7 @@ tactics:
 relevantTechniques:
   - T1590.002
 query: |
+  let MinNames = 8;
   let KnownResolvers = dynamic([]);
   _Im_Dns()
   | where DnsQueryTypeName == "PTR"
@@ -28,7 +29,7 @@ query: |
   | summarize Names = dcount(DnsQuery), Sample = make_set(DnsQuery, 10),
       FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
       by SrcIpAddr, DstIpAddr, bin(TimeGenerated, 5m)
-  | where Names >= 8
+  | where Names >= MinNames
 entityMappings:
   - entityType: IP
     fieldMappings:

@@ -12,7 +12,10 @@ from pathlib import Path
 from pta import __version__
 from pta.cage import REGISTRY, AuditLog, CageExecutor, registry_fingerprint, verify_chain
 from pta.cage.executor import ProcResult, interruptible_runner, subprocess_runner
+from pta.cage.policy import PACES
 from pta.config import RunConfig, load_config
+
+PACE_NAMES = tuple(PACES)
 
 KUSTO_URL = os.environ.get("PTA_KUSTO_URL", "http://127.0.0.1:8080")
 OLLAMA_URL = os.environ.get("PTA_OLLAMA_URL", "http://127.0.0.1:11434")
@@ -193,6 +196,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         add_advice,
         compare,
         load_alerts,
+        load_rows,
         load_run,
         to_markdown,
     )
@@ -205,10 +209,11 @@ def cmd_compare(args: argparse.Namespace) -> int:
     try:
         run = load_run(args.audit, args.run_id)
         alerts = load_alerts(args.alerts, load_rules(args.detections), mapping)
+        rows = load_rows(args.alerts)
     except (SiemError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    result = compare(run, alerts)
+    result = compare(run, alerts, rows)
     # The field run's own report, if it is this run's: what Dolos's sensor recorded.
     visibility = None
     report_json = Path(args.out) / "report.json"
@@ -309,6 +314,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     if args.planner:   # chosen at start (CLI or dashboard) instead of in the config
         cfg = cfg.model_copy(update={"planner": args.planner})
+    if getattr(args, "pace", None):   # chosen at start instead of in the config
+        cfg = RunConfig.model_validate({**cfg.model_dump(), "pace": args.pace})
     # A fixed seed replays a run exactly; without one, pick a seed and report it.
     seed = args.seed if args.seed is not None else cfg.seed
     if seed is None:
@@ -365,7 +372,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         if run_dir:
             recent.append({"n": step.n, "t": round(step.t, 1), "phase": step.phase,
                            "action": p.action, "host": p.host, "note": p.note,
-                           "thought": p.thought, "allowed": step.allowed,
+                           "thought": p.thought, "explain": p.explain,
+                           "allowed": step.allowed,
                            "reason": step.reason})
             del recent[:-25]
             run_dir.update_state(phase=planner.phase, step_count=step.n, steps=recent,
@@ -395,7 +403,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(f"scenario {planner.name}, seed {seed}, scope {cfg.scope}"
           + (f", excluding {cfg.exclude}" if cfg.exclude else ""), flush=True)
     summary = run_scenario(
-        executor, planner, Pacer(rng, args.speed), seed=seed,
+        executor, planner, Pacer(rng, args.speed * PACES[cfg.pace].speed), seed=seed,
         max_duration_s=cfg.max_duration_s, approval_wait_s=cfg.approval_wait_s,
         max_steps=args.max_steps, on_step=show,
         on_results=on_results, gate=gate, meta=meta, attack_paths=cfg.attack_paths,
@@ -455,7 +463,8 @@ def cmd_start(args: argparse.Namespace) -> int:
 
     try:
         pid, cfg = start_checked(args.config, RunDir(args.run_dir), seed=args.seed,
-                                 speed=args.speed, report=args.report, planner=args.planner)
+                                 speed=args.speed, report=args.report, planner=args.planner,
+                                 pace=args.pace)
     except ControlError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -574,7 +583,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("config")
     p.add_argument("--scenario", default="subnet_recon", choices=["subnet_recon"])
     p.add_argument("--seed", type=int, help="replay a run (default: the config's seed)")
-    p.add_argument("--speed", type=float, default=1.0, help="divide agent pauses by this")
+    p.add_argument("--pace", choices=list(PACE_NAMES),
+                   help="fast, normal, slow or crawl (low and slow); default: the config's")
+    # Fine-tuning on top of the pace, for tests and the lab. Hidden.
+    p.add_argument("--speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--max-steps", type=int, default=60)
     p.add_argument("--dry-run", action="store_true", help="print argv instead of running")
     p.add_argument("--run-dir", help="keep state for `status`/`approve`/`stop` here")
@@ -611,6 +623,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="list devices that answer an IPv6 multicast ping (segments.ipv6)")
     p.add_argument("--traceroute", action="store_true",
                    help="also trace the route to the hosts found (segments.traceroute)")
+    p.add_argument("--pace", choices=list(PACE_NAMES),
+                   help="fast, normal, slow or crawl (default normal)")
     p.add_argument("--max-duration", type=int,
                    help="seconds (default 1800; 3600 with a model larger than the 3B)")
     p.add_argument("--llm-model",
@@ -634,7 +648,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("start", help="start a run in the background")
     p.add_argument("config", nargs="?", default="config/scope.yaml")
     p.add_argument("--seed", type=int)
-    p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--pace", choices=list(PACE_NAMES),
+                   help="fast, normal, slow or crawl (low and slow); default: the config's")
+    p.add_argument("--speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--report", choices=["none", "lab", "field"],
                    help="report source set (default: field if the config's sink is kusto)")
     # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.
@@ -718,10 +734,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("compare",
                        help="compare a SIEM export of that query with what the run did")
-    p.add_argument("alerts", help="CSV or JSON export of the `siem-query` result")
+    p.add_argument("alerts", nargs="+",
+                   help="CSV or JSON export(s) of the `siem-query` result: alerts, and the "
+                        "chain's telemetry rows (in the same file or a second one)")
     p.add_argument("--map", nargs="+", metavar="ROLE=COLUMN",
                    help="name columns the defaults miss: start, end, name, techniques, "
-                        "severity, product, incident (e.g. start=EventTime name=Offense)")
+                        "severity, product, incident, created (e.g. start=EventTime "
+                        "name=Offense)")
     p.add_argument("--audit", default="out/audit.jsonl", help="audit log of the run")
     p.add_argument("--run-id", help="which run (default: the last one)")
     p.add_argument("--detections", default="detections",

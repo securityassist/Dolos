@@ -61,16 +61,20 @@ how, and what remains your organization's responsibility.
     - [The `subnet_recon` scenario](#the-subnet_recon-scenario)
     - [Windows and Active Directory](#windows-and-active-directory)
     - [Beyond Windows: mail, files, WordPress, SNMP and DNS](#beyond-windows-mail-files-wordpress-snmp-and-dns)
+    - [Pace: fast to low-and-slow](#pace-fast-to-low-and-slow)
 6. [The report](#the-report)
     - [Network segments](#network-segments)
     - [Close these routes](#close-these-routes)
     - [Where your detection falls short](#where-your-detection-falls-short)
+    - [At what pace your rules go blind](#at-what-pace-your-rules-go-blind)
+    - [Why the agent took each step](#why-the-agent-took-each-step)
 7. [Detections](#detections)
     - [How the rules read your logs (ASIM)](#how-the-rules-read-your-logs-asim)
     - [Where no log source can see it: deception](#where-no-log-source-can-see-it-deception)
     - [In your own Sentinel](#in-your-own-sentinel)
     - [Sigma: the rules for any SIEM](#sigma-the-rules-for-any-siem)
     - [Matching a run with your SIEM](#matching-a-run-with-your-siem)
+    - [Measuring the chain](#measuring-the-chain)
 8. [Deploy in your own network](#deploy-in-your-own-network)
     - [Following and approving a run](#following-and-approving-a-run)
     - [The dashboard](#the-dashboard)
@@ -133,7 +137,10 @@ ever logging in. It works on these goals, roughly in this order:
    user names, domain records.
 5. Work out which hosts an attacker would go after first, and why.
 
-It decides itself which tool serves which goal, and when it has learned enough. It ends by
+It decides itself which tool serves which goal, and when it has learned enough. For every
+step it says which goal the step serves, which earlier steps it builds on and what it expects
+to find; the report puts that next to what the step actually returned
+([Why the agent took each step](#why-the-agent-took-each-step)). It ends by
 putting the [routes to close](#close-these-routes) that the fixed rules found in order, with one
 sentence each on why. It cannot add a fact: a sentence that names a host, name or number that
 is not in that route's findings is dropped.
@@ -364,8 +371,9 @@ telemetry looks like one:
 - **Hops between hosts** in the follow-up phase, with a preference for the host it just
   looked at.
 - **Agent rhythm** in the follow-up phase: quick bursts of tool calls, a pause of a few
-  seconds to "think" after a finding, now and then a long deliberation. `--speed 4` makes the
-  pauses four times shorter. The scan phase runs straight through, like a scanner.
+  seconds to "think" after a finding, now and then a long deliberation. The
+  [pace](#pace-fast-to-low-and-slow) stretches or shortens those pauses. The scan phase runs
+  straight through, like a scanner.
 - **Explains itself.** Every step carries a one-line reason, written to the audit log as
   `planner_note`.
 
@@ -453,12 +461,43 @@ what any client may ask, and stop there.
   its VPN product (`vpn_ike_fingerprint`) and TFTP on UDP 69 its server (`tftp_probe`). No file
   is fetched: guessing TFTP file names is out.
 
+### Pace: fast to low-and-slow
+
+Some intruders are patient: they leave minutes or hours between probes, so that no detection
+window ever fills up. Choose how fast a run moves with `pace:` in `scope.yaml`, `--pace` on
+`pta run` and `./dolos start`, the pace question in `./dolos init`, or the pace choice in the
+dashboard:
+
+| Pace | Pauses between steps | nmap | Longest run | What it is for |
+|---|---|---|---|---|
+| `fast` | a quarter of normal | the environment's ceiling | 1 hour | a quick check |
+| `normal` (default) | seconds, now and then longer | the environment's ceiling | 1 hour | an agent at work |
+| `slow` | ten times normal: tens of seconds to minutes | at most `-T2` | 12 hours | a cautious intruder |
+| `crawl` | 200 times normal: about a minute to most of an hour | `-T2`, 120 seconds between probes, at most 100 ports a scan | 12 hours | low and slow |
+
+- **The cage enforces it, not the planner.** The pace sets the nmap timing ceiling, the delay
+  between probes (`--scan-delay 120s`, a fixed flag) and the port cap on every scan, like the
+  timing ceiling. A planner cannot set the delay itself, and a crawl refuses a port list longer
+  than the cap. The audit log records the pace in `run_start` and every value it changed
+  (`capped`).
+- **A crawl takes hours.** One 100-port scan at 120 seconds a probe takes over three hours, so
+  at `slow` and `crawl` one action may run up to one or four hours. No action outlives the scan
+  window or the run: a tool that is still running when either ends is stopped. Give a crawl a
+  scan window long enough to finish, and `max_duration_s` up to 12 hours (`./dolos init`
+  proposes 4 hours for `slow` and 12 for `crawl`).
+- **One run is enough to learn where your rules go blind.** The report works out, per rule, at
+  which pace it stops firing, and puts that next to the pace this run actually had:
+  [At what pace your rules go blind](#at-what-pace-your-rules-go-blind).
+
 ## The report
 
 The report is a work list, not a description. `out/report.md` (and the dashboard) opens with
-a short **summary** (the three routes to close first), then **what to close**, most impact first, with a concrete action per host; then **where your
-detection falls short**, per technique the run executed: did any log source record it, and
-what closes the gap. The evidence, the network segments, the rules and the run's trace follow.
+a short **summary** (the three routes to close first), then **what to close**, most impact
+first, with a concrete action per host; then **where your detection falls short**, per
+technique the run executed: did any log source record it, and what closes the gap. Then **at
+what pace your rules go blind** and **when each step showed up in the logs**. The network
+segments, the evidence per route, the rules, the coverage and the run's trace follow. The
+dashboard shows the same report in full.
 
 ```text
 close these routes, most impact first (not tested; evidence in the report):
@@ -591,8 +630,10 @@ An empty list does not prove that there is no path, only that these rules found 
 
 Seeing something and alerting on it are different, and need different work. For every step
 the cage ran, Dolos searches the loaded telemetry for rows from its own address to that step's
-targets while the step ran, and notes which log source recorded it ("Zeek conn", "Zeek
-dce_rpc", "Samba"). Each technique no rule caught then gets one of three gaps:
+targets while the step ran, and notes which log source recorded it (for Dolos's own sensor
+the log it wrote, such as "Zeek conn" or "Zeek dce_rpc"; for a server, its product, such as
+"Samba"). The section "When each step showed up in the logs" lists per step which sources
+recorded it, how many rows, and how long after the step started the first row was stamped. Each technique no rule caught then gets one of three gaps:
 
 - **not visible:** no source recorded it. Collect one: the report names the sources the
   shipped rules for that technique read, and, where an endpoint-heavy Sentinel has no such
@@ -619,6 +660,44 @@ to the same target; the planner runs one step at a time, so that rarely matters.
   Zeek, Nginx, OpenSSH, Samba), and the evaluator checks which of them delivered rows.
 - **no network trace** for a technique that only `passive_discovery` (sends nothing) or
   `tls_cert_inspect` (an ordinary TLS handshake) executed: there is nothing for a rule to see.
+
+### At what pace your rules go blind
+
+A counting rule fires when enough events fall inside its window: `tcp_port_scan` needs 10
+ports on one host within 15 minutes. An intruder who leaves more than the window divided by
+the threshold minus one between events never fills a window, however long the recon goes on:
+for `tcp_port_scan` that is one port every 100 seconds or slower. Dolos reads the threshold
+(the first `let Min… = N` in the query) and the window (`bin(TimeGenerated, …)`, otherwise the
+rule's query period) from each rule, and works out that pace. A rule without a count, such as
+a zone transfer, fires on one event, so pace makes no difference to it.
+
+It then puts the pace this run actually had next to it: the time between the log rows that
+the rule's steps left (from the first to the last row of each step, divided by the rows).
+The verdict is **fires at this pace**, **close to the edge** (within a factor of two),
+**blind at this pace**, or **not measured** when the run left no rows for that rule's
+techniques. For a rule that is blind or close to the edge the report advises a lower
+threshold or a longer window, and where an attacker can always stay below a threshold, a
+[decoy](#where-no-log-source-can-see-it-deception), which needs none.
+
+The measured pace is an approximation: it spans a whole step's rows, while a rule counts per
+host or per name. Run a `slow` or `crawl` pace to see your rules go quiet in practice.
+
+### Why the agent took each step
+
+The run's trace ("Who drove the run" in the report, and the dashboard's step list) explains
+every step:
+
+| Column | Where it comes from |
+|---|---|
+| **Goal** | The agent's objective, 1 to 5 ([the five goals](#the-ai-is-in-the-drivers-seat)). The model names it; for a scripted step it follows from the action. |
+| **Builds on** | The earlier steps whose results led to this one. The model names them; Dolos keeps only steps that exist and that the cage allowed. |
+| **Why** | The model's own thought, or the scripted planner's note. |
+| **Expected** | What the model expected to find, in its own words. |
+| **Learned** | What the step actually returned, as Dolos read it from the output: by fixed rules, not by the model. Shown for the model's steps: it is the same line the model reads back. |
+| **Cage** | Allowed, or refused and why. |
+
+The goal, the steps it builds on and the expectation are written to the audit log with each
+action (`explain`), next to the thought. A small model may leave them out; the step still runs.
 
 ## Detections
 
@@ -803,8 +882,10 @@ your own rules and your EDR. Dolos answers that in three steps, and nothing is s
    run's time window that names the Dolos host's IP. The run records that IP itself: the
    address the host sends from towards the scope, which is what your sensors see.
 2. **The export.** Run the query in your SIEM and export the result as CSV (or JSON).
-3. **The comparison.** `pta compare export.csv` puts those alerts next to what the run
-   executed and writes `out/compare.md` and `out/compare.json`:
+3. **The comparison.** `pta compare export.csv` (or `./dolos compare export.csv`) puts those
+   alerts next to what the run executed and writes `out/compare.md` and `out/compare.json`.
+   It takes more than one file where your SIEM needs two queries (see
+   [Measuring the chain](#measuring-the-chain)):
 
 ```
 run 9d9fd7dac364: 27 steps, 4 alerts on the Dolos host
@@ -844,6 +925,37 @@ with `pta siem-query --source-ip <IP>`. The Sentinel query is tested against tab
 Sentinel's in the Kusto emulator; the Splunk and Elastic queries use the standard fields of
 Enterprise Security and Elastic Security, but have not been run against a live instance yet.
 
+### Measuring the chain
+
+A detection is the end of a chain: the step happens, a source logs it, the SIEM ingests the
+row, a rule runs and raises an alert. Each link takes time, and a slow link can matter as much
+as a missing rule. The same queries also measure the chain, and `compare.md` gets a section
+"The chain, step by step":
+
+| Link | What it measures | Where it comes from |
+|---|---|---|
+| **Logged after** | The first row in your SIEM that names the Dolos host, after the step started | `TimeGenerated` (Sentinel), `_time` (Splunk), `@timestamp` (Elastic) |
+| **Ingested after** | How long the SIEM took to store that row | `ingestion_time()` (Sentinel), `_indextime` (Splunk), `event.ingested` (Elastic) |
+| **Alerted after** | The first alert tied to the step, after the step ended | the alert's creation time (`AlertCreatedUtc` in Sentinel), and the incident's |
+
+At the top it gives the median and the worst of each. It reports the numbers only: what is
+fast enough is yours to decide.
+
+- **Sentinel:** the query in `out/sentinel_query.kql` returns alerts and telemetry in one
+  result (`Kind` says which). The telemetry part counts the raw tables that carry the Dolos
+  host's address (`DeviceNetworkEvents`, `SecurityEvent`, `WindowsEvent`, `Syslog`,
+  `CommonSecurityLog`, `W3CIISLog` and the ASIM tables) per table and minute. One export is
+  enough.
+- **Splunk:** the search appends the telemetry to the notables. One export is enough.
+- **Elastic:** run the second ES|QL query at the bottom of `out/elastic_query.esql` as well,
+  and give both exports: `pta compare alerts.csv telemetry.csv`.
+- An export without these columns still compares; the chain then shows what it has.
+
+The practice lab cannot measure ingestion: Dolos loads its own telemetry into the local Kusto
+engine after the run, not while it happens. The report's section "When each step showed up in
+the logs" gives only how long after a step its first row was stamped. Ingestion delay is
+measured in your SIEM.
+
 ## Deploy in your own network
 
 One Linux host with Docker, inside the network you want to test. Dolos scans from that host,
@@ -860,22 +972,23 @@ Nothing leaves the host.
 ```bash
 git clone https://github.com/securityassist/Dolos.git && cd Dolos/deploy
 ./dolos up        # build and start Dolos and the local Kusto emulator
-./dolos init      # the wizard: scope, exclusions, AI or script, which model, authorization
-./dolos start     # start a run in the background
+./dolos init      # the wizard: scope, exclusions, which model, pace, authorization
+./dolos start     # start a run in the background (--pace slow for a patient intruder)
 ./dolos status    # phase, steps, scan results
 ./dolos approve   # continue after the scan results (--skip-host IP to leave hosts out)
 ./dolos stop      # emergency stop, at any moment
 ./dolos report    # the detection report of the last run
 ./dolos siem      # the query that finds this run's alerts in your SIEM
-./dolos compare export.csv   # what your SOC saw of what the AI did
+./dolos compare export.csv   # what your SOC saw of what the AI did, and how fast
 ./dolos dashboard # the same in a local web page: shows its link
 ```
 
 **`./dolos init`** looks at the host's interfaces and proposes the subnet of the default route
 as the scope (narrowed to a /24 if the subnet is wider than /16). The host's own address and the
 default gateway are excluded automatically; you add anything else that must never be touched,
-such as critical servers. It asks whether to wait for your approval after the scan, the maximum
-run time, the interface for the network sensor, and an explicit confirmation that you are authorized to test
+such as critical servers. It asks which model drives the run, the [pace](#pace-fast-to-low-and-slow),
+whether to wait for your approval after the scan, the maximum run time, the interface for the
+network sensor, and an explicit confirmation that you are authorized to test
 the scope: your name, the engagement letter or change ticket, the last day the authorization
 covers, and the scan window. The result is `config/scope.yaml`, validated before it is
 written; edit it by hand or run the wizard again. Flags make it scriptable:
@@ -930,11 +1043,12 @@ lab's Kusto already holds port 8080, start the field one on another port:
 ### The dashboard
 
 While Dolos is up, it serves a local web page ([screenshot](#quick-start)) with the same controls:
-the configuration and who authorized it, a start button, the run's
-steps as they happen (each with the model's own reasoning, or marked as scripted), the scan
-results with a tick box per host for the approval, the detection report with who drove the run
-and its summary, and an emergency-stop button that is always in view while a
-run is active. CLI and dashboard work
+the configuration and who authorized it, a start button with a choice of pace, the run's
+steps as they happen (each with its goal, the steps it builds on, the model's own reasoning
+and what it expected, or marked as scripted), the scan results with a tick box per host for
+the approval, the detection report with who drove the run and its summary, the **full report**
+(the whole `report.md`, opened under the summary), and an emergency-stop button that is always
+in view while a run is active. CLI and dashboard work
 on the same run and can be mixed; closing the dashboard does not stop a run.
 
 `./dolos dashboard` shows the link. The token in it stays the same, so you can keep the link;
@@ -962,10 +1076,11 @@ default for a config that names no environment. The practice lab's configs say
 | **Authorization period** | `authorization.reference` and `valid_until` are required, and the period may be at most 366 days. Before `date` or after `valid_until` the cage refuses every action, and `dolos start` will not start. |
 | **Scan window** | `window:` (days, start, end, time zone) is required. Outside it every action is refused, and a run that is still going when the window closes stops at the next step. Office hours are the default, so the SOC is there to notice the run. |
 | **Timing ceiling** | nmap runs no faster than `-T3`, nmap's own default. A planner that asks for more gets `-T3`, and the audit log records the change (`capped`). |
+| **Pace** | At `slow` and `crawl` nmap runs no faster than `-T2`; at `crawl` every probe waits 120 seconds and a scan covers at most 100 ports. The cage sets these on every scan, whatever the planner asks, and records them (`capped`). No action runs past the end of the scan window or the run. See [Pace](#pace-fast-to-low-and-slow). |
 | **Fragile devices** (every environment) | As soon as a scan shows a printer port (9100, 515, 631) or an industrial or building control port (Modbus 502, S7 102, DNP3 20000, EtherNet/IP 44818, BACnet 47808, IEC 104 2404, OPC UA 4840, Niagara Fox 1911) open on a host, the cage excludes that host for the rest of the run. Raw print ports print what they receive, and old controllers can hang on a probe. The host stays in the results, with a `fragile_host` record in the audit log. |
 | **Retention** | `retention_days` (default 90). The audit log, results, reports and sensor logs contain host names and account names, which can be personal data. `./dolos purge` lists what is older than that; `./dolos purge --yes` deletes it. |
 
-Every run records the policy it ran under (`environment`, timing ceiling, period, window) in
+Every run records the policy it ran under (`environment`, pace, timing ceiling, period, window) in
 its `run_start` audit record, next to the authorization.
 
 ### Supply chain and container hardening
@@ -992,7 +1107,7 @@ The container that runs in your network is unprivileged:
 | Container | Runs as | Capabilities | Root filesystem | Network |
 |---|---|---|---|---|
 | `dolos` | the owner of the `deploy/` folder (never root) | none, except `CAP_NET_RAW` on the nmap binary alone, for the ping sweep and the UDP scan | read-only | host network: scans leave from this host, as a real agent on it would |
-| `zeek` | root inside the container | `NET_RAW` and `NET_ADMIN` only, for packet capture; all others dropped | read-only | host network, listen only |
+| `zeek` (Dolos's own sensor) | the owner of the `deploy/` folder (never root) | `NET_RAW` and `NET_ADMIN` on the zeek binary alone, for packet capture; all others dropped | read-only | host network, listen only |
 | `kusto`, `ollama` | the vendor image's default | Docker's defaults | writable | published on `127.0.0.1` only |
 
 Upgrading from a version that ran as root: `./dolos` tells you once to hand `out/` and
@@ -1012,7 +1127,8 @@ After that `PLANNER=llm` starts Ollama for you. The model never runs anything it
 towards goals (map the hosts, identify the services, find the domain, learn what is exposed
 without credentials, rank the targets), not a port-to-tool script. Each turn it sees what is
 known so far and what its last steps returned, including what the cage refused and why, and
-**proposes one step** as JSON: an action, its parameters and a short thought. The cage runs it
+**proposes one step** as JSON: an action, its parameters and a short thought, and, if it can,
+the goal the step serves, the earlier steps it builds on and what it expects. The cage runs it
 or refuses it, and the loop repeats until the model says it is done or its budget
 (`llm.max_steps`) runs out. Then it orders the routes the fixed rules found, with one sentence
 each on why; that is all the text it adds to the report.
@@ -1076,7 +1192,6 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 
 | Setup | Cores | Memory | GPU | Disk | Model | What to expect |
 |---|---|---|---|---|---|---|
-| Script only (no AI) | 2 | 4 GB | none | 30 GB | none | the fastest: a full run in minutes |
 | AI on a small VM | 4 | 8 GB | none | 40 GB | `qwen3.5:4b` | about a minute and a quarter per step: a lab run took up to 38 minutes |
 | AI on a larger VM | 4 to 8 | 16 GB | none | 50 GB | `qwen3.5:9b` | about a minute and a half per step: a lab run took 47 to 49 minutes |
 | **Best value** | 4 to 8 | 16 to 32 GB | NVIDIA, 16 GB (such as a T4) | 64 GB | `qwen3.5:9b` or `gemma4:12b` | a few seconds per step |
@@ -1144,7 +1259,7 @@ changes one line in `config/scope.yaml` and offers the download:
 
 - **Local and isolated.** In the lab Ollama runs at `10.66.2.200` on the internal lab
   network, with no route to the internet; Zeek ignores its traffic, which is not recon. In your
-  own network (`./dolos init`, choose `llm`) it listens on
+  own network it listens on
   `127.0.0.1:11434` only.
 - **Contained.** The model only proposes. Each step goes through the cage like any other:
   unknown actions, wrong parameters, targets outside the scope, excluded hosts and hosts the

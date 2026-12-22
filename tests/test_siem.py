@@ -275,8 +275,12 @@ def sentinel():
            "ProviderName:string, Tactics:string, Techniques:string, Entities:string, "
            "ExtendedProperties:string, CompromisedEntity:string, SystemAlertId:string)")
     k.mgmt(".create-merge table SecurityIncident (TimeGenerated:datetime, IncidentName:string, "
-           "IncidentNumber:int, Title:string, Status:string, AlertIds:dynamic)")
-    for table in ("SecurityAlert", "SecurityIncident"):
+           "IncidentNumber:int, Title:string, Status:string, AlertIds:dynamic, "
+           "CreatedTime:datetime)")
+    # Defender for Endpoint's network events: where the chain finds the Dolos host
+    k.mgmt(".create-merge table DeviceNetworkEvents (TimeGenerated:datetime, RemoteIP:string, "
+           "LocalIP:string, ActionType:string)")
+    for table in ("SecurityAlert", "SecurityIncident", "DeviceNetworkEvents"):
         k.mgmt(f".clear table {table} data")
     ent = '[{"$id":"2","Address":"10.66.2.100","Type":"ip"}]'
     other = '[{"$id":"2","Address":"10.66.2.101","Type":"ip"}]'
@@ -301,13 +305,25 @@ def sentinel():
                               '"' + entities.replace('"', '""') + '"', "{}", "", aid]))
     k.mgmt(".ingest inline into table SecurityAlert with (format='csv') <|\n" + "\n".join(rows))
     k.mgmt(".ingest inline into table SecurityIncident with (format='csv') <|\n"
-           '2026-12-18T10:21:00Z,inc-1,7,Recon from 10.66.2.100,New,"[""a1""]"')
+           '2026-12-18T10:21:00Z,inc-1,7,Recon from 10.66.2.100,New,"[""a1""]",'
+           '2026-12-18T10:21:00Z')
+    k.mgmt(".ingest inline into table DeviceNetworkEvents with (format='csv') <|\n"
+           "2026-12-18T10:00:40Z,10.66.2.100,10.66.2.10,InboundConnectionAccepted\n"
+           "2026-12-18T10:00:50Z,10.66.2.100,10.66.2.10,InboundConnectionAccepted\n"
+           "2026-12-18T10:00:45Z,10.66.2.101,10.66.2.10,InboundConnectionAccepted")
     return k
 
 
 def test_correlation_query_runs_and_finds_only_this_runs_alerts(tmp_path, sentinel):
-    rows = sentinel.query(correlation_query(load_run(_audit(tmp_path))))
+    everything = sentinel.query(correlation_query(load_run(_audit(tmp_path))))
+    rows = [r for r in everything if r["Kind"] == "alert"]
     assert [r["AlertName"] for r in rows] == ["Port scan", "Kerberos enum"]
+    assert rows[0]["AlertCreatedUtc"].startswith("2026-12-18T10:20:00")
+    assert rows[0]["IncidentCreatedUtc"].startswith("2026-12-18T10:21:00")
+    (tel,) = [r for r in everything if r["Kind"] == "telemetry"]   # only the Dolos host
+    assert tel["Table"] == "DeviceNetworkEvents" and tel["Rows"] == 2
+    assert tel["FirstGeneratedUtc"].startswith("2026-12-18T10:00:40")
+    assert tel["FirstIngestedUtc"]   # the emulator keeps ingestion time, as Sentinel does
     scan = rows[0]
     assert scan["AlertSeverity"] == "Updated"           # the latest version of the alert
     assert scan["IncidentNumber"] == 7 and scan["IncidentStatus"] == "New"
@@ -318,3 +334,40 @@ def test_correlation_query_runs_and_finds_only_this_runs_alerts(tmp_path, sentin
     path.write_text(json.dumps(rows))
     alerts = load_alerts(path)
     assert alerts[0].techniques == ["T1046"] and alerts[0].incident == "7"
+
+
+def test_compare_measures_logged_ingested_and_alerted_per_step(tmp_path):
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps([
+        {"Kind": "alert", "AlertStartUtc": "2026-12-18T10:00:50Z",
+         "AlertEndUtc": "2026-12-18T10:01:00Z", "AlertCreatedUtc": "2026-12-18T10:09:00Z",
+         "AlertName": "Port scan", "Techniques": '["T1046"]'},
+        {"Kind": "telemetry", "Table": "DeviceNetworkEvents",
+         "FirstGeneratedUtc": "2026-12-18T10:01:02Z", "FirstIngestedUtc": "2026-12-18T10:03:02Z",
+         "MaxIngestDelaySec": 150, "Rows": 12},
+        # a second export without ingestion times: logged only
+        {"Kind": "telemetry", "Table": "Syslog", "FirstGeneratedUtc": "2026-12-18T10:03:01Z",
+         "Rows": 3},
+    ]))
+    alerts = load_alerts(export, load_rules())
+    assert [a.name for a in alerts] == ["Port scan"]            # telemetry rows are not alerts
+    assert alerts[0].created.startswith("2026-12-18T10:09:00")
+    from pta.detections.siem import load_rows
+    result = compare(load_run(_audit(tmp_path)), alerts, load_rows(export))
+    by = {c.action: c for c in result.chain}
+    scan = by["port_scan"]                       # ended 10:01:00, took no time in the audit
+    assert scan.logged_s == 2.0 and scan.ingested_s == 120.0 and scan.max_ingest_s == 150
+    assert scan.alerted_s == 480.0 and scan.alert == "Port scan"
+    kerb = by["kerbrute_userenum"]
+    assert kerb.logged_s == 1.0 and kerb.ingested_s is None and kerb.alerted_s is None
+    md = to_markdown(result)
+    assert "## The chain, step by step" in md and "| 2 | port_scan | 2 s | 2.0 min | 8.0 min" in md
+    assert json.loads(result.to_json())["chain"][1]["alerted_s"] == 480.0
+
+
+def test_the_splunk_and_elastic_queries_ask_for_the_chain(tmp_path):
+    run = load_run(_audit(tmp_path))
+    spl = correlation_query(run, siem="splunk")
+    assert "_indextime" in spl and 'Kind="telemetry"' in spl
+    esql = correlation_query(run, siem="elastic")
+    assert "event.ingested" in esql and "<telemetry.csv>" in esql

@@ -45,9 +45,30 @@ Security fixes are marked **Security**.
   the order and adds one sentence each; a sentence that names an address, name or number not in
   that route's findings is dropped. Without the model, the summary is the routes with the most
   impact.
+- Pace: `pace: fast | normal | slow | crawl` in `scope.yaml`, `--pace` on `pta run` and
+  `dolos start`, a question in `dolos init` and a choice in the dashboard. The cage enforces
+  it on every scan: `slow` and `crawl` cap nmap at `-T2`, `crawl` adds `--scan-delay 120s` and
+  at most 100 ports a scan. `slow` and `crawl` allow runs of up to 12 hours and actions of up
+  to one and four hours; no action runs past the scan window or the run.
+- The report works out per counting rule at which pace it goes blind (threshold and window
+  from the query) and puts that next to the pace the run had: "At what pace your rules go
+  blind", with advice and a decoy where a threshold can always be avoided.
+- The report says per step which sources recorded it, how many rows, and how long after the
+  step its first row was stamped ("When each step showed up in the logs").
+- Explainable steps: the model names the goal of each step, the earlier steps it builds on
+  (checked against the steps that ran) and what it expects; the report and the dashboard show
+  them next to what the step returned, read by the rules. They are written to the audit log
+  (`explain`).
+- The chain: `pta compare` reports per step how long until the first log row, until
+  ingestion and until the first alert, with the median and the worst. The Sentinel and Splunk
+  queries return the telemetry in the same export; Elastic has a second query. `pta compare`
+  and `dolos compare` take more than one export file.
+- The dashboard shows the full report, rendered as text without HTML.
 
 ### Changed
 
+- The report's planner line is followed by the run's pace.
+- `--speed` is hidden; `--pace` replaces it for everyday use.
 - The model no longer writes a free-text assessment at the end of a run: it can only order the
   routes the rules found. Reports of older runs still show their assessment, labelled as such.
 - The rules come in two sets. `detections/` holds the 9 an endpoint-heavy Sentinel can feed

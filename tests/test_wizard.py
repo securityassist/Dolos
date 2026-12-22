@@ -81,6 +81,7 @@ def test_interactive_init(tmp_path):
         "192.168.20.50/31",   # extra exclusion
         "n",                   # no approval wait
         "2",                   # the second model on the list (always the model drives)
+        "slow",                # pace
         "900",                 # max duration
         "",                    # interface: accept ens33
         "yes",                 # trace the route to the segments
@@ -99,6 +100,7 @@ def test_interactive_init(tmp_path):
     cfg = load_config(a.out)
     assert "192.168.20.50/31" in cfg.exclude
     assert cfg.approve_followups is False and cfg.max_duration_s == 900
+    assert cfg.pace == "slow" and "pace: slow" in open(a.out).read()
     assert cfg.planner == "llm" and cfg.llm.model == "qwen3.5:4b"
     assert cfg.authorization.reference == "CHG-42" and cfg.authorization.note == "SOC informed"
     assert cfg.environment == "production"
@@ -111,7 +113,7 @@ def test_interactive_init(tmp_path):
 
 
 def test_saying_no_to_authorization_writes_nothing(tmp_path):
-    answers = iter(["", "", "", "", "", "", "", "", "", "no"])
+    answers = iter(["", "", "", "", "", "", "", "", "", "", "no"])
     a = args(tmp_path)
     with pytest.raises(SystemExit, match="not authorized"):
         setup_wizard.main(a, ask=lambda q: next(answers), run=fake_ip)
@@ -172,6 +174,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
         "192.168.20.999", "192.168.20.50",
         "maybe", "yes",
         "2",                                            # model: the second on the list
+        "turtle", "",                                   # pace: not a pace, then the default
         "an hour", "99999", "900",
         "",                                             # interface
         "tes", "no",                                    # traceroute

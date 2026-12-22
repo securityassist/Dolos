@@ -19,7 +19,7 @@ The operator and the authorizer are different people.
 1. **Written authorization.** A change ticket (in your own network) or an engagement letter
    (at a client) that names the scope, the exclusions, the window, the period and the
    contacts. Its number goes in `authorization.reference`.
-2. **Configure.** `./dolos init` asks for scope, exclusions, approval step, model,
+2. **Configure.** `./dolos init` asks for scope, exclusions, approval step, model, pace,
    authorization, reference, end date and window. Review `config/scope.yaml` against the
    ticket; `docker compose exec dolos pta check-config config/scope.yaml` validates it.
 3. **Exclude what must not be touched.** The wizard excludes the Dolos host and the gateway.
@@ -42,7 +42,12 @@ The operator and the authorizer are different people.
    happens, and can skip hosts. The run waits up to `approval_wait_s` (default 8 hours)
    for you; that wait does not count as run time. Approving after the scan window closed
    starts nothing: the cage refuses every step outside the window.
-7. **Check the sensor.** `./dolos up` and `./dolos start` warn when Zeek cannot record (it
+7. **Choose the pace.** `normal` suits a first run. `slow` and `crawl` (low and slow: 120
+   seconds between probes) find the pace at which the rules go blind, but take hours: one
+   100-port scan at `crawl` takes over three. Give such a run a scan window long enough to
+   finish and `max_duration_s` up to 12 hours, and tell the SOC that the activity will be
+   spread out. A tool still running when the window closes is stopped.
+8. **Check the sensor.** `./dolos up` and `./dolos start` warn when Zeek cannot record (it
    cannot write its logs, or the host's address changed since `./dolos init`). A run without
    a recording sensor still maps the network, but its detection report stays empty.
 
@@ -50,7 +55,7 @@ The operator and the authorizer are different people.
 
 | Do | Command |
 |---|---|
-| Start (refused outside the period or the window) | `./dolos start` |
+| Start (refused outside the period or the window) | `./dolos start` (`--pace slow` to override the config's pace) |
 | Follow | `./dolos status`, `./dolos logs`, or the link from `./dolos dashboard` (127.0.0.1 only) |
 | Replace the dashboard link, for example when an operator leaves | `./dolos dashboard --new-link` |
 | Approve the follow-ups, optionally skipping hosts | `./dolos approve --skip-host 10.0.0.5` |
@@ -69,7 +74,9 @@ window closes, or when the authorization period ends.
 1. **Report:** `./dolos report` (detections that fired, techniques that were detected, blind
    spots).
 2. **What did the SOC see?** `./dolos siem` gives the query for your SIEM; export its result
-   and run `./dolos compare export.csv`.
+   and run `./dolos compare export.csv` (for Elastic, add the telemetry export as a second
+   file). `out/compare.md` also gives the chain per step: how long until the first log row,
+   until ingestion and until the alert.
 3. **Evidence:** `docker compose exec dolos pta verify-audit out/audit.jsonl` confirms the audit log is intact. If the
    audit log is evidence for an audit or a client, copy it to your SIEM or to write-once
    storage now: the hash chain shows edits, but it cannot stop someone with access to the

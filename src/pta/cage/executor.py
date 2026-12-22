@@ -133,6 +133,26 @@ def _kill_group(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+def _explanation(explain: Mapping[str, Any] | None) -> dict[str, Any]:
+    """An LLM agent's structured reason for a step, for the audit log only: the goal (1-5), the
+    earlier steps it builds on, and what it expects. Never used to build a command line."""
+    if not isinstance(explain, Mapping):
+        return {}
+    out: dict[str, Any] = {}
+    goal = explain.get("objective")
+    if isinstance(goal, int) and not isinstance(goal, bool) and 1 <= goal <= 5:
+        out["objective"] = goal
+    based = explain.get("based_on")
+    if isinstance(based, list):
+        steps = [n for n in based if isinstance(n, int) and not isinstance(n, bool) and n > 0]
+        if steps:
+            out["based_on"] = steps[:3]
+    expect = explain.get("expect")
+    if isinstance(expect, str) and expect.strip():
+        out["expect"] = expect.strip()[:300]
+    return out
+
+
 class CageExecutor:
     def __init__(
         self,
@@ -157,6 +177,20 @@ class CageExecutor:
         self.sleep = sleep
         self.source_ips = source_ips
         self.fingerprint = registry_fingerprint()
+        self._explain: dict[str, Any] = {}
+        # Seconds the run has left (set by the scenario loop): no action outlives the run.
+        self.time_left: Callable[[], float] | None = None
+
+    def _timeout(self) -> float:
+        """How long one tool may run: the pace's limit, but never past the end of the scan
+        window or of the run."""
+        limits = [max(self.timeout_s, self.policy.action_timeout_s)]
+        window = self.policy.seconds_left()
+        if window is not None:
+            limits.append(window)
+        if self.time_left is not None:
+            limits.append(self.time_left())
+        return max(1.0, min(limits))
 
     def exclude_hosts(self, hosts: list[str]) -> None:
         """Narrow the scope for the rest of the run (hosts the operator skipped): from now
@@ -181,7 +215,10 @@ class CageExecutor:
         p = self.policy
         return {
             "environment": p.environment,
+            "pace": p.pace,
             "max_timing": p.max_timing,
+            **({"scan_delay_s": p.scan_delay_s} if p.scan_delay_s else {}),
+            **({"max_top_ports": p.max_top_ports} if p.max_top_ports else {}),
             **({"valid_from": p.valid_from.isoformat()} if p.valid_from else {}),
             **({"valid_until": p.valid_until.isoformat()} if p.valid_until else {}),
             **({"window": p.window.describe()} if p.window else {}),
@@ -198,12 +235,14 @@ class CageExecutor:
               thought: str | None = None) -> Outcome:
         self.audit.record("action", action=action, params=params, allowed=False, reason=reason,
                           **({"planner_note": note} if note else {}),
-                          **({"thought": thought} if thought else {}))
+                          **({"thought": thought} if thought else {}),
+                          **({"explain": self._explain} if self._explain else {}))
         return Outcome(action=action, allowed=False, reason=reason)
 
     def execute(
         self, action: str, params: Mapping[str, Any], note: str | None = None,
         thought: str | None = None,
+        explain: Mapping[str, Any] | None = None,
     ) -> Outcome:
         """Run one proposal if the cage allows it.
 
@@ -213,6 +252,7 @@ class CageExecutor:
         raw_params = dict(params) if isinstance(params, Mapping) else repr(params)
         note = str(note)[:500] if note else None
         thought = str(thought)[:500] if thought else None
+        self._explain = _explanation(explain)
 
         spec = REGISTRY.get(action) if isinstance(action, str) else None
         if spec is None:
@@ -257,6 +297,21 @@ class CageExecutor:
         if isinstance(timing, int) and timing > self.policy.max_timing:
             model = model.model_copy(update={"timing": self.policy.max_timing})
             capped["timing"] = [timing, self.policy.max_timing]
+        # The pace decides the delay between probes, never the proposal.
+        delay = getattr(model, "scan_delay", None)
+        if isinstance(delay, int) and delay != self.policy.scan_delay_s:
+            model = model.model_copy(update={"scan_delay": self.policy.scan_delay_s})
+            capped["scan_delay"] = [delay, self.policy.scan_delay_s]
+        most = self.policy.max_top_ports
+        if most and hasattr(model, "top_ports"):
+            ports = getattr(model, "ports", None)
+            if ports and len(ports) > most:
+                return self._deny(action, raw_params, f"policy: at pace {self.policy.pace} a "
+                                  f"scan covers at most {most} ports", note, thought)
+            top = model.top_ports
+            if not ports and top and top > most:
+                model = model.model_copy(update={"top_ports": most})
+                capped["top_ports"] = [top, most]
 
         argvs = spec.build(model)
         for argv in argvs:
@@ -277,7 +332,7 @@ class CageExecutor:
                     outcome.results.append(res)
                     continue
                 try:
-                    res = self.runner(argv, self.timeout_s)
+                    res = self.runner(argv, self._timeout())
                 except FileNotFoundError as exc:
                     res = ProcResult(argv, 127, "", str(exc), 0.0)
                 outcome.results.append(res)
@@ -295,6 +350,7 @@ class CageExecutor:
                 targets=model.scope_targets(),
                 **({"planner_note": note} if note else {}),
                 **({"thought": thought} if thought else {}),
+                **({"explain": self._explain} if self._explain else {}),
                 **({"interrupted": True} if interrupted else {}),
                 **({"capped": capped} if capped else {}),
                 invocations=[

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "purple-team-agent"
 version = "1.0.0"
-description = "Dolos (Purple Team Agent): see the routes an attacker would take, close them, and check your Sentinel detections on the rest. Read-only recon, fully local."
+description = "See the paths an attacker would take through your network, close the routes it flags, and reveal where your detection has to catch up. Read-only recon, fully local."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "Security Assist" }]

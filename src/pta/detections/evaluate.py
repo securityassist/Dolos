@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
+from pta.detections.pace import RulePace, blind_pace
+from pta.detections.pace import markdown as pace_markdown
+from pta.detections.pace import to_json as pace_json
 from pta.detections.rules import Rule
 from pta.detections.sources import DECEPTION, sentinel_source
 from pta.detections.visibility import StepVisibility, step_visibility
@@ -89,6 +92,7 @@ class RunTrace:
     network: dict[str, Any] | None = None   # the segments seen (planner/netmap.py)
     paths: list[dict[str, Any]] | None = None   # possible attack paths; None: turned off
     path_choices: list[dict[str, str]] = field(default_factory=list)   # the model's view of them
+    pace: str = "normal"
 
     @property
     def label(self) -> str:
@@ -113,6 +117,7 @@ class Report:
     coverage: list[TechniqueCoverage]
     run: RunTrace | None = None
     steps: list[StepVisibility] = field(default_factory=list)   # per step: who recorded it
+    paces: list[RulePace] = field(default_factory=list)          # per rule: its blind pace
 
     @property
     def gaps(self) -> list[TechniqueCoverage]:
@@ -135,6 +140,7 @@ class Report:
             "blind_spots": self.blind_spots,
             "no_telemetry": self.no_telemetry,
             "steps": [{**asdict(s), "visible": s.visible} for s in self.steps],
+            "paces": pace_json(self.paces),
             "run": ({**asdict(self.run), "label": self.run.label,
                      "summary": summary(self.run.paths, self.run.path_choices)}
                     if self.run else None),
@@ -212,6 +218,7 @@ def run_trace(
         if isinstance(r.get("planner"), dict):
             planner = r["planner"]
     steps, events, assessment, choices = [], [], None, []
+    learned: dict[Any, str] = {}
     network = None
     for r in mine:   # the latest word wins: scan_results, then run_end
         if isinstance(r.get("network"), dict):
@@ -224,12 +231,21 @@ def run_trace(
                 or params.get("network") or ""
             if params.get("domain"):
                 target = f"{target} (domain {params['domain']})"
+            explain = r.get("explain") if isinstance(r.get("explain"), dict) else {}
+            by = "model" if r.get("thought") else "scripted"
             steps.append({
                 "n": len(steps) + 1, "action": r.get("action"), "target": str(target),
-                "by": "model" if r.get("thought") else "scripted",
+                "by": by,
                 "reasoning": r.get("thought") or r.get("planner_note") or "",
                 "allowed": bool(r.get("allowed")), "reason": r.get("reason"),
+                "goal": explain.get("objective") if by == "model"
+                else GOAL_OF_ACTION.get(str(r.get("action")), 4),
+                "based_on": explain.get("based_on") or [],
+                "expect": explain.get("expect") or "",
+                "learned": "",
             })
+        elif r.get("event") == "step_learned":
+            learned[r.get("step")] = r.get("text") or ""
         elif r.get("event") == "agent_event":
             events.append({k: v for k, v in r.items()
                            if k in {"kind", "turn", "thought", "problem", "open_objectives",
@@ -238,9 +254,12 @@ def run_trace(
             assessment = r.get("text")
         elif r.get("event") == "agent_paths":
             choices = r.get("choices") or []
+    for st in steps:
+        st["learned"] = learned.get(st["n"], "")
+    policy = starts[-1].get("policy") if isinstance(starts[-1].get("policy"), dict) else {}
     return RunTrace(run_id=str(run_id), planner=planner, steps=steps, events=events,
                     assessment=assessment, network=network, paths=paths,
-                    path_choices=choices)
+                    path_choices=choices, pace=str(policy.get("pace") or "normal"))
 
 
 def run_rule(
@@ -342,7 +361,8 @@ def evaluate(kusto: Kusto, rules: list[Rule], audit_path: str | Path) -> Report:
     cov = coverage(rules, results, actions)
     steps = step_visibility(kusto, audit_path, trace.run_id) if trace and window else []
     add_gaps(cov, rules, steps)
-    return Report(window=window, rules=results, coverage=cov, run=trace, steps=steps)
+    return Report(window=window, rules=results, coverage=cov, run=trace, steps=steps,
+                  paces=blind_pace(rules, steps) if steps else [])
 
 
 def _cell(text: Any, limit: int = 220) -> str:
@@ -350,6 +370,16 @@ def _cell(text: Any, limit: int = 220) -> str:
     line = " ".join(str(text or "").split()).replace("|", "/")
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
+
+# The objective a scripted step serves, by its action: 1 hosts, 2 services, 3 identity
+# infrastructure, 4 what a host exposes (the default).
+GOAL_OF_ACTION = {
+    **dict.fromkeys(("ping_sweep", "passive_discovery", "ipv6_discovery"), 1),
+    **dict.fromkeys(("port_scan", "udp_scan", "service_detect", "nse_safe"), 2),
+    **dict.fromkeys(("cldap_ping", "dns_srv_lookup", "dns_zone_transfer", "domain_trust_enum",
+                     "kerbrute_userenum", "ldap_query", "password_policy_discovery",
+                     "reverse_dns_sweep", "rpc_endpoint_enum", "adcs_endpoint_discovery"), 3),
+}
 
 _EVENT = {
     "done": "said it was done",
@@ -481,6 +511,28 @@ def _paths_markdown(paths: list[dict[str, Any]] | None) -> list[str]:
     return lines
 
 
+def _logged_markdown(steps: list[StepVisibility]) -> list[str]:
+    """When each step showed up in Dolos's own telemetry: the first link of the chain."""
+    shown = [s for s in steps if not s.sends_nothing]
+    if not shown:
+        return []
+    lines = ["## When each step showed up in the logs", "",
+             "First recorded is the time of the step's first log row minus the step's start. "
+             "Locally, Dolos loads its telemetry after the run, so this shows how the sensors "
+             "stamp events, not how long ingestion takes; `pta compare` measures logged, "
+             "ingested and alerted in your own SIEM. A small negative value means the row "
+             "came a moment before the step's recorded start: a step that follows close on "
+             "another at the same target can share its rows, or the clocks differ slightly.",
+             "",
+             "| Step | Action | Targets | Recorded by | Rows | First recorded |",
+             "|---|---|---|---|---|---|"]
+    for s in shown:
+        first = "-" if s.first_s is None else f"{s.first_s:+.1f} s"
+        lines.append(f"| {s.n} | {s.action} | {_cell(', '.join(s.targets), 60)} | "
+                     f"{', '.join(s.seen_by) or 'nothing'} | {s.rows} | {first} |")
+    return lines + [""]
+
+
 def _gaps_markdown(report: Report) -> list[str]:
     """Where detection falls short: per technique no rule caught, why, and what to do."""
     if not report.coverage:
@@ -508,14 +560,23 @@ def _drive_markdown(run: RunTrace) -> list[str]:
     if run.planner.get("kind") != "llm":
         return lines
     lines += ["## Agent trace", "",
-              "Every step of the run, who chose it, and why. Steps chosen by the model carry "
-              "its own reasoning; steps of the scripted planner carry its note.", "",
-              "| # | Action | Target | Chosen by | Reasoning | Cage |", "|---|---|---|---|---|---|"]
+              "Every step of the run, who chose it, and why. Goal is the agent's objective "
+              "(1 hosts, 2 services, 3 identity infrastructure, 4 what each host exposes, "
+              "5 what to go after first). Builds on names the earlier steps whose results led "
+              "to it; the model gave it, Dolos checked that those steps ran. Why and expected "
+              "are the model's words. Learned is what Dolos read from the step's output, not "
+              "the model. Steps of the scripted planner carry its note.", "",
+              "| # | Action | Target | Chosen by | Goal | Builds on | Why | Expected | Learned "
+              "| Cage |", "|---|---|---|---|---|---|---|---|---|---|"]
     for st in run.steps:
         cage = "allowed" if st["allowed"] else f"**refused**: {_cell(st['reason'], 120)}"
         by = "model" if st["by"] == "model" else "scripted (no AI)"
+        goal = st.get("goal") or "-"
+        based = ", ".join(str(n) for n in st.get("based_on") or []) or "-"
         lines.append(f"| {st['n']} | {st['action']} | {_cell(st['target'], 40)} | {by} | "
-                     f"{_cell(st['reasoning'])} | {cage} |")
+                     f"{goal} | {based} | {_cell(st['reasoning'])} | "
+                     f"{_cell(st.get('expect'), 120) or '-'} | "
+                     f"{_cell(st.get('learned'), 160) or '-'} | {cage} |")
     if run.events:
         lines += ["", "Turns of the model that were not a step:", ""]
         for ev in run.events:
@@ -551,10 +612,11 @@ def to_markdown(report: Report) -> str:
         lines += [f"Telemetry window: {report.window[0]} to {report.window[1]}", ""]
     run = report.run
     if run:
-        lines += [f"Planner: {run.label}", ""]
+        lines += [f"Planner: {run.label}", "", f"Pace: {run.pace}", ""]
         lines += _summary_markdown(run.paths, run.path_choices)
         lines += _worklist_markdown(run.paths, run.path_choices)
     lines += _gaps_markdown(report)
+    lines += pace_markdown(report.paces) + _logged_markdown(report.steps)
     if run:
         lines += _segments_markdown(run.network) + _paths_markdown(run.paths)
     lines += ["## Rules", ""]
