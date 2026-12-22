@@ -91,3 +91,29 @@ def test_each_step_says_its_goal_what_it_builds_on_and_what_it_learned(tmp_path)
     schemas = [q["schema"] for q in model.step_questions()]
     third = schemas[2]["anyOf"][0]["properties"]["based_on"]["items"]["enum"]
     assert third == [1, 2] and "based_on" not in schemas[0]["anyOf"][0]["properties"]
+
+
+def test_the_report_lists_hosts_and_services_from_the_run(tmp_path):
+    records = [
+        {"event": "run_start", "run_id": "h1", "mode": "scenario", "scope": ["10.0.0.0/24"],
+         "exclude": ["10.0.0.1/32"], "ts": "2026-12-22T10:00:00.000Z"},
+        {"event": "run_end", "run_id": "h1", "ts": "2026-12-22T11:00:00.000Z",
+         "stopped": "time limit (3600s)", "findings": [
+             {"ip": "10.0.0.7", "ports": [88, 554], "vendor": "Cam Inc",
+              "services": {"88": "http lighttpd", "554": "rtsp?"}},
+             {"ip": "10.0.0.8", "ports": [80, 515, 9100], "skipped": True},
+             {"ip": "10.0.0.9", "ports": []}]},
+    ]
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    report = Report(window=None, rules=[], coverage=[], run=run_trace(audit, None))
+    md = to_markdown(report)
+    assert "- **Scope:** 10.0.0.0/24, excluding 10.0.0.1" in md
+    assert "ended by: time limit (3600s)" in md
+    assert "- **Found:** 3 live hosts, 2 with open ports" in md
+    assert md.index("| 10.0.0.8 |") < md.index("| 10.0.0.7 |")   # most open ports first
+    assert "| 10.0.0.7 | Cam Inc | 88 http lighttpd; 554 rtsp? | - |" in md
+    assert "fragile device" in md and "No open ports found on: 10.0.0.9." in md
+    assert "Your SOC:** not checked yet" in md and "./dolos compare export.csv" in md
+    again = Report.from_json(report.to_json())
+    assert to_markdown(again) == md

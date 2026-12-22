@@ -226,3 +226,20 @@ def test_a_login_page_or_wordpress_fingerprint_leads_to_wordpress_enum():
                                                    ProcResult([], 0, "200", "", 0.1)])
     planner.observe(p, outcome)
     assert "wp:10.66.2.25:80" in _queued(planner)
+
+
+def test_findings_name_the_software_maker_and_skipped_hosts_for_the_report():
+    from pta.planner.observe import Service
+    from pta.planner.subnet_recon import HostState
+
+    planner = _planner()
+    planner.hosts["10.66.2.25"] = HostState("10.66.2.25", vendor="Cam Inc", services={
+        88: Service(88, "kerberos-sec", guessed=True), 443: Service(443, "http", "lighttpd", "1.4"),
+        554: Service(554)})
+    planner.hosts["10.66.2.26"] = HostState("10.66.2.26", services={9100: Service(9100)})
+    planner.skip_hosts(["10.66.2.26"])
+    found = {f["ip"]: f for f in planner.findings()}
+    assert found["10.66.2.25"]["services"] == {"88": "kerberos-sec?", "443": "http lighttpd 1.4"}
+    assert found["10.66.2.25"]["vendor"] == "Cam Inc" and found["10.66.2.25"]["ports"] == [
+        88, 443, 554]
+    assert found["10.66.2.26"]["skipped"] is True and "services" not in found["10.66.2.26"]

@@ -117,7 +117,7 @@ def test_executed_technique_without_a_firing_rule_is_a_blind_spot():
     report = Report(window=None, rules=[], coverage=cov)
     assert report.blind_spots == ["T1135"]
     assert cov[1].rules_silent == ["shares"]
-    assert "**blind spot**" in to_markdown(report)
+    assert "**not caught**" in to_markdown(report)
 
 
 def test_only_allowed_actions_inside_the_telemetry_window_count(tmp_path):
@@ -318,11 +318,13 @@ def test_the_report_opens_with_the_work_list_then_the_gaps():
     report = Report(window=("a", "b"), rules=results, coverage=cov,
                     run=RunTrace("r", {"kind": "llm", "model": "m"}, [], [], paths=[path]))
     md = to_markdown(report)
-    order = [md.index(h) for h in ("## Summary", "## Close these routes",
-                                   "## Where your detection falls short",
-                                   "## Evidence per route", "## Rules", "## Who drove the run")]
+    order = [md.index(h) for h in ("## Summary", "# Part 1", "## Close these routes",
+                                   "# Part 2", "## Your SIEM", "## Visible on the network",
+                                   "# Appendix", "## A. The Dolos rule pack", "### Rules",
+                                   "## C. Evidence per route", "## Who drove the run")]
+    assert "Where your detection falls short" not in md
     assert order == sorted(order)
     assert ("**References:** ATT&CK mitigations M1037 Filter Network Traffic. "
             "CIS Controls v8.1 safeguards 4.1.") in md
     assert "1. **HIGH: Passing on a logon**" in md and "10.66.2.12: require SMB signing" in md
-    assert "| T1046 | port_scan | nothing | not visible |" in md
+    assert "| T1046 | not visible |" in md and "| T1046 | port_scan | no |" in md

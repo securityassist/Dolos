@@ -18,7 +18,7 @@ verdict), its turns that did not become a step, and its closing assessment.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -93,6 +93,13 @@ class RunTrace:
     paths: list[dict[str, Any]] | None = None   # possible attack paths; None: turned off
     path_choices: list[dict[str, str]] = field(default_factory=list)   # the model's view of them
     pace: str = "normal"
+    # From run_start and run_end: what the report's header and host table show.
+    scope: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
+    started: str = ""
+    ended: str = ""
+    stopped: str = ""
+    findings: list[dict[str, Any]] = field(default_factory=list)   # per host, from run_end
 
     @property
     def label(self) -> str:
@@ -118,6 +125,8 @@ class Report:
     run: RunTrace | None = None
     steps: list[StepVisibility] = field(default_factory=list)   # per step: who recorded it
     paces: list[RulePace] = field(default_factory=list)          # per rule: its blind pace
+    # `pta compare`'s result for this run (compare.json): what the user's own SIEM saw.
+    soc: dict[str, Any] | None = None
 
     @property
     def gaps(self) -> list[TechniqueCoverage]:
@@ -144,8 +153,26 @@ class Report:
             "run": ({**asdict(self.run), "label": self.run.label,
                      "summary": summary(self.run.paths, self.run.path_choices)}
                     if self.run else None),
+            "soc": self.soc,
         }
         return json.dumps(data, indent=2, default=str)
+
+    @classmethod
+    def from_json(cls, text: str) -> Report:
+        """The report back from report.json, to render it again (after `pta compare`)."""
+        data = json.loads(text)
+
+        def load(kind: type, item: dict[str, Any]) -> Any:
+            return kind(**{f.name: item[f.name] for f in fields(kind) if f.name in item})
+
+        window = data.get("window")
+        return cls(window=tuple(window) if window else None,
+                   rules=[load(RuleResult, r) for r in data.get("rules") or []],
+                   coverage=[load(TechniqueCoverage, c) for c in data.get("coverage") or []],
+                   run=load(RunTrace, data["run"]) if data.get("run") else None,
+                   steps=[load(StepVisibility, st) for st in data.get("steps") or []],
+                   paces=[load(RulePace, pc) for pc in data.get("paces") or []],
+                   soc=data.get("soc"))
 
 
 def _parse_ts(value: str) -> datetime:
@@ -257,9 +284,15 @@ def run_trace(
     for st in steps:
         st["learned"] = learned.get(st["n"], "")
     policy = starts[-1].get("policy") if isinstance(starts[-1].get("policy"), dict) else {}
+    end = next((r for r in reversed(mine) if r.get("event") == "run_end"), {})
     return RunTrace(run_id=str(run_id), planner=planner, steps=steps, events=events,
                     assessment=assessment, network=network, paths=paths,
-                    path_choices=choices, pace=str(policy.get("pace") or "normal"))
+                    path_choices=choices, pace=str(policy.get("pace") or "normal"),
+                    scope=list(starts[-1].get("scope") or []),
+                    exclude=list(starts[-1].get("exclude") or []),
+                    started=str(starts[-1].get("ts") or ""), ended=str(end.get("ts") or ""),
+                    stopped=str(end.get("stopped") or ""),
+                    findings=[f for f in end.get("findings") or [] if isinstance(f, dict)])
 
 
 def run_rule(
@@ -606,56 +639,252 @@ NO_TELEMETRY = (
     "which checks it), then run again.")
 
 
-def to_markdown(report: Report) -> str:
-    lines = ["# Dolos report", ""]
-    if report.window:
-        lines += [f"Telemetry window: {report.window[0]} to {report.window[1]}", ""]
+QUERY_FILES = ("sentinel_query.kql", "splunk_query.spl", "elastic_query.esql")
+
+RULE_PACK_INTRO = (
+    "A check of the detection rules Dolos ships (in `detections/`, to import into your SIEM), "
+    "run on what Dolos's own sensor recorded. It tells you whether these rules work against "
+    "this kind of behaviour; it is not a verdict on your own detection. That is part 2.")
+
+
+def _header_markdown(report: Report) -> list[str]:
     run = report.run
+    lines = ["# Dolos report", ""]
     if run:
-        lines += [f"Planner: {run.label}", "", f"Pace: {run.pace}", ""]
-        lines += _summary_markdown(run.paths, run.path_choices)
-        lines += _worklist_markdown(run.paths, run.path_choices)
-    lines += _gaps_markdown(report)
-    lines += pace_markdown(report.paces) + _logged_markdown(report.steps)
-    if run:
-        lines += _segments_markdown(run.network) + _paths_markdown(run.paths)
-    lines += ["## Rules", ""]
+        if run.scope:
+            lines.append(f"- **Scope:** {', '.join(run.scope)}"
+                         + (f", excluding {', '.join(e.removesuffix('/32') for e in run.exclude)}"
+                            if run.exclude else ""))
+        if run.started:
+            lines.append(f"- **Run:** `{run.run_id}`, {run.started[:19].replace('T', ' ')} to "
+                         f"{(run.ended or '?')[:19].replace('T', ' ')} UTC"
+                         + (f", ended by: {run.stopped}" if run.stopped else ""))
+        lines += [f"- **Planner:** {run.label}", f"- **Pace:** {run.pace}"]
+    if report.window:
+        lines.append(f"- **Telemetry window:** {report.window[0]} to {report.window[1]}")
+    return lines + [""]
+
+
+def _open_hosts(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [f for f in findings if f.get("ports") or f.get("udp_ports")]
+
+
+def _soc_counts(soc: dict[str, Any]) -> tuple[int, int]:
+    techniques = [t for t in soc.get("techniques") or []
+                  if t.get("verdict") != "no network trace"]
+    return sum(1 for t in techniques if t.get("verdict") == "detected"), len(techniques)
+
+
+def _overview_markdown(report: Report) -> list[str]:
+    """The opening lines: what was found, what to close, and whether the SOC saw it."""
+    run = report.run
+    lines = ["## Summary", ""]
+    if run and run.findings:
+        live, open_ = len(run.findings), len(_open_hosts(run.findings))
+        lines.append(f"- **Found:** {live} live hosts, {open_} with open ports "
+                     "(part 1, *Hosts and services*).")
+    if run and run.paths is not None:
+        lines.append(f"- **To close:** {len(run.paths)} route(s) an attacker could take next"
+                     + (" (part 1, *Close these routes*)." if run.paths else "."))
+    if report.soc:
+        seen, total = _soc_counts(report.soc)
+        lines.append(f"- **Your SOC:** your SIEM saw {seen} of {total} techniques this run "
+                     "executed (part 2).")
+    else:
+        lines.append("- **Your SOC:** not checked yet. Part 2 says how, in three steps.")
+    lines.append("")
+    if run and run.paths:
+        lines += _summary_markdown(run.paths, run.path_choices)[2:]   # without its heading
+    return lines
+
+
+def _hosts_markdown(findings: list[dict[str, Any]]) -> list[str]:
+    """Every live host and what it runs, most open ports first."""
+    if not findings:
+        return []
+    lines = ["## Hosts and services", "",
+             "What each live host showed to anyone on this network, without logging in. "
+             "Software names come from nmap; a name with \"?\" is a guess from the port "
+             "number.", "",
+             "| Host | Maker | Open ports and software | Notes |", "|---|---|---|---|"]
+    def order(f: dict[str, Any]) -> tuple[int, list[int]]:
+        ports = len(f.get("ports") or []) + len(f.get("udp_ports") or [])
+        return -ports, [int(x) for x in str(f.get("ip") or "").split(".") if x.isdigit()]
+
+    shown = sorted(_open_hosts(findings), key=order)
+    for f in shown:
+        services = f.get("services") or {}
+        ports = [f"{p} {services[str(p)]}" if services.get(str(p)) else str(p)
+                 for p in f.get("ports") or []]
+        ports += [f"{p}/udp" for p in f.get("udp_ports") or []]
+        notes = []
+        if f.get("skipped"):
+            notes.append("fragile device (printer or control system): left alone after the "
+                         "first scan")
+        if f.get("domain"):
+            notes.append(f"domain {f['domain']}")
+        if f.get("smb_signing_required") is False:
+            notes.append("SMB signing not required")
+        if f.get("smbv1"):
+            notes.append("SMBv1 on")
+        if f.get("users"):
+            notes.append(f"{len(f['users'])} account names readable")
+        if f.get("shares"):
+            notes.append(f"shares: {', '.join(f['shares'][:5])}")
+        if f.get("wordpress"):
+            notes.append("WordPress")
+        if f.get("snmp"):
+            notes.append("SNMP answers a default community")
+        lines.append(f"| {f.get('ip')} | {_cell(f.get('vendor'), 40) or '-'} | "
+                     f"{_cell('; '.join(ports), 400)} | {_cell('; '.join(notes), 200) or '-'} |")
+    quiet = [str(f.get("ip")) for f in findings if f not in shown]
+    if quiet:
+        lines += ["", f"No open ports found on: {', '.join(quiet)}."]
+    return lines + [""]
+
+
+def _soc_markdown(report: Report, query_dir: str = "out") -> list[str]:
+    """Part 2: what the user's own SIEM saw, from `pta compare`; else how to find out."""
+    lines = ["## Your SIEM", ""]
+    soc = report.soc
+    if not soc:
+        files = ", ".join(f"`{query_dir}/{q}`" for q in QUERY_FILES)
+        return lines + [
+            "Not checked yet. This is the question that matters: did your SOC see what the "
+            "agent did? Three steps, nothing leaves this host:", "",
+            f"1. Run the query for your SIEM in your SIEM: {files}. It finds every alert "
+            "(and log row) in the run's time window that names the Dolos host.",
+            "2. Export the result as CSV or JSON.",
+            "3. Run `./dolos compare export.csv`. This section then shows, per technique, "
+            "whether your SIEM saw it and what to do if not.", ""]
+    seen, total = _soc_counts(soc)
+    alerts = len(soc.get("alerts") or [])
+    lines += [f"Your SIEM saw **{seen} of {total}** techniques this run executed "
+              f"({alerts} alerts on the Dolos host). *Missed*: the run did it and no alert on "
+              "the Dolos host covers it around that time.", "",
+              "| Technique | Executed by | Your SIEM | What to do |", "|---|---|---|---|"]
+    for t in soc.get("techniques") or []:
+        verdict = t.get("verdict")
+        shown = {"detected": "seen: " + _cell(", ".join(t.get("alerts") or []), 160),
+                 "missed": "**missed**"}.get(verdict, verdict)
+        lines.append(f"| {t.get('technique')} | {', '.join(t.get('actions') or [])} | "
+                     f"{shown} | {_cell(t.get('todo'), 300) or '-'} |")
+    if soc.get("unmatched_alerts"):
+        lines += ["", f"{len(soc['unmatched_alerts'])} alert(s) on the Dolos host fit no step: "
+                  "see `compare.md`."]
+    chain = soc.get("chain") or []
+    if chain:
+        from pta.detections.chain import StepChain
+        from pta.detections.chain import markdown as chain_markdown
+        steps = [StepChain(**{f.name: c[f.name] for f in fields(StepChain) if f.name in c})
+                 for c in chain]
+        block = chain_markdown(steps)
+        if block:   # the medians only; the step table is in compare.md
+            lines += ["", "How fast it went, in your SIEM:", "",
+                      *[ln for ln in block if ln.startswith("- **")]]
+    return lines + [""]
+
+
+def _visible_markdown(report: Report) -> list[str]:
+    """Dolos's sensor as a witness: which techniques left a trace on the network."""
+    if not report.coverage:
+        return []
+    lines = ["## Visible on the network", "",
+             "What Dolos's own sensor (Zeek, on this host) recorded of each technique. It is a "
+             "witness, not a verdict: if your SIEM missed a technique that was visible here, "
+             "the data existed on the network, and the gap is in what your SOC collects or in "
+             "its rules.", ""]
+    if report.window is None:
+        return lines + [f"**{NO_TELEMETRY}**", ""]
+    lines += ["| Technique | Executed by | Recorded by Dolos's sensor |", "|---|---|---|"]
+    for c in report.coverage:
+        if c.no_trace:
+            seen = "sends nothing on the network"
+        elif c.seen_by:
+            seen = "yes: " + ", ".join(c.seen_by)
+        else:
+            seen = "no" if c.visible is False else "not measured"
+        lines.append(f"| {c.technique} | {', '.join(c.actions)} | {_cell(seen, 120)} |")
+    return lines + [""]
+
+
+def _rule_pack_markdown(report: Report) -> list[str]:
+    """Appendix A: the shipped rules on Dolos's own sensor."""
+    lines = ["## A. The Dolos rule pack on Dolos's sensor", "", RULE_PACK_INTRO, ""]
     if report.window is None and report.rules:
         lines += [f"**{NO_TELEMETRY}**", ""]
-    lines += ["Rules marked *sensor set* need a network sensor or web server log of their own; "
-              "the others run on what an endpoint-heavy Sentinel collects.", "",
-              "| Rule | Severity | Techniques | In Sentinel | Result |", "|---|---|---|---|---|"]
-    for r in report.rules:
-        if r.error:
-            result = f"ERROR: {r.error}"
-        elif r.fired:
-            result = f"**fires** ({r.rows} rows)"
-        else:
-            result = "does not fire" if r.telemetry else "no telemetry from its source"
-        where = ("*sensor set*: " if r.sensor else "") + _cell(r.sentinel, 120)
-        lines.append(f"| {r.name} | {r.severity} | {', '.join(r.techniques)} | {where} "
-                     f"| {result} |")
-    lines += ["", "## Coverage of what the run executed", ""]
-    if not report.coverage:
-        lines.append("No executed actions found in the audit log for this telemetry window.")
-    else:
-        lines += ["| Technique | Executed by | Recorded by | Detected by | Verdict |",
+    if report.coverage:
+        caught = sum(1 for c in report.coverage if c.verdict == "detected")
+        lines += [f"The rules caught {caught} of {len(report.coverage)} techniques this run "
+                  "executed.", "",
+                  "| Technique | Executed by | Recorded by | Caught by | Verdict |",
                   "|---|---|---|---|---|"]
         for c in report.coverage:
-            verdict = {"detected": "detected", "blind spot": "**blind spot**",
+            verdict = {"detected": "caught", "blind spot": "**not caught**",
                        "no telemetry": "no telemetry",
                        "no network trace": "no network trace"}[c.verdict]
             seen = ", ".join(c.seen_by) or {False: "nothing", None: "-"}.get(c.visible, "-")
             lines.append(f"| {c.technique} | {', '.join(c.actions)} | {_cell(seen, 80)} | "
                          f"{', '.join(c.rules_fired) or '-'} | {verdict} |")
+        notes = []
         if report.no_telemetry:
-            lines += ["", "*No telemetry*: every rule for this technique needs a log source "
-                      "that delivered nothing (for example the servers' own logs, which live "
-                      "in your SIEM, not in Dolos). Check those rules in your SIEM."]
+            notes.append("*No telemetry*: every rule for this technique needs a log source "
+                         "that delivered nothing (for example the servers' own logs, which "
+                         "live in your SIEM, not in Dolos).")
         if any(c.verdict == "no network trace" for c in report.coverage):
-            lines += ["", "*No network trace*: " + "; ".join(
+            notes.append("*No network trace*: " + "; ".join(
                 f"{a}: {why}" for a, why in NO_NETWORK_TRACE.items()) + ". No rule can see "
-                "these; they are not counted as blind spots."]
+                "these.")
+        lines += ["", *notes] if notes else []
+        gaps = report.gaps
+        if gaps:
+            lines += ["", "### What would make the rules catch it", "",
+                      "Not visible: collect a source. Visible but no rule: write one. Visible "
+                      "and a rule that stayed silent: tune it.", "",
+                      "| Technique | Gap | What to do |", "|---|---|---|"]
+            lines += [f"| {c.technique} | {c.gap} | {_cell(c.todo, 240)} |" for c in gaps]
+        lines.append("")
+    if report.rules:
+        lines += ["### Rules", "",
+                  "Rules marked *sensor set* need a network sensor or web server log of their "
+                  "own; the others run on what an endpoint-heavy Sentinel collects.", "",
+                  "| Rule | Severity | Techniques | In Sentinel | Result |",
+                  "|---|---|---|---|---|"]
+        for r in report.rules:
+            if r.error:
+                result = f"ERROR: {r.error}"
+            elif r.fired:
+                result = f"**fires** ({r.rows} rows)"
+            else:
+                result = "does not fire" if r.telemetry else "no telemetry from its source"
+            where = ("*sensor set*: " if r.sensor else "") + _cell(r.sentinel, 120)
+            lines.append(f"| {r.name} | {r.severity} | {', '.join(r.techniques)} | {where} "
+                         f"| {result} |")
+        lines.append("")
+    pace = pace_markdown(report.paces, relevant_only=True)
+    if pace:
+        lines += pace[:-1] + ["", "Only the rules this run measured, or that would be blind "
+                              "at this pace; every rule is in report.json.", ""]
+    return lines
+
+
+def to_markdown(report: Report, query_dir: str = "out") -> str:
+    run = report.run
+    lines = _header_markdown(report) + _overview_markdown(report)
+    lines += ["# Part 1: what an intruder learns", ""]
     if run:
-        lines += [""] + _drive_markdown(run)
+        lines += _worklist_markdown(run.paths, run.path_choices)
+        lines += _hosts_markdown(run.findings) + _segments_markdown(run.network)
+    lines += ["# Part 2: would your SOC have seen it", ""]
+    lines += _soc_markdown(report, query_dir) + _visible_markdown(report)
+    lines += ["# Appendix", ""]
+    lines += _rule_pack_markdown(report)
+    timeline = _logged_markdown(report.steps)
+    if timeline:
+        lines += ["## B. " + timeline[0].removeprefix("## "), *timeline[1:]]
+    if run:
+        evidence = _paths_markdown(run.paths)
+        if evidence:
+            lines += ["## C. " + evidence[0].removeprefix("## "), *evidence[1:]]
+        lines += _drive_markdown(run)
     return "\n".join(lines) + "\n"

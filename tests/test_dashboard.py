@@ -173,6 +173,7 @@ def test_a_report_from_an_earlier_run_is_not_shown(dash):
     Path("out/report.json").write_text(json.dumps({"rules": [], "coverage": []}))
     dashboard.run_dir.update_state(status="finished", started="2000-01-01T00:00:00Z")
     assert call(port, "GET", "/api/state")[1]["report"]["path"] == "out/report.md"
+    assert call(port, "GET", "/api/state")[1]["report"]["query_dir"] == "out"
     dashboard.run_dir.update_state(status="running", started="2999-01-01T00:00:00Z")
     assert call(port, "GET", "/api/state")[1]["report"] is None
 

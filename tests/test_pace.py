@@ -107,7 +107,7 @@ def test_the_run_pace_decides_the_verdict():
     assert by["kerberos_user_enumeration"].verdict == "blind at this pace"
     assert by["ad_srv_record_enumeration"].verdict == "not measured in this run"
     md = "\n".join(markdown(list(by.values())))
-    assert "## At what pace your rules go blind" in md and "10 in 15.0 min" in md
+    assert "### At what pace the rules go blind" in md and "10 in 15.0 min" in md
     assert "lower MinPorts or lengthen the window" in md and "honeytoken" in md
 
 
@@ -151,3 +151,17 @@ def test_the_window_knows_when_it_closes():
     assert night.seconds_left(dt.datetime(2026, 12, 22, 12, 0, tzinfo=utc)) == 0
     all_day = Window(("mon",), dt.time(0), None, utc)
     assert all_day.seconds_left(dt.datetime(2026, 12, 21, 22, 0, tzinfo=utc)) == 2 * 3600
+
+
+def test_the_report_shows_only_the_paces_that_matter():
+    from pta.detections.pace import RulePace
+    from pta.detections.pace import markdown as pace_markdown
+
+    measured = RulePace("a", "Rule A", ["T1046"], 10, "Min", 900, 100.0, run_interval_s=1.0,
+                        verdict="fires at this pace")
+    unmeasured = RulePace("b", "Rule B", ["T1018"], 5, "Min", 900, 225.0,
+                          verdict="not measured in this run")
+    md = "\n".join(pace_markdown([measured, unmeasured], relevant_only=True))
+    assert "Rule A" in md and "Rule B" not in md
+    assert "Rule B" in "\n".join(pace_markdown([measured, unmeasured]))
+    assert pace_markdown([unmeasured], relevant_only=True) == []

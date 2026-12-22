@@ -400,6 +400,16 @@ class SubnetReconPlanner:
         out = []
         for ip, h in sorted(self.hosts.items(), key=lambda kv: ipaddress.ip_address(kv[0])):
             entry: dict[str, Any] = {"ip": ip, "ports": sorted(h.services)}
+            # What runs on each port, for the report's host table: nmap's name, product and
+            # version, a guessed name marked with "?".
+            named = {str(port): _service_text(svc) for port, svc in sorted(h.services.items())}
+            named = {port: text for port, text in named.items() if text}
+            if named:
+                entry["services"] = named
+            if h.vendor:
+                entry["vendor"] = h.vendor
+            if ip in self.skipped:
+                entry["skipped"] = True
             if h.udp:
                 entry["udp_ports"] = sorted(h.udp)
             if h.domain or h.dns_domain:
@@ -1122,3 +1132,9 @@ class SubnetReconPlanner:
         for status, path in hits:
             host.http_seen.setdefault(path, status)
         return bool(hits)
+
+
+def _service_text(svc: Any) -> str:
+    """'http lighttpd 1.4' for the report; '' when nmap said nothing about the port."""
+    name = f"{svc.name}?" if getattr(svc, "guessed", False) and svc.name else svc.name
+    return " ".join(x for x in (name, svc.product, svc.version) if x)[:120]

@@ -166,6 +166,7 @@ class Dashboard:
             if written < run_start.timestamp():
                 return None
         data["path"] = str(path.with_suffix(".md"))
+        data["query_dir"] = str(path.parent)   # where the SIEM queries of the run are
         # The whole report, as text: the page renders it without HTML (no innerHTML).
         try:
             text = path.with_suffix(".md").read_text(encoding="utf-8")

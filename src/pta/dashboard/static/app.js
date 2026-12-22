@@ -337,13 +337,41 @@ function renderResults(view) {
 const IMPACT = { high: "bad", medium: "warn", low: "muted" };
 
 const VERDICT = {
-  "detected": ["detected", "ok"],
-  "blind spot": ["blind spot", "bad"],
+  "detected": ["caught", "ok"],
+  "blind spot": ["not caught", "bad"],
   "no telemetry": ["no telemetry", "warn"],
   "no network trace": ["no network trace", "muted"],
 };
 
+const QUERY_FILES = ["sentinel_query.kql", "splunk_query.spl", "elastic_query.esql"];
+
 let renderedReport = null;
+
+function openHosts(findings) {
+  return findings.filter((f) => (f.ports || []).length || (f.udp_ports || []).length);
+}
+
+function hostNotes(f) {
+  const notes = [];
+  if (f.skipped) notes.push("fragile device: left alone after the first scan");
+  if (f.domain) notes.push(`domain ${f.domain}`);
+  if (f.smb_signing_required === false) notes.push("SMB signing not required");
+  if (f.smbv1) notes.push("SMBv1 on");
+  if ((f.users || []).length) notes.push(`${f.users.length} account names readable`);
+  if ((f.shares || []).length) notes.push(`shares: ${f.shares.slice(0, 5).join(", ")}`);
+  if ((f.wordpress || []).length) notes.push("WordPress");
+  if (f.snmp) notes.push("SNMP answers a default community");
+  return notes.join("; ") || "–";
+}
+
+function ipKey(ip) {
+  return String(ip || "").split(".").reduce((n, x) => n * 256 + (Number(x) || 0), 0);
+}
+
+function socCounts(soc) {
+  const t = (soc.techniques || []).filter((x) => x.verdict !== "no network trace");
+  return [t.filter((x) => x.verdict === "detected").length, t.length];
+}
 
 function renderReport(view) {
   const rep = view.report;
@@ -359,6 +387,27 @@ function renderReport(view) {
       ...(rep.markdown_cut ? [el("p", { cls: "muted" }, "(cut short: open the file for the rest)")] : []));
   }
   $("report-planner").textContent = run ? `Planner: ${run.label}` : "";
+
+  // Summary: what was found, what to close, whether the SOC saw it.
+  const findings = (run && run.findings) || [];
+  const paths = (run && run.paths) || [];
+  const facts = [];
+  if (findings.length) {
+    facts.push(el("li", {}, el("strong", {}, "Found: "),
+      `${findings.length} live hosts, ${openHosts(findings).length} with open ports.`));
+  }
+  if (run && run.paths) {
+    facts.push(el("li", {}, el("strong", {}, "To close: "),
+      `${paths.length} route(s) an attacker could take next.`));
+  }
+  if (rep.soc) {
+    const [seen, total] = socCounts(rep.soc);
+    facts.push(el("li", {}, el("strong", {}, "Your SOC: "),
+      `your SIEM saw ${seen} of ${total} techniques this run executed.`));
+  } else {
+    facts.push(el("li", {}, el("strong", {}, "Your SOC: "), "not checked yet; see part 2."));
+  }
+  $("summary-facts").replaceChildren(...facts);
   const sum = (run && run.summary) || null;
   $("summary-box").hidden = !(sum && sum.lines && sum.lines.length);
   $("summary-note").textContent = sum && sum.by_model
@@ -366,8 +415,10 @@ function renderReport(view) {
     : "By the fixed rules: the routes with the most impact. No model text.";
   $("summary").replaceChildren(...((sum && sum.lines) || []).map((l) =>
     el("li", {}, el("strong", {}, l.title), ` (${l.facts})`, l.reason ? `. Why first: ${l.reason}` : "")));
-  const paths = (run && run.paths) || [];
-  $("paths-box").hidden = !paths.length;
+
+  // Part 1: routes to close, hosts and services.
+  $("paths-box").hidden = !(run && run.paths);
+  $("paths-none").hidden = paths.length > 0;
   $("paths").replaceChildren(...paths.map((p) => {
     const actions = (p.actions || []).map((a) =>
       el("li", {}, el("span", { cls: "mono" }, a.host), ": ", a.do));
@@ -376,16 +427,62 @@ function renderReport(view) {
       el("strong", {}, p.title),
       actions.length ? el("ul", {}, ...actions) : el("div", { cls: "muted" }, p.close));
   }));
+  const open = openHosts(findings).sort((a, b) =>
+    ((b.ports || []).length + (b.udp_ports || []).length)
+    - ((a.ports || []).length + (a.udp_ports || []).length) || ipKey(a.ip) - ipKey(b.ip));
+  $("hosts-box").hidden = !findings.length;
+  replaceRows($("report-hosts-table").tBodies[0], open.map((f) => {
+    const svc = f.services || {};
+    const ports = (f.ports || []).map((p) => (svc[String(p)] ? `${p} ${svc[String(p)]}` : String(p)))
+      .concat((f.udp_ports || []).map((p) => `${p}/udp`));
+    return el("tr", {},
+      el("td", { cls: "mono" }, f.ip),
+      el("td", {}, f.vendor || "–"),
+      el("td", { cls: "mono" }, ports.join("; ")),
+      el("td", {}, hostNotes(f)));
+  }));
+  const quiet = findings.filter((f) => !open.includes(f)).map((f) => f.ip);
+  $("hosts-quiet").textContent = quiet.length ? `No open ports found on: ${quiet.join(", ")}.` : "";
+
+  // Part 2: the user's SIEM (from `dolos compare`), and the sensor as a witness.
+  const soc = rep.soc || null;
+  $("soc-todo").hidden = !!soc;
+  $("soc-box").hidden = !soc;
+  const dir = rep.query_dir || "out";
+  $("soc-queries").textContent = QUERY_FILES.map((q) => `${dir}/${q}`).join(", ");
+  if (soc) {
+    const [seen, total] = socCounts(soc);
+    $("soc-summary").textContent = `Your SIEM saw ${seen} of ${total} techniques this run ` +
+      `executed (${(soc.alerts || []).length} alerts on the Dolos host). Missed: the run did ` +
+      "it and no alert on the Dolos host covers it around that time.";
+    replaceRows($("soc-table").tBodies[0], (soc.techniques || []).map((t) => el("tr", {},
+      el("td", { cls: "mono" }, t.technique),
+      el("td", { cls: "mono" }, (t.actions || []).join(", ")),
+      el("td", {}, t.verdict === "detected"
+        ? badge("seen", "ok") : t.verdict === "missed" ? badge("missed", "bad") : badge(t.verdict, "muted"),
+      t.verdict === "detected" ? ` ${(t.alerts || []).join(", ")}` : ""),
+      el("td", {}, t.todo || "–"))));
+  }
   const coverage = rep.coverage || [];
+  replaceRows($("visible-table").tBodies[0], coverage.map((c) => {
+    let seen;
+    if (c.no_trace) seen = badge("sends nothing", "muted");
+    else if ((c.seen_by || []).length) seen = el("span", {}, badge("yes", "ok"), ` ${c.seen_by.join(", ")}`);
+    else seen = c.visible === false ? badge("no", "bad") : badge("not measured", "muted");
+    return el("tr", {},
+      el("td", { cls: "mono" }, c.technique),
+      el("td", { cls: "mono" }, (c.actions || []).join(", ")),
+      el("td", {}, seen));
+  }));
+
+  // Appendix: the Dolos rule pack on Dolos's own sensor.
   const gaps = coverage.filter((c) => c.gap);
-  $("gaps-box").hidden = !coverage.length;
-  $("gaps-summary").textContent =
-    `${coverage.filter((c) => c.verdict === "detected").length} of ${coverage.length} ` +
-    "techniques detected. Not visible: collect a log source. Visible but no rule: write one. " +
-    "Visible and a rule stayed silent: tune it.";
+  $("gaps-summary").textContent = coverage.length
+    ? `The rules caught ${coverage.filter((c) => c.verdict === "detected").length} of ` +
+      `${coverage.length} techniques this run executed.` : "";
+  $("gaps-box").hidden = !gaps.length;
   replaceRows($("gaps-table").tBodies[0], gaps.map((c) => el("tr", {},
     el("td", { cls: "mono" }, c.technique),
-    el("td", { cls: "mono" }, (c.seen_by || []).join(", ") || (c.visible === false ? "nothing" : "–")),
     el("td", {}, badge(c.gap, c.gap === "not visible" ? "bad" : "warn")),
     el("td", {}, c.todo || ""))));
   replaceRows($("coverage-table").tBodies[0], coverage.map((c) => {

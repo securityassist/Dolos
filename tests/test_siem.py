@@ -371,3 +371,37 @@ def test_the_splunk_and_elastic_queries_ask_for_the_chain(tmp_path):
     assert "_indextime" in spl and 'Kind="telemetry"' in spl
     esql = correlation_query(run, siem="elastic")
     assert "event.ingested" in esql and "<telemetry.csv>" in esql
+
+
+def test_compare_fills_in_part_2_of_the_same_runs_report(tmp_path, capsys):
+    from pta.detections.evaluate import Report, RunTrace
+    from pta.detections.evaluate import to_markdown as report_markdown
+
+    audit = _audit(tmp_path)
+    report = Report(window=None, rules=[], coverage=[],
+                    run=RunTrace("r42", {"kind": "scripted"}, [], [], paths=[]))
+    (tmp_path / "report.json").write_text(report.to_json())
+    (tmp_path / "report.md").write_text(report_markdown(report))
+    assert "Not checked yet" in (tmp_path / "report.md").read_text()
+    export = _export(tmp_path, [
+        '2026-12-18T10:00:30Z,2026-12-18T10:02:00Z,Port scan,Medium,X,X,,"[""T1046""]",,,,a1'])
+    assert main(["compare", str(export), "--audit", str(audit), "--out", str(tmp_path)]) == 0
+    assert "part 2 now shows what your SIEM saw" in capsys.readouterr().out
+    md = (tmp_path / "report.md").read_text()
+    assert "Not checked yet" not in md and "Your SIEM saw **1 of" in md
+    assert "| T1046 | port_scan | seen: Port scan |" in md
+    assert json.loads((tmp_path / "report.json").read_text())["soc"]["run"]["run_id"] == "r42"
+
+
+def test_compare_leaves_another_runs_report_alone(tmp_path):
+    from pta.detections.evaluate import Report, RunTrace
+
+    audit = _audit(tmp_path)
+    report = Report(window=None, rules=[], coverage=[],
+                    run=RunTrace("old1", {"kind": "scripted"}, [], []))
+    (tmp_path / "report.json").write_text(report.to_json())
+    (tmp_path / "report.md").write_text("untouched\n")
+    export = _export(tmp_path, [
+        '2026-12-18T10:00:30Z,2026-12-18T10:02:00Z,Port scan,Medium,X,X,,"[""T1046""]",,,,a1'])
+    assert main(["compare", str(export), "--audit", str(audit), "--out", str(tmp_path)]) == 0
+    assert (tmp_path / "report.md").read_text() == "untouched\n"

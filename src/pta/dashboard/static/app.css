@@ -88,6 +88,12 @@ h3 {
   margin: 20px 0 8px; font-family: var(--mono); font-size: .72rem; font-weight: 600;
   letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
 }
+h3.part {
+  margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line);
+  font-size: .8rem; color: var(--text);
+}
+h3.inline { display: inline; }
+h4 { margin: 18px 0 6px; font-size: .95rem; font-weight: 600; }
 .muted { color: var(--muted); }
 .small { font-size: .82rem; margin: 12px 0 0; }
 .mono { font-family: var(--mono); font-size: .86em; }

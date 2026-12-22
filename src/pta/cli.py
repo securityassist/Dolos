@@ -123,9 +123,25 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
 
     rules = load_rules(detections)
     report = evaluate(Kusto(url), rules, audit)
+    out = Path(out_dir)
+    report.soc = _soc_of(out, report.run.run_id if report.run else None)
 
-    if report.run:
-        print(f"planner: {report.run.label}")
+    run = report.run
+    if run:
+        print(f"planner: {run.label}")
+        if run.findings:
+            open_ = sum(1 for f in run.findings if f.get("ports") or f.get("udp_ports"))
+            print(f"found: {len(run.findings)} live hosts, {open_} with open ports")
+        if run.paths is not None:
+            print(f"to close: {len(run.paths)} route(s)")
+    if report.soc:
+        seen = sum(1 for t in report.soc.get("techniques") or [] if t.get("verdict") == "detected")
+        print(f"your SOC: your SIEM saw {seen} of {len(report.soc.get('techniques') or [])} "
+              "techniques")
+    else:
+        print(f"your SOC: not checked yet; run {out_dir}/sentinel_query.kql (or the .spl / "
+              ".esql) in your SIEM, export it, then `dolos compare export.csv`")
+    print("\nDolos rule pack on Dolos's own sensor (appendix A; not a verdict on your SOC):")
     for r in report.rules:
         if r.error:
             status = "ERROR"
@@ -137,21 +153,47 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
         if r.error:
             print(f"         {r.error}")
     if report.coverage:
-        print("\ncoverage of executed techniques:")
+        print("\nrule pack coverage of executed techniques:")
         for c in report.coverage:
             print(f"  {c.technique:<11} {c.verdict.upper():<13} by "
                   f"{', '.join(c.rules_fired) or '-'}  (executed by {', '.join(c.actions)})")
         if report.gaps:
-            print(f"\nwhere detection falls short ({len(report.gaps)}):")
+            print(f"\nwhere the rule pack falls short ({len(report.gaps)}):")
             for c in report.gaps:
                 print(f"  {c.technique:<11} {c.gap:<18} {c.todo}")
 
-    out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "report.md").write_text(to_markdown(report), encoding="utf-8")
+    (out / "report.md").write_text(to_markdown(report, query_dir=out_dir), encoding="utf-8")
     (out / "report.json").write_text(report.to_json(), encoding="utf-8")
     print(f"\nwrote {out / 'report.md'} and {out / 'report.json'}")
     return report
+
+
+def _soc_of(out: Path, run_id: str | None) -> dict | None:
+    """compare.json in `out`, if it is this run's: what the user's SIEM saw."""
+    try:
+        data = json.loads((out / "compare.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if run_id and (data.get("run") or {}).get("run_id") == run_id else None
+
+
+def _add_soc_to_report(out: Path, compare_json: str) -> bool:
+    """Render report.md again with part 2 filled in, if report.json is the same run's."""
+    from pta.detections import to_markdown
+    from pta.detections.evaluate import Report
+
+    try:
+        report = Report.from_json((out / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    soc = json.loads(compare_json)
+    if not report.run or report.run.run_id != (soc.get("run") or {}).get("run_id"):
+        return False
+    report.soc = soc
+    (out / "report.md").write_text(to_markdown(report, query_dir=str(out)), encoding="utf-8")
+    (out / "report.json").write_text(report.to_json(), encoding="utf-8")
+    return True
 
 
 def cmd_evaluate(args: argparse.Namespace) -> int:
@@ -238,6 +280,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
     (out / "compare.md").write_text(to_markdown(result), encoding="utf-8")
     (out / "compare.json").write_text(result.to_json(), encoding="utf-8")
     print(f"\nwrote {out / 'compare.md'} and {out / 'compare.json'}")
+    if _add_soc_to_report(out, result.to_json()):
+        print(f"updated {out / 'report.md'}: part 2 now shows what your SIEM saw")
     return 0
 
 

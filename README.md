@@ -66,8 +66,8 @@ how, and what remains your organization's responsibility.
 6. [The report](#the-report)
     - [Network segments](#network-segments)
     - [Close these routes](#close-these-routes)
-    - [Where your detection falls short](#where-your-detection-falls-short)
-    - [At what pace your rules go blind](#at-what-pace-your-rules-go-blind)
+    - [Where the rule pack falls short](#where-the-rule-pack-falls-short)
+    - [At what pace the rules go blind](#at-what-pace-the-rules-go-blind)
     - [Why the agent took each step](#why-the-agent-took-each-step)
 7. [Detections](#detections)
     - [How the rules read your logs (ASIM)](#how-the-rules-read-your-logs-asim)
@@ -491,26 +491,41 @@ dashboard:
   proposes 4 hours for `slow` and 12 for `crawl`).
 - **One run is enough to learn where your rules go blind.** The report works out, per rule, at
   which pace it stops firing, and puts that next to the pace this run actually had:
-  [At what pace your rules go blind](#at-what-pace-your-rules-go-blind).
+  [At what pace the rules go blind](#at-what-pace-the-rules-go-blind).
 
 ## The report
 
-The report is a work list, not a description. `out/report.md` (and the dashboard) opens with
-a short **summary** (the three routes to close first), then **what to close**, most impact
-first, with a concrete action per host; then **where your detection falls short**, per
-technique the run executed: did any log source record it, and what closes the gap. Then **at
-what pace your rules go blind** and **when each step showed up in the logs**. The network
-segments, the evidence per route, the rules, the coverage and the run's trace follow. The
-dashboard shows the same report in full.
+The report is a work list, not a description. It answers two questions, in this order.
+`out/report.md` and the dashboard (where it is the first card once a run has ended) show the
+same parts:
+
+- **Summary:** how many hosts were found, how many routes to close, and whether your SOC saw
+  the run (or that this is not checked yet).
+- **Part 1: what an intruder learns.** *Close these routes*, most impact first, with a concrete
+  action per host; *Hosts and services*: every live host, its maker and what runs on each
+  open port, with notes such as a fragile device that was left alone; and the *network
+  segments*.
+- **Part 2: would your SOC have seen it.** *Your SIEM*: the result of
+  [`dolos compare`](#matching-a-run-with-your-siem), per technique seen or missed and what to
+  do. Until you have run it, this part gives the three steps. *Visible on the network*: what
+  Dolos's own sensor recorded of each technique. That is a witness, not a verdict: if your SIEM
+  missed something that was visible here, the data existed, and the gap is in what your SOC
+  collects or in its rules.
+- **Appendix:** A. the [Dolos rule pack](#where-the-rule-pack-falls-short) run on Dolos's own
+  sensor (which of the shipped rules caught what, what would make them catch the rest, and
+  [at what pace they go blind](#at-what-pace-the-rules-go-blind)); B. when each step showed up in
+  the logs; C. the evidence per route; and who drove the run, with the agent's trace.
 
 ```text
-close these routes, most impact first (not tested; evidence in the report):
-  1. HIGH   Passing on a logon to a server without SMB signing: 10.66.2.12
-       10.66.2.12: require SMB signing (Group Policy 'Microsoft network server: Digitally sign…
-  2. HIGH   Known account names and a place to log on with them: 10.66.2.13
-       10.66.2.13: turn off account listing over SMB null session (RestrictAnonymous, no ano…
-where detection falls short (1):
-  T1602.001   rule did not fire  tune snmp_default_community: check the threshold at the top…
+planner: local LLM agent (qwen3.5:4b): it chose every step
+found: 18 live hosts, 7 with open ports
+to close: 2 route(s)
+your SOC: not checked yet; run out/sentinel_query.kql (or the .spl / .esql) in your SIEM,
+export it, then `dolos compare export.csv`
+
+Dolos rule pack on Dolos's own sensor (appendix A; not a verdict on your SOC):
+  FIRES   tcp_port_scan                  18 rows  Dolos - TCP port scan against a single host
+  ...
 ```
 
 When a run ends, Dolos loads its own sensor's telemetry from that run into Kusto and
@@ -630,9 +645,11 @@ references to maintained standards for the fix:
 
 An empty list does not prove that there is no path, only that these rules found none.
 
-### Where your detection falls short
+### Where the rule pack falls short
 
-Seeing something and alerting on it are different, and need different work. For every step
+This is appendix A of the report: the rules Dolos ships, on what Dolos's own sensor recorded.
+It tells you whether those rules work against this behaviour before you import them; what
+your own SOC saw is part 2. Seeing something and alerting on it are different, and need different work. For every step
 the cage ran, Dolos searches the loaded telemetry for rows from its own address to that step's
 targets while the step ran, and notes which log source recorded it (for Dolos's own sensor
 the log it wrote, such as "Zeek conn" or "Zeek dce_rpc"; for a server, its product, such as
@@ -665,7 +682,7 @@ to the same target; the planner runs one step at a time, so that rarely matters.
 - **no network trace** for a technique that only `passive_discovery` (sends nothing) or
   `tls_cert_inspect` (an ordinary TLS handshake) executed: there is nothing for a rule to see.
 
-### At what pace your rules go blind
+### At what pace the rules go blind
 
 A counting rule fires when enough events fall inside its window: `tcp_port_scan` needs 10
 ports on one host within 15 minutes. An intruder who leaves more than the window divided by

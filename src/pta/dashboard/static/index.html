@@ -23,6 +23,112 @@
   <main>
     <div id="banner" class="banner" hidden></div>
 
+    <section class="card" id="report-card" hidden>
+      <div class="card-head">
+        <h2>Report</h2>
+        <span id="report-meta" class="muted mono"></span>
+      </div>
+      <p id="report-planner" class="planner-line"></p>
+      <h3>Summary</h3>
+      <ul id="summary-facts"></ul>
+      <div id="summary-box" hidden>
+        <p id="summary-note" class="muted small"></p>
+        <ol id="summary"></ol>
+      </div>
+
+      <h3 class="part">Part 1: what an intruder learns</h3>
+      <div id="paths-box">
+        <h4>Close these routes</h4>
+        <p class="muted small">Most impact first: high gives an attacker accounts or the domain,
+          medium data or a foothold, low information. Dolos tested none of it; the report holds
+          the evidence and the assumptions.</p>
+        <ol id="paths" class="worklist"></ol>
+        <p id="paths-none" class="muted" hidden>No route follows from what this run saw. That
+          does not prove there is none.</p>
+      </div>
+      <div id="hosts-box" hidden>
+        <h4>Hosts and services</h4>
+        <p class="muted small">What each live host showed to anyone on this network, without
+          logging in. A name with "?" is a guess from the port number.</p>
+        <div class="table-wrap">
+          <table id="report-hosts-table">
+            <thead><tr><th>Host</th><th>Maker</th><th>Open ports and software</th><th>Notes</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="hosts-quiet" class="muted small"></p>
+      </div>
+
+      <h3 class="part">Part 2: would your SOC have seen it</h3>
+      <div id="soc-todo" hidden>
+        <p>Not checked yet. This is the question that matters: did your SOC see what the agent
+          did? Three steps, nothing leaves this host:</p>
+        <ol>
+          <li>Run the query for your SIEM in your SIEM: <span id="soc-queries" class="mono"></span>.
+            It finds every alert in the run's time window that names the Dolos host.</li>
+          <li>Export the result as CSV or JSON.</li>
+          <li>Run <span class="mono">./dolos compare export.csv</span>. This section then shows
+            what your SIEM saw.</li>
+        </ol>
+      </div>
+      <div id="soc-box" hidden>
+        <p id="soc-summary"></p>
+        <div class="table-wrap">
+          <table id="soc-table">
+            <thead><tr><th>Technique</th><th>Executed by</th><th>Your SIEM</th><th>What to do</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <h4>Visible on the network</h4>
+      <p class="muted small">What Dolos's own sensor (Zeek, on this host) recorded of each
+        technique. A witness, not a verdict: if your SIEM missed a technique that was visible
+        here, the data existed, and the gap is in what your SOC collects or in its rules.</p>
+      <div class="table-wrap">
+        <table id="visible-table">
+          <thead><tr><th>Technique</th><th>Executed by</th><th>Recorded by Dolos's sensor</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <details id="rulepack-box">
+        <summary><h3 class="inline">Appendix: the Dolos rule pack on Dolos's sensor</h3></summary>
+        <p class="muted small">A check of the detection rules Dolos ships (to import into your
+          SIEM), run on what Dolos's own sensor recorded. Whether these rules work against this
+          behaviour; not a verdict on your own detection.</p>
+        <p id="gaps-summary" class="muted small"></p>
+        <div class="table-wrap">
+          <table id="coverage-table">
+            <thead><tr><th>Technique</th><th>Executed by</th><th>Recorded by</th><th>Caught by</th><th>Verdict</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="gaps-box" hidden>
+          <h4>What would make the rules catch it</h4>
+          <div class="table-wrap">
+            <table id="gaps-table">
+              <thead><tr><th>Technique</th><th>Gap</th><th>What to do</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <h4>Rules</h4>
+        <div class="table-wrap">
+          <table id="rules-table">
+            <thead><tr><th>Rule</th><th>Severity</th><th>Techniques</th><th>In Sentinel</th><th>Result</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
+      <details id="full-report-box" hidden>
+        <summary><h3 class="inline">Full report</h3></summary>
+        <p class="muted small">The whole of <span id="full-report-path" class="mono"></span>: the
+          evidence per route with its references, the network segments, the timeline, the pace
+          of the rules and who drove the run.</p>
+        <div id="full-report" class="full-report"></div>
+      </details>
+    </section>
+
     <section class="card" id="config-card">
       <div class="card-head">
         <h2>Configuration</h2>
@@ -94,56 +200,6 @@
       <ul id="followups" class="followups"></ul>
     </section>
 
-    <section class="card" id="report-card" hidden>
-      <div class="card-head">
-        <h2>Report</h2>
-        <span id="report-meta" class="muted mono"></span>
-      </div>
-      <p id="report-planner" class="planner-line"></p>
-      <div id="summary-box" hidden>
-        <h3>Summary</h3>
-        <p id="summary-note" class="muted small"></p>
-        <ol id="summary"></ol>
-      </div>
-      <div id="paths-box" hidden>
-        <h3>Close these routes</h3>
-        <p class="muted small">Most impact first: high gives an attacker accounts or the domain,
-          medium data or a foothold, low information. Dolos tested none of it; the report holds
-          the evidence and the assumptions.</p>
-        <ol id="paths" class="worklist"></ol>
-      </div>
-      <div id="gaps-box" hidden>
-        <h3>Where your detection falls short</h3>
-        <p id="gaps-summary" class="muted small"></p>
-        <div class="table-wrap">
-          <table id="gaps-table">
-            <thead><tr><th>Technique</th><th>Recorded by</th><th>Gap</th><th>What to do</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-      <h3>Coverage of what the run executed</h3>
-      <div class="table-wrap">
-        <table id="coverage-table">
-          <thead><tr><th>Technique</th><th>Executed by</th><th>Recorded by</th><th>Detected by</th><th>Verdict</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <h3>Rules</h3>
-      <div class="table-wrap">
-        <table id="rules-table">
-          <thead><tr><th>Rule</th><th>Severity</th><th>Techniques</th><th>In Sentinel</th><th>Result</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <details id="full-report-box" hidden>
-        <summary><h3 class="inline">Full report</h3></summary>
-        <p class="muted small">The whole of <span id="full-report-path" class="mono"></span>: the
-          evidence per route with its references, the pace and chain sections, the network
-          segments and who drove the run.</p>
-        <div id="full-report" class="full-report"></div>
-      </details>
-    </section>
 
     <section class="card">
       <details>

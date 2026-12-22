@@ -9,6 +9,16 @@ Security fixes are marked **Security**.
 
 ### Changed
 
+- The report is rebuilt around two questions: part 1, what an intruder learns (routes to
+  close, a new table of every host with its maker and the software on each port, network
+  segments), and part 2, whether your SOC saw it (the `dolos compare` result, or the three
+  steps to get it). Dolos's own sensor is shown as a witness ("visible on the network"), not
+  as a verdict. The checks of the shipped rule pack, their pace and the timeline move to an
+  appendix; "Where your detection falls short" is now "Where the rule pack falls short".
+- `dolos compare` fills in part 2 of the same run's report. The dashboard shows the report as
+  its first card once a run has ended, in the same order.
+- The audit log's `run_end` findings carry the software per port, the maker of the network
+  card and whether the host was skipped.
 - README: a demo GIF of the dashboard in Quick start, recorded from a scripted run in the
   practice lab (`lab/record_demo.py` re-records it); "Sovereign by design" moved up under
   "Why", and "Maturity and limitations" under "How it works".

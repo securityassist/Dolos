@@ -99,10 +99,15 @@ def _span(seconds: float | None) -> str:
     return f"{seconds:.1f} s"
 
 
-def markdown(paces: list[RulePace]) -> list[str]:
+def markdown(paces: list[RulePace], relevant_only: bool = False) -> list[str]:
+    """The pace table. relevant_only: only the rules this run's steps measured, or that are
+    blind or close to the edge (the full table stays in report.json)."""
+    if relevant_only:
+        paces = [p for p in paces if p.run_interval_s is not None
+                 or p.verdict in ("blind at this pace", "close to the edge")]
     if not paces:
         return []
-    lines = ["## At what pace your rules go blind", "",
+    lines = ["### At what pace the rules go blind", "",
              "A counting rule fires when enough events fall inside its window. An attacker who "
              "leaves more time between events than the window divided by the threshold minus "
              "one never fills a window, however long the recon goes on. This run's pace is the "
