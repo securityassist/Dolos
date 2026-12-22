@@ -5,7 +5,7 @@
   <img src="assets/dolos-banner.png" alt="Dolos. Attack like red, defend like blue, think purple. AI-driven adversary emulation." width="820">
 </picture>
 
-**See the paths an attacker would take through your network, close the routes it flags, and reveal where your detection has to catch up. Read-only recon, fully local.**
+**See the paths an AI attacker would take through your network, close the routes it flags, and reveal where your detection has to catch up. Read-only recon, fully local.**
 
 [![CI](https://github.com/securityassist/Dolos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/securityassist/Dolos/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-11283B?logo=python&logoColor=white)](pyproject.toml)
