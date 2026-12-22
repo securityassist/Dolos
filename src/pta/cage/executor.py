@@ -26,7 +26,7 @@ from pta.cage.actions import ALLOWED_BINARIES, REGISTRY, registry_fingerprint
 from pta.cage.audit import AuditLog
 from pta.cage.passive import read_names
 from pta.cage.policy import Policy
-from pta.cage.scope import Scope, ScopeError
+from pta.cage.scope import Scope, ScopeError, format_network, parse_exclusion
 
 
 @dataclass
@@ -239,6 +239,29 @@ class CageExecutor:
                           **({"explain": self._explain} if self._explain else {}))
         return Outcome(action=action, allowed=False, reason=reason)
 
+    def _skip_exclusions(self, spec: Any, model: Any) -> tuple[Any, list[str]]:
+        """A sweep of a whole network must skip every configured exclusion inside it. The cage
+        adds the ones the proposal left out, so a forgotten `exclude` costs no step: it can only
+        make the action smaller, never wider. Returns the model and what was added."""
+        if "exclude" not in type(model).model_fields:
+            return model, []
+        have = [parse_exclusion(e) for e in model.exclude]
+        added: list[str] = []
+        for target in model.scope_targets():
+            if "/" not in target:
+                continue
+            net = parse_exclusion(target)
+            for ex in self.scope.excludes_within(net):
+                if net.subnet_of(ex):
+                    continue   # the whole target is excluded: the scope check refuses it
+                if not any(ex.subnet_of(h) for h in have):
+                    have.append(ex)
+                    added.append(format_network(ex))
+        if not added:
+            return model, []
+        return spec.params.model_validate(
+            {**model.model_dump(), "exclude": [*model.exclude, *added]}), added
+
     def execute(
         self, action: str, params: Mapping[str, Any], note: str | None = None,
         thought: str | None = None,
@@ -287,9 +310,10 @@ class CageExecutor:
                                   note, thought)
 
         try:
+            model, added = self._skip_exclusions(spec, model)
             for target in model.scope_targets():
                 self.scope.check(target, model.scope_skips())
-        except ScopeError as exc:
+        except (ScopeError, ValidationError) as exc:
             return self._deny(action, raw_params, f"scope: {exc}", note, thought)
 
         capped: dict[str, list[int]] = {}
@@ -353,6 +377,7 @@ class CageExecutor:
                 **({"explain": self._explain} if self._explain else {}),
                 **({"interrupted": True} if interrupted else {}),
                 **({"capped": capped} if capped else {}),
+                **({"exclude_added": added} if added else {}),
                 invocations=[
                     {"argv": r.argv, "returncode": r.returncode,
                      "duration_s": round(r.duration_s, 3)}

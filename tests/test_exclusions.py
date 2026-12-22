@@ -64,9 +64,26 @@ def test_sweep_passes_exclusions_to_nmap(cage):
                              "10.66.2.1,10.66.2.64/28", "-oX", "-", "10.66.2.0/24"]]
 
 
+@pytest.mark.parametrize("given", [[], ["10.66.2.1"]])
+def test_the_cage_adds_the_exclusions_a_sweep_forgets(cage, given):
+    ex, runner, audit = cage
+    out = ex.execute("ping_sweep", {"network": "10.66.2.0/24", "exclude": given})
+    assert out.allowed
+    argv = runner.calls[0]
+    assert set(argv[argv.index("--exclude") + 1].split(",")) == {"10.66.2.1", "10.66.2.64/28"}
+    record = read_records(audit)[-1]
+    assert record["exclude_added"] == [e for e in ("10.66.2.1", "10.66.2.64/28")
+                                       if e not in given]
+
+
+def test_a_sweep_that_skips_everything_adds_nothing(cage):
+    ex, _, audit = cage
+    ex.execute("ping_sweep", {"network": "10.66.2.0/24",
+                              "exclude": ["10.66.2.1", "10.66.2.64/28"]})
+    assert "exclude_added" not in read_records(audit)[-1]
+
+
 @pytest.mark.parametrize("action,params", [
-    ("ping_sweep", {"network": "10.66.2.0/24"}),                         # forgets the skips
-    ("ping_sweep", {"network": "10.66.2.0/24", "exclude": ["10.66.2.1"]}),
     ("port_scan", {"target": "10.66.2.1", "top_ports": 10}),
     ("http_probe", {"target": "10.66.2.70", "paths": ["/"]}),
     ("smb_list_shares", {"target": "10.66.2.65"}),

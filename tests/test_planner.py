@@ -160,6 +160,28 @@ def test_limits_stop_the_run(tmp_path):
     assert summary.duration_s <= 5 + 1e-9   # pauses are cut off at the deadline
 
 
+def test_a_step_chosen_after_the_deadline_is_not_run(tmp_path):
+    """A model may think for minutes: a step it picks once the time is up does not run."""
+    rng = random.Random(1)
+    scope = Scope([SCOPE])
+    runner = LabReplay()
+    clock = FakeClock()
+    executor = CageExecutor(scope, AuditLog(tmp_path / "audit.jsonl"), runner=runner,
+                            sleep=lambda s: None)
+    planner = SubnetReconPlanner(list(scope.networks), rng)
+    choose = planner.next
+
+    def slow_next():
+        clock.now += 400    # the model thinks past the 300 s deadline
+        return choose()
+
+    planner.next = slow_next
+    summary = run_scenario(executor, planner, Pacer(rng), seed=1, max_duration_s=300,
+                           sleep=clock.sleep, clock=clock)
+    assert summary.stopped == "time limit (300s)"
+    assert summary.steps == [] and runner.calls == []
+
+
 def test_large_scope_is_swept_in_capped_chunks():
     planner = SubnetReconPlanner([ipaddress.ip_network("10.0.0.0/16")], random.Random(1))
     sweeps = []

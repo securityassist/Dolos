@@ -167,8 +167,8 @@ def _ipv4_network(value: str) -> str:
 
 class PingSweep(_Params):
     network: str
-    # Addresses or CIDRs to leave out. The executor refuses a sweep that does not skip every
-    # excluded address inside its network, so this can only make a sweep smaller.
+    # Addresses or CIDRs to leave out. The executor adds every configured exclusion inside the
+    # network that is missing here, so this can only make a sweep smaller.
     exclude: Annotated[list[str], Field(max_length=64)] = []
     # default: nmap's own probes (ICMP echo and timestamp, TCP 443 SYN, TCP 80 ACK).
     # tcp: ICMP echo plus TCP SYN to the usual server ports, for networks that drop ICMP.

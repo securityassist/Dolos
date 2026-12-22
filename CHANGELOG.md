@@ -25,6 +25,11 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- A step the model chose after the time limit ran out no longer runs: the deadline is checked
+  again once the model has answered.
+- A sweep of a whole network that forgets the configured exclusions is no longer refused: the
+  cage adds them (`exclude_added` in the audit log), so the step is not lost. It can only make
+  the sweep smaller.
 - The local model no longer falls back to the scripted planner after about ten steps when
   the prompt outgrows its context: the window is larger, and a prompt that still does not fit
   is asked again once with a shorter step history (`context_trimmed` in the audit log).

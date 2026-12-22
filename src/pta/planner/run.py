@@ -138,6 +138,10 @@ def run_scenario(
                 if getattr(planner, "budget_spent", False):
                     summary.stopped = f"step limit ({len(summary.steps)})"
                 break
+            # A model may think for minutes: check the deadline again before acting on it.
+            if left() <= 0:
+                summary.stopped = f"time limit ({max_duration_s:.0f}s)"
+                break
             outcome = executor.execute(proposal.action, proposal.params, note=proposal.note,
                                        thought=proposal.thought, explain=proposal.explain)
             found = planner.observe(proposal, outcome)
