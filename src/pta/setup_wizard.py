@@ -256,7 +256,7 @@ T = TypeVar("T")
 
 
 def _ask(ask: Ask, question: str, default: str = "") -> str:
-    shown = f" [{default}]" if default else ""
+    shown = f" [Enter = {default}]" if default else ""
     answer = ask(f"{question}{shown}: ").strip()
     return answer or default
 
@@ -428,7 +428,6 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
     interface = args.interface or proposed_iface
 
     if ask:
-        print("Press Enter to accept the proposed value in [brackets], or type another.\n")
         if net.interfaces:
             print("This host:")
             for i in net.interfaces:

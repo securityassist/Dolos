@@ -228,7 +228,13 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
     assert said.count("please answer yes or no") == 4
     assert "HH:MM" in said and "YYYY-MM-DD" in said and "unknown time zone" in said
     assert "answer production or test" in said
-    assert said.startswith("Press Enter to accept the proposed value in [brackets]")
+
+
+def test_a_question_says_that_enter_takes_the_proposed_value():
+    asked = []
+    assert setup_wizard._ask(lambda q: asked.append(q) or "", "Pace", "normal") == "normal"
+    assert setup_wizard._ask(lambda q: asked.append(q) or "", "Your name") == ""
+    assert asked == ["Pace [Enter = normal]: ", "Your name: "]
 
 
 def test_init_says_when_the_scan_window_is_closed(tmp_path, capsys):
