@@ -1,0 +1,28 @@
+name: Feature request
+description: An idea for an action, a detection, the report or the docs.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Dolos does read-only reconnaissance only. Ideas that exploit, use credentials, try passwords, read file contents, change a target or send data off the host are out of scope; see CONTRIBUTING.md.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Dolos to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it help a defender?
+      description: Which gap it closes, which detection it tests, or what the report would gain.
+    validations:
+      required: true
+  - type: checkboxes
+    id: boundary
+    attributes:
+      label: The boundary
+      options:
+        - label: This stays within read-only recon, and nothing it adds leaves the Dolos host.
+          required: true

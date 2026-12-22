@@ -1,0 +1,157 @@
+name: release
+
+# On a version tag: build the image that runs in your network, push it to GHCR, sign it with
+# cosign (keyless, GitHub OIDC), attest its build provenance, and publish a GitHub Release with
+# that version's CHANGELOG section and the image's SBOM. Local builds stay the default; this
+# image is an option (see README, "Prebuilt and signed").
+#
+# By hand (workflow_dispatch): build the image of an existing release tag without pushing it,
+# and attach its SBOM to that release. For releases made before this workflow existed.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag (vX.Y.Z): build it, do not push, attach its SBOM"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # create the release
+      packages: write        # push to ghcr.io
+      id-token: write        # keyless signing and provenance
+      attestations: write
+    env:
+      IMAGE: ghcr.io/securityassist/dolos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: The tag must match the package version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$v\"$" pyproject.toml \
+            || { echo "tag $GITHUB_REF_NAME does not match the version in pyproject.toml" >&2; exit 1; }
+          grep -q "^## \[$v\]" CHANGELOG.md \
+            || { echo "CHANGELOG.md has no section for $v" >&2; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: lab/attacker/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.title=Dolos
+            org.opencontainers.image.description=Read-only reconnaissance with matching detections. Fully local.
+            org.opencontainers.image.source=https://github.com/securityassist/Dolos
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+          provenance: mode=max
+          sbom: true
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+      - name: Sign the image (keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: cyclonedx-json
+          output-file: dolos-${{ env.VERSION }}.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit} on && /^\[[^]]+\]: / {exit} on {print}' CHANGELOG.md > notes.md
+          cat >> notes.md <<NOTES
+
+          ## Container image (optional)
+
+          Building the image yourself stays the default. A prebuilt, signed image of this release:
+
+          \`\`\`
+          $IMAGE:$VERSION
+          $IMAGE@$DIGEST
+          \`\`\`
+
+          Verify it before use, with cosign or the GitHub CLI:
+
+          \`\`\`bash
+          cosign verify $IMAGE@$DIGEST \\
+            --certificate-identity "https://github.com/securityassist/Dolos/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify oci://$IMAGE@$DIGEST --repo securityassist/Dolos
+          \`\`\`
+
+          \`DOLOS_IMAGE=ghcr ./dolos up\` does this for you. The software bill of materials of the
+          image is attached (CycloneDX).
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --title "Dolos $VERSION" --notes-file notes.md \
+            "dolos-$VERSION.cdx.json"
+
+  sbom-for-tag:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # upload to the existing release
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version tag: $TAG" >&2; exit 1; }
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: refs/tags/v${{ env.VERSION }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: lab/attacker/Dockerfile
+          push: false
+          load: true
+          tags: dolos:${{ env.VERSION }}
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          image: dolos:${{ env.VERSION }}
+          format: cyclonedx-json
+          output-file: dolos-${{ env.VERSION }}.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v$VERSION" "dolos-$VERSION.cdx.json" --clobber

@@ -16,7 +16,7 @@ your organization carries out, with this repository supplying the means.
 |---|---|---|---|---|
 | (a) Risk analysis and security policies | Shows, per ATT&CK technique, whether reconnaissance is detected: input for the risk analysis | Threat model, residual risk register | [threat-model.md](threat-model.md), [residual-risks.md](residual-risks.md) | Procedure |
 | (b) Incident handling | Tests detection, the first step of incident handling; `dolos compare` shows what the SOC saw | Runbook covers incidents caused by or affecting Dolos | `out/report.md`, `out/compare.md`, [runbook](operations-runbook.md) | Code + procedure |
-| (d) Supply chain security | | Images by digest, hashed lockfile, SHA-checked binaries, Actions by commit, SBOM, image scan, Dependabot | `tests/test_supply_chain.py`, CI | Code |
+| (d) Supply chain security | | Images by digest, hashed lockfile, SHA-checked binaries, Actions by commit, SBOM, image scan, Dependabot; the optional release image is signed (cosign, keyless) with attested build provenance and verified by `./dolos` before use | `tests/test_supply_chain.py`, CI | Code |
 | (e) Security in development and maintenance, vulnerability handling and disclosure | | Tests and lint on every push, vulnerability audit, disclosure policy | CI, [SECURITY.md](../../SECURITY.md) | Code + procedure |
 | (f) Assessing the effectiveness of risk-management measures | **The main purpose of Dolos**: a repeatable test of detection effectiveness, with a report of blind spots | | `out/report.md` per run | Code |
 | (i) Access control, asset management | Inventories hosts, services and exposed accounts as seen by an intruder | Dashboard on 127.0.0.1 with token; container unprivileged | `tests/test_dashboard.py`, `tests/test_supply_chain.py` | Code |
@@ -57,7 +57,7 @@ particular for public bodies:
 | Logging and its protection | Audit log with hash chain; forward to the SIEM for retention and protection | Code + procedure |
 | Testing of operational systems only with permission and planning (8.34) | Authorization, window, period, approval step, emergency stop | Code + procedure |
 | Retention periods | `retention_days`; align with your archive and privacy rules | Code + procedure |
-| Supply chain and open-source components | Apache-2.0 source, pinned components, SBOM | Code |
+| Supply chain and open-source components | Apache-2.0 source, pinned components, SBOM per release, signed optional release image; contributions signed off under the DCO | Code |
 
 ## GDPR (AVG)
 

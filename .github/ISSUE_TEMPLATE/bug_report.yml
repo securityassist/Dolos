@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in Dolos does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **A security problem** (anything that lets Dolos do more than read-only recon, touch something outside the scope, or send data off the host) is not reported here: use the private form under the Security tab.
+
+        **Do not paste data from a real network**: no real addresses, host names, user names or scan output. Reproduce it in the practice lab if you can, or replace values with documentation addresses (192.0.2.x).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `pta --version`, or the commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did you run it?
+      options:
+        - Practice lab (make lab-up / make demo)
+        - Own network (./dolos)
+        - CLI only, no lab
+    validations:
+      required: true
+  - type: dropdown
+    id: planner
+    attributes:
+      label: Who drove the run?
+      options:
+        - Local model (name it below)
+        - Scripted planner
+        - Not a run (another command)
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The command you ran, what it printed, and what the documentation says should happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: Steps, a config without real addresses, the model if relevant.

@@ -7,8 +7,17 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 ### Added
 
+- Releases: each version tag publishes a GitHub Release with its CHANGELOG section and the
+  image's SBOM (CycloneDX), and the image on GHCR (`ghcr.io/securityassist/dolos`), signed
+  with cosign (keyless) and with attested build provenance. `DOLOS_IMAGE=ghcr ./dolos up`
+  uses it after verifying it; building locally stays the default.
+- CONTRIBUTING.md (with the boundary and the DCO sign-off, checked on every pull request),
+  a Code of Conduct (Contributor Covenant 2.1), issue and pull request templates, and
+  CITATION.cff.
 - Fifteen read-only actions (33 in all): `passive_discovery` (reads back the host names
   in-scope devices announce on the link; sends nothing, keeps no user names; on by default),
   `reverse_dns_sweep` (only at a DNS server in scope), `cldap_ping`, `rpc_endpoint_enum`,
@@ -174,4 +183,6 @@ The first public release.
 - Dolos's own Zeek sensor records only traffic to or from the Dolos host, so it never logs
   other users' connections. Run output is readable by its owner only.
 
+[Unreleased]: https://github.com/securityassist/Dolos/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/securityassist/Dolos/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/securityassist/Dolos/releases/tag/v1.0.0

@@ -23,7 +23,9 @@ services:
     build:
       context: ..
       dockerfile: lab/attacker/Dockerfile
-    image: dolos
+    # Built here by default; DOLOS_IMAGE=ghcr ./dolos up sets this to the signed release image,
+    # pinned by digest, after verifying it.
+    image: ${DOLOS_IMAGE_REF:-dolos}
     network_mode: host        # scans leave from this host, like a real agent on it would
     # Unprivileged: the owner of this folder (set by ./dolos), never root. Only nmap holds a
     # capability (CAP_NET_RAW, for the ping sweep and the UDP scan); everything else is dropped.

@@ -102,9 +102,48 @@ offer_model() {
   fi
 }
 
+# The Dolos image: built here from this checkout (the default), or with DOLOS_IMAGE=ghcr the
+# signed release image for this checkout's version, pinned by digest and verified first.
+GHCR=ghcr.io/securityassist/dolos
+resolve_ghcr_image() {
+  local version ref digest pinned
+  version="$(sed -n 's/^version = "\(.*\)"$/\1/p' ../pyproject.toml)"
+  ref="$GHCR:$version"
+  digest="$(docker buildx imagetools inspect "$ref" 2>/dev/null | awk '/^Digest:/ {print $2; exit}')"
+  if [ -z "$digest" ]; then
+    echo "cannot find $ref (no release image for this version, or no network); build locally: unset DOLOS_IMAGE" >&2
+    return 1
+  fi
+  pinned="$GHCR@$digest"
+  if command -v cosign >/dev/null 2>&1; then
+    cosign verify "$pinned" \
+      --certificate-identity "https://github.com/securityassist/Dolos/.github/workflows/release.yml@refs/tags/v$version" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null \
+      || { echo "the signature of $pinned does not verify: not using it" >&2; return 1; }
+  elif command -v gh >/dev/null 2>&1; then
+    gh attestation verify "oci://$pinned" --repo securityassist/Dolos >/dev/null \
+      || { echo "the provenance of $pinned does not verify: not using it" >&2; return 1; }
+  else
+    echo "DOLOS_IMAGE=ghcr needs cosign or the GitHub CLI (gh) to verify the image first;" >&2
+    echo "install one, or build locally: unset DOLOS_IMAGE" >&2
+    return 1
+  fi
+  echo "using $pinned (signature verified)"
+  export DOLOS_IMAGE_REF="$pinned"
+}
+up_dolos() {
+  if [ "${DOLOS_IMAGE:-local}" = ghcr ]; then
+    resolve_ghcr_image || exit 1
+    dc pull --quiet dolos
+    dc up -d --no-build --quiet-pull dolos kusto
+  else
+    dc up -d --build --quiet-pull dolos kusto
+  fi
+}
+
 ensure_up() {
   if [ -z "$(dc ps -q --status running dolos 2>/dev/null)" ]; then
-    dc up -d --build --quiet-pull dolos kusto
+    up_dolos
   fi
   if uses_llm && [ -z "$(dc --profile llm ps -q --status running ollama 2>/dev/null)" ]; then
     dc --profile llm up -d --quiet-pull ollama
@@ -163,7 +202,7 @@ cmd="${1:-help}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
   up)
-    dc up -d --build --quiet-pull dolos kusto
+    up_dolos
     start_sensor || true
     echo "dashboard: ./dolos dashboard shows the link"
     ;;

@@ -7,6 +7,7 @@
 
 **See the paths an attacker would take through your network, close the routes it flags, and reveal where your detection has to catch up. Read-only recon, fully local.**
 
+[![CI](https://github.com/securityassist/Dolos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/securityassist/Dolos/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-11283B?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-11283B)](LICENSE)
 [![Read-only](https://img.shields.io/badge/Read--only-by%20design-2E7D32)](#how-the-boundary-is-enforced)
@@ -183,6 +184,9 @@ Prefer a browser? `./dolos dashboard` gives you the same controls in a local web
 every step the AI takes and why:
 
 <p align="center"><img src="assets/dashboard.png" alt="The Dolos dashboard after a run of the local LLM agent: configuration, run statistics, phases and every step with its reasoning" width="820"></p>
+
+`./dolos up` builds the image from this checkout. To use the signed release image instead,
+see [Prebuilt and signed (optional)](#prebuilt-and-signed-optional).
 
 The wizard proposes your own subnet as the scope and excludes the host and gateway for you; the
 run scans, shows what it found, waits for your `approve`, then runs its follow-ups. The full
@@ -1110,6 +1114,26 @@ The container that runs in your network is unprivileged:
 | `zeek` (Dolos's own sensor) | the owner of the `deploy/` folder (never root) | `NET_RAW` and `NET_ADMIN` on the zeek binary alone, for packet capture; all others dropped | read-only | host network, listen only |
 | `kusto`, `ollama` | the vendor image's default | Docker's defaults | writable | published on `127.0.0.1` only |
 
+#### Prebuilt and signed (optional)
+
+Each release also publishes the same image to GitHub's container registry
+(`ghcr.io/securityassist/dolos:<version>`), signed with cosign and with build provenance
+attested by GitHub Actions; the release lists its digest and attaches its SBOM. To use it:
+
+```bash
+DOLOS_IMAGE=ghcr ./dolos up     # keep DOLOS_IMAGE=ghcr set for later ./dolos up calls
+```
+
+`./dolos` looks up the image for this checkout's version, pins it by digest, and verifies it
+before it starts anything: with `cosign verify` (the signature must come from this
+repository's release workflow at that version's tag), or else with `gh attestation verify`.
+Without either tool, or if verification fails, it refuses and says so. Dolos's own sensor is
+still built locally.
+
+Building locally stays the default: you run what you can read, and nothing is pulled from a
+registry unless you choose to. Pulling the image is an internet step, like downloading the
+model.
+
 Upgrading from a version that ran as root: `./dolos` tells you once to hand `out/` and
 `config/` back to their owner (`sudo chown -R ...`). The practice lab still runs its
 attacker as root, so it can write next to its root-run sensors; that only affects the lab.
@@ -1363,7 +1387,9 @@ checks this).
 
 Copyright 2026 [Security Assist](https://securityassist.nl/). Licensed under
 [Apache-2.0](LICENSE); see [NOTICE](NOTICE). Security problems: see [SECURITY.md](SECURITY.md).
-Changes per release: [CHANGELOG.md](CHANGELOG.md).
+Changes per release: [CHANGELOG.md](CHANGELOG.md). Contributions are welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed off under the DCO) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). To cite Dolos, use [CITATION.cff](CITATION.cff).
 
 ---
 
