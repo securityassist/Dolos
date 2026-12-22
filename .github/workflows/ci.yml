@@ -54,6 +54,9 @@ jobs:
           image: pta-lab-attacker
           format: cyclonedx-json
           artifact-name: dolos-sbom.cdx.json
+          # The release workflow attaches the SBOM to a release; this job only keeps it as an
+          # artifact (it has no write access, so it must not try on a tag).
+          upload-release-assets: false
       - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         with:
           image: pta-lab-attacker
