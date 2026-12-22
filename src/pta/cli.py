@@ -339,7 +339,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         from pta.planner.llm import LlmError, LlmPlanner, OllamaClient
 
         try:
-            client = OllamaClient(OLLAMA_URL, cfg.llm.model, timeout_s=cfg.llm.timeout_s)
+            client = OllamaClient(OLLAMA_URL, cfg.llm.model, timeout_s=cfg.llm.timeout_s,
+                                  num_ctx=cfg.llm.num_ctx)
         except LlmError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2

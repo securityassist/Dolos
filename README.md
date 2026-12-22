@@ -1300,6 +1300,10 @@ changes one line in `config/scope.yaml` and offers the download:
 - **Falls back.** If the model cannot be reached or keeps giving unusable answers
   (`llm.max_invalid` in a row), the scripted planner takes over from what is known, and the
   results and the audit log say so, and at which step.
+- **Context window.** The prompt grows with what the run finds. `llm.num_ctx` (default 16384
+  tokens) sets how much the model reads at once; raise it for large scopes, at the cost of
+  memory. If a prompt still does not fit, Dolos asks once more with a shorter step history
+  before the script takes over, and the audit log records that as `context_trimmed`.
 - **Hardware.** It runs on a CPU: on 4 cores, each step takes the model a while to choose.
   The Ollama image is large (about 8.5 GB), and the [model](#choosing-a-model) comes on top.
 

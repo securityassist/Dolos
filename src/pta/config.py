@@ -106,6 +106,9 @@ class LlmSettings(BaseModel):
     max_steps: int = Field(default=30, ge=1, le=80)      # steps the model may take, sweep included
     max_invalid: int = Field(default=3, ge=1, le=10)     # unusable answers in a row -> fallback
     timeout_s: int = Field(default=1200, ge=10, le=3600)  # per answer; CPUs are slow
+    # Context window in tokens. The prompt grows with the hosts found; 16384 fits a /24 lab
+    # run. Larger costs memory (about 1 GB more per doubling on a 4B model).
+    num_ctx: int = Field(default=16384, ge=4096, le=131072)
 
 
 class Segments(BaseModel):

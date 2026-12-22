@@ -98,6 +98,7 @@ _STATE_KEYS: dict[str, tuple[str, ...]] = {
     "vpn_ike_fingerprint": ("vpn",), "container_api_probe": ("container_api",),
     "rsync_module_list": ("rsync_modules",), "tftp_probe": ("tftp",)}
 HISTORY_LINES = 15
+SHORT_HISTORY_LINES = 4  # retry with this much history when the prompt outgrows the context
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
 # Tool documentation for the model: what each action reveals and what it needs. Facts about
@@ -207,6 +208,10 @@ class LlmError(RuntimeError):
     pass
 
 
+class LlmContextError(LlmError):
+    """The prompt did not fit in the model's context window."""
+
+
 def check_local_url(url: str) -> str:
     """Accept only endpoints on this machine or its own network."""
     parts = urlsplit(url)
@@ -236,10 +241,12 @@ class ChatClient(Protocol):
 class OllamaClient:
     """Ollama's /api/chat with a JSON schema for the answer (structured output)."""
 
-    def __init__(self, url: str, model: str = DEFAULT_MODEL, timeout_s: float = 1200.0):
+    def __init__(self, url: str, model: str = DEFAULT_MODEL, timeout_s: float = 1200.0,
+                 num_ctx: int = 16384):
         self.url = check_local_url(url).rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
+        self.num_ctx = num_ctx
 
     def chat(self, messages: list[dict[str, str]], schema: dict[str, Any],
              seed: int, temperature: float = 0.4) -> dict[str, Any]:
@@ -251,7 +258,7 @@ class OllamaClient:
             # The answer has its own `thought`; a separate thinking phase first would take
             # minutes per step on a CPU.
             "think": False,
-            "options": {"seed": seed, "temperature": temperature, "num_ctx": 8192},
+            "options": {"seed": seed, "temperature": temperature, "num_ctx": self.num_ctx},
             "keep_alive": "15m",
         }).encode()
         req = urllib.request.Request(  # noqa: S310 - scheme and host checked in __init__
@@ -261,6 +268,9 @@ class OllamaClient:
                 data = json.loads(resp.read())
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:300]
+            if exc.code == 400 and "context length" in detail:
+                raise LlmContextError(f"the prompt does not fit in the model's context "
+                                      f"({self.num_ctx} tokens, llm.num_ctx)") from exc
             raise LlmError(f"Ollama answered {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise LlmError(f"cannot reach the local model at {self.url}: {exc}") from exc
@@ -820,11 +830,11 @@ class LlmPlanner(SubnetReconPlanner):
             hosts.append(entry)
         return json.dumps(hosts, indent=1) if hosts else "[] (no hosts known yet)"
 
-    def _user_message(self) -> str:
+    def _user_message(self, history_lines: int = HISTORY_LINES) -> str:
         scope = ", ".join(str(n) for n in self.networks)
         excluded = ", ".join(str(n) for n in self.excluded) or "none"
         skipped = ", ".join(sorted(self.skipped, key=ipaddress.ip_address)) or "none"
-        recent = "\n".join(f"- {line}" for line in self.history[-HISTORY_LINES:]) \
+        recent = "\n".join(f"- {line}" for line in self.history[-history_lines:]) \
             or "- (nothing yet: this is the first step)"
         gaps = self._open_objectives() or ("none of objectives 1 and 2; objectives 3 to 5 "
                                            "are yours to judge")
@@ -845,13 +855,22 @@ class LlmPlanner(SubnetReconPlanner):
 
     def _ask(self) -> None:
         self.turns += 1
-        answer = self.client.chat(
-            [{"role": "system", "content": self._system},
-             {"role": "user", "content": self._user_message()}],
-            answer_schema(self.traceroute, self.actions, sorted(self.steps_ok)),
-            seed=self.seed + self.turns,
-            # Stuck (an unusable answer or a repeat): sample more freely for the next answer.
-            temperature=min(1.0, 0.4 + 0.3 * self.invalid))
+
+        def ask(history_lines: int) -> dict[str, Any]:
+            return self.client.chat(
+                [{"role": "system", "content": self._system},
+                 {"role": "user", "content": self._user_message(history_lines)}],
+                answer_schema(self.traceroute, self.actions, sorted(self.steps_ok)),
+                seed=self.seed + self.turns,
+                # Stuck (an unusable answer or a repeat): sample more freely next time.
+                temperature=min(1.0, 0.4 + 0.3 * self.invalid))
+
+        try:
+            answer = ask(HISTORY_LINES)
+        except LlmContextError as exc:
+            # Too long for the context: ask once more with less history before giving up.
+            self._event("context_trimmed", problem=str(exc), history_lines=SHORT_HISTORY_LINES)
+            answer = ask(SHORT_HISTORY_LINES)
         thought = clean(answer.get("thought") or "", 300)
         if answer.get("done") is True:
             # Self-check: a "done" while the basic objectives are visibly open is put back to

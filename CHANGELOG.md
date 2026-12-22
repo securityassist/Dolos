@@ -15,8 +15,15 @@ Security fixes are marked **Security**.
 - `./dolos` treats a GitHub CLI without `gh attestation` (before 2.49) as absent when it
   verifies the release image, instead of reporting a failed check.
 
+### Added
+
+- `llm.num_ctx` sets the model's context window (default 16384 tokens, was a fixed 8192).
+
 ### Fixed
 
+- The local model no longer falls back to the scripted planner after about ten steps when
+  the prompt outgrows its context: the window is larger, and a prompt that still does not fit
+  is asked again once with a shorter step history (`context_trimmed` in the audit log).
 - The dashboard's full report nests indented list items under the item before them, instead
   of numbering them as items of their own.
 

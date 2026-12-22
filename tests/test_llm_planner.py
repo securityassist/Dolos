@@ -16,6 +16,8 @@ from pta.detections.evaluate import _run_markdown, run_trace
 from pta.planner import Pacer, run_scenario
 from pta.planner.llm import (
     LLM_ACTIONS,
+    SHORT_HISTORY_LINES,
+    LlmContextError,
     LlmError,
     LlmPlanner,
     OllamaClient,
@@ -476,3 +478,44 @@ def test_a_version_scan_without_an_answer_keeps_the_guessed_name():
         planner.observe(Proposal(action, {"target": "10.66.2.10", "ports": [88]}, "", action),
                         Outcome(action, True, results=[ProcResult([], 0, xml, "", 0.1)]))
     assert planner.hosts["10.66.2.10"].services[88].label == "kerberos-sec?"
+
+
+def test_a_prompt_too_long_for_the_context_is_retried_with_less_history(tmp_path):
+    model = FakeModel(SWEEP, *SCANS, LlmContextError("too long"), step(
+        "smb_list_shares", "SMB is open", target="10.66.2.12"))
+    summary, planner, records = run(tmp_path, model)
+    assert ("smb_list_shares", "10.66.2.12") in actions(summary)
+    trimmed = [r for r in records
+               if r["event"] == "agent_event" and r["kind"] == "context_trimmed"]
+    assert len(trimmed) == 1 and trimmed[0]["history_lines"] == SHORT_HISTORY_LINES
+    # The retry is the same question with fewer history lines.
+    retry = model.step_questions()[5]["messages"][1]["content"]
+    history = retry.split("<step_results>")[1].split("</step_results>")[0]
+    assert len([line for line in history.splitlines() if line.startswith("- ")]) \
+        <= SHORT_HISTORY_LINES
+
+
+def test_ollama_gets_the_configured_context_and_reports_an_overflow(monkeypatch):
+    import io
+    import urllib.error
+
+    sent = {}
+
+    def overflow(req, timeout):
+        sent.update(json.loads(req.data))
+        raise urllib.error.HTTPError(req.full_url, 400, "bad", {}, io.BytesIO(
+            b'{"error":"the prompt is longer than the context length currently available"}'))
+
+    monkeypatch.setattr("urllib.request.urlopen", overflow)
+    client = OllamaClient("http://127.0.0.1:11434", num_ctx=32768)
+    with pytest.raises(LlmContextError, match="32768"):
+        client.chat([{"role": "user", "content": "hi"}], {}, seed=1)
+    assert sent["options"]["num_ctx"] == 32768
+
+
+def test_the_context_window_defaults_to_16k():
+    from pta.config import LlmSettings
+
+    assert LlmSettings().num_ctx == 16384
+    with pytest.raises(ValueError):
+        LlmSettings(num_ctx=1024)
