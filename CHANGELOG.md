@@ -7,6 +7,19 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+### Changed
+
+- README: a demo GIF of the dashboard in Quick start, recorded from a scripted run in the
+  practice lab (`lab/record_demo.py` re-records it); "Sovereign by design" moved up under
+  "Why", and "Maturity and limitations" under "How it works".
+- `./dolos` treats a GitHub CLI without `gh attestation` (before 2.49) as absent when it
+  verifies the release image, instead of reporting a failed check.
+
+### Fixed
+
+- The dashboard's full report nests indented list items under the item before them, instead
+  of numbering them as items of their own.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added

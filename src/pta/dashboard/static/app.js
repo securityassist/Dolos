@@ -236,7 +236,14 @@ function renderMarkdown(md) {
       const items = [];
       for (; i < lines.length && item.test(lines[i]); i++) {
         const m = lines[i].match(item);
-        items.push(el("li", { cls: m[1].length ? "nested" : "" }, ...inline(m[3])));
+        const last = items[items.length - 1];
+        if (m[1].length && last) {   // an indented item belongs under the one before it
+          let sub = last.lastElementChild;
+          if (!sub || sub.tagName !== "UL") { sub = el("ul", {}); last.append(sub); }
+          sub.append(el("li", {}, ...inline(m[3])));
+        } else {
+          items.push(el("li", {}, ...inline(m[3])));
+        }
       }
       nodes.push(el(ordered ? "ol" : "ul", {}, ...items));
       continue;

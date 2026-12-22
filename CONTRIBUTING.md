@@ -40,6 +40,9 @@ make lab-scenario                 # the scripted scenario, then load and evaluat
 make lab-down
 ```
 
+The README's demo GIF is recorded from the dashboard during a lab run with
+[`lab/record_demo.py`](lab/record_demo.py); its header says what it needs.
+
 ## Adding a read-only action
 
 1. Add it to the registry in [`src/pta/cage/actions.py`](src/pta/cage/actions.py): a strict

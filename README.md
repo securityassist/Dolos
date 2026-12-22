@@ -50,14 +50,14 @@ how, and what remains your organization's responsibility.
 ## Contents
 
 1. [Why](#why)
-    - [Maturity and limitations](#maturity-and-limitations)
+    - [Sovereign by design](#sovereign-by-design)
 2. [The AI is in the driver's seat](#the-ai-is-in-the-drivers-seat)
 3. [Quick start](#quick-start)
     - [Try it first: the demo](#try-it-first-the-demo)
     - [Just the CLI, no lab](#just-the-cli-no-lab)
 4. [How it works](#how-it-works)
     - [How the boundary is enforced](#how-the-boundary-is-enforced)
-    - [Sovereign by design](#sovereign-by-design)
+    - [Maturity and limitations](#maturity-and-limitations)
 5. [What a run does](#what-a-run-does)
     - [The `subnet_recon` scenario](#the-subnet_recon-scenario)
     - [Windows and Active Directory](#windows-and-active-directory)
@@ -95,28 +95,20 @@ Classic adversary-simulation tools fire fixed, recognizable test sequences. An A
 differently: bursty, improvising, at machine speed with pauses while it "thinks". Dolos
 produces that behaviour safely and repeatably, and gives you the detections with it.
 
-### Maturity and limitations
+### Sovereign by design
 
-Dolos is a young project. Know what it is and what it is not before you rely on it:
+Dolos runs entirely on your own machine. By default, nothing about your network leaves it.
 
-- **Version 1.x, proven small.** It is tested in its own practice lab and on small real
-  networks, not yet at enterprise scale. Expect to tune thresholds and timing.
-- **Reconnaissance only.** No exploitation, no credentials, no code on a host. It tests whether
-  you notice an intruder looking around, not whether your EDR catches malware or what an
-  attacker does after logging in.
-- **The local check is not your Sentinel.** Dolos evaluates its rules in a local Kusto emulator
-  over its own telemetry. Whether your real SIEM catches the run is a separate check:
-  [`pta compare`](#matching-a-run-with-your-siem).
-- **Rule thresholds are starting points.** Several are set for the small lab; raise them for a
-  real network.
-- **Not every technique is visible to an endpoint-heavy Sentinel.** Defender for Endpoint sees
-  network traffic only on onboarded hosts, so scans of printers, switches and unmanaged servers
-  stay out of view. Twelve of the 21 rules need a network sensor or web server log of their
-  own; where you have none, a [canary or decoy](#where-no-log-source-can-see-it-deception) is
-  the better answer.
-- **Dolos's own network sensor records IPv4 only.**
-- **A small local model can make poor choices.** If it gets stuck, a scripted planner
-  finishes the run and the report says so.
+- **No cloud AI.** The [LLM planner](#local-llm-planner) is an open-weights model served by
+  Ollama on your own machine; in the lab it has no route to the internet at all. The client
+  refuses any model endpoint that is not this host, a private address or a container name. No
+  prompt, scan result or log line is ever sent to an AI provider.
+- **No cloud analytics.** Telemetry is normalized and queried in a local Kusto emulator.
+- **Isolated lab.** The practice lab runs on a Docker `internal` network with no route to your
+  LAN or the internet.
+- **You decide what leaves.** The only outbound path planned is an optional Sentinel sink.
+  It will be off unless you configure it, and it sends normalized telemetry to
+  *your own* Sentinel workspace.
 
 ## The AI is in the driver's seat
 
@@ -183,7 +175,7 @@ cd Dolos/deploy
 Prefer a browser? `./dolos dashboard` gives you the same controls in a local web page, with
 every step the AI takes and why:
 
-<p align="center"><img src="assets/dashboard.png" alt="The Dolos dashboard after a run of the local LLM agent: configuration, run statistics, phases and every step with its reasoning" width="820"></p>
+<p align="center"><img src="assets/demo.gif" alt="The Dolos dashboard during a run: the configuration, the Start button, steps arriving with their reasons, the scan results waiting for approval, then the summary, the routes to close, the detection gaps and the full report" width="820"><br><sub>A scripted run in the practice lab, sped up.</sub></p>
 
 `./dolos up` builds the image from this checkout. To use the signed release image instead,
 see [Prebuilt and signed (optional)](#prebuilt-and-signed-optional).
@@ -323,20 +315,28 @@ configured server refuses.
 lower than with an exploitation tool, but it is not zero. Only run it against networks you are
 authorized to test.
 
-### Sovereign by design
+### Maturity and limitations
 
-Dolos runs entirely on your own machine. By default, nothing about your network leaves it.
+Dolos is a young project. Know what it is and what it is not before you rely on it:
 
-- **No cloud AI.** The [LLM planner](#local-llm-planner) is an open-weights model served by
-  Ollama on your own machine; in the lab it has no route to the internet at all. The client
-  refuses any model endpoint that is not this host, a private address or a container name. No
-  prompt, scan result or log line is ever sent to an AI provider.
-- **No cloud analytics.** Telemetry is normalized and queried in a local Kusto emulator.
-- **Isolated lab.** The practice lab runs on a Docker `internal` network with no route to your
-  LAN or the internet.
-- **You decide what leaves.** The only outbound path planned is an optional Sentinel sink.
-  It will be off unless you configure it, and it sends normalized telemetry to
-  *your own* Sentinel workspace.
+- **Version 1.x, proven small.** It is tested in its own practice lab and on small real
+  networks, not yet at enterprise scale. Expect to tune thresholds and timing.
+- **Reconnaissance only.** No exploitation, no credentials, no code on a host. It tests whether
+  you notice an intruder looking around, not whether your EDR catches malware or what an
+  attacker does after logging in.
+- **The local check is not your Sentinel.** Dolos evaluates its rules in a local Kusto emulator
+  over its own telemetry. Whether your real SIEM catches the run is a separate check:
+  [`pta compare`](#matching-a-run-with-your-siem).
+- **Rule thresholds are starting points.** Several are set for the small lab; raise them for a
+  real network.
+- **Not every technique is visible to an endpoint-heavy Sentinel.** Defender for Endpoint sees
+  network traffic only on onboarded hosts, so scans of printers, switches and unmanaged servers
+  stay out of view. Twelve of the 21 rules need a network sensor or web server log of their
+  own; where you have none, a [canary or decoy](#where-no-log-source-can-see-it-deception) is
+  the better answer.
+- **Dolos's own network sensor records IPv4 only.**
+- **A small local model can make poor choices.** If it gets stuck, a scripted planner
+  finishes the run and the report says so.
 
 ## What a run does
 
@@ -1126,7 +1126,7 @@ DOLOS_IMAGE=ghcr ./dolos up     # keep DOLOS_IMAGE=ghcr set for later ./dolos up
 
 `./dolos` looks up the image for this checkout's version, pins it by digest, and verifies it
 before it starts anything: with `cosign verify` (the signature must come from this
-repository's release workflow at that version's tag), or else with `gh attestation verify`.
+repository's release workflow at that version's tag), or else with `gh attestation verify` (GitHub CLI 2.49 or later).
 Without either tool, or if verification fails, it refuses and says so. Dolos's own sensor is
 still built locally.
 

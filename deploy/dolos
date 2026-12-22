@@ -120,11 +120,11 @@ resolve_ghcr_image() {
       --certificate-identity "https://github.com/securityassist/Dolos/.github/workflows/release.yml@refs/tags/v$version" \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null \
       || { echo "the signature of $pinned does not verify: not using it" >&2; return 1; }
-  elif command -v gh >/dev/null 2>&1; then
+  elif command -v gh >/dev/null 2>&1 && gh attestation --help >/dev/null 2>&1; then
     gh attestation verify "oci://$pinned" --repo securityassist/Dolos >/dev/null \
       || { echo "the provenance of $pinned does not verify: not using it" >&2; return 1; }
   else
-    echo "DOLOS_IMAGE=ghcr needs cosign or the GitHub CLI (gh) to verify the image first;" >&2
+    echo "DOLOS_IMAGE=ghcr needs cosign, or the GitHub CLI (gh 2.49 or later), to verify the image first;" >&2
     echo "install one, or build locally: unset DOLOS_IMAGE" >&2
     return 1
   fi
