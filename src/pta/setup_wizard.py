@@ -428,6 +428,7 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
     interface = args.interface or proposed_iface
 
     if ask:
+        print("Press Enter to accept the proposed value in [brackets], or type another.\n")
         if net.interfaces:
             print("This host:")
             for i in net.interfaces:

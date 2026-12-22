@@ -228,6 +228,7 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
     assert said.count("please answer yes or no") == 4
     assert "HH:MM" in said and "YYYY-MM-DD" in said and "unknown time zone" in said
     assert "answer production or test" in said
+    assert said.startswith("Press Enter to accept the proposed value in [brackets]")
 
 
 def test_init_says_when_the_scan_window_is_closed(tmp_path, capsys):
