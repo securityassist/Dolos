@@ -27,6 +27,12 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- The report names the three places where a decoy pays off most (*Where to place a decoy*,
+  part 2, and `decoys` in `report.json`): a host on an unused address, a share, a web path, a
+  DNS record or a honeytoken account, only where the run went, never on a fragile or excluded
+  host. Ranked by what the SOC missed (from `dolos compare`, else the rule pack), what each
+  adds to the earlier picks, and how early the intruder came there. Advice only: Dolos places
+  nothing.
 - A new action, `vuln_scan`, that the agent can choose: nmap version detection on a host's
   open ports (the same packets as `service_detect`), after which the cage checks each version
   against a local copy of the CISA list of known exploited vulnerabilities. Every service gets
@@ -47,8 +53,8 @@ Security fixes are marked **Security**.
   reading a result gives (a page title naming another host's port outside nmap's top 1000, a
   chained second lead, a NAS whose front page names its administration port). Both planners
   get the same 30 steps. Tests check that every lead reaches the model and that the planner
-  holds no knowledge of the lab. The README compares the scripted baseline, `qwen3.5:4b` and
-  `qwen3.5:9b` on it, three runs each; the model menu's notes give the measured coverage.
+  holds no knowledge of the lab. The README compares the scripted baseline, `qwen3.5:4b`,
+  `qwen3.5:9b` and `ministral-3:8b` on it, three runs each; the model menu's notes give the measured coverage.
 - The agent scorecard counts high-value facts named in advance in the facts file, whether
   fragile devices were left alone, and prints the facts file's sha256.
 - `dolos init` asks whether the network is production or test (`--environment`).

@@ -48,7 +48,8 @@ def test_a_fallback_is_named_with_the_step_and_the_reason(tmp_path):
                            "scripted planner (no AI) took over. Reason: model crashed")
     by = [st["by"] for st in trace.steps]
     assert by[:2] == ["model", "model"] and set(by[2:]) == {"scripted"}
-    third = next(line for line in md.splitlines() if line.startswith("| 3 |"))
+    trace_md = md.split("## Agent trace", 1)[1]
+    third = next(line for line in trace_md.splitlines() if line.startswith("| 3 |"))
     assert ("| port_scan |" in third or "| udp_scan |" in third) and "| scripted (no AI) |" in third
     assert "handed over to the scripted planner" in md
 

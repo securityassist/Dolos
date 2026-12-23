@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
+from pta.detections import decoys
 from pta.detections.pace import RulePace, blind_pace
 from pta.detections.pace import markdown as pace_markdown
 from pta.detections.pace import to_json as pace_json
@@ -139,6 +140,14 @@ class Report:
     def blind_spots(self) -> list[str]:
         return [c.technique for c in self.coverage if c.verdict == "blind spot"]
 
+    def decoy_basis(self) -> tuple[set[str], str]:
+        """What the SOC missed, for ranking decoys, and where that verdict comes from."""
+        if self.soc:
+            return set(self.soc.get("missed") or []), "your SIEM"
+        return ({c.technique for c in self.coverage
+                 if c.verdict not in ("detected", "no network trace")},
+                "the Dolos rule pack (run `./dolos compare` for your SIEM's view)")
+
     @property
     def no_telemetry(self) -> list[str]:
         return [c.technique for c in self.coverage if c.verdict == "no telemetry"]
@@ -159,6 +168,7 @@ class Report:
             "soc": self.soc,
             "graph": (attack_graph(self.run.paths, self.run.findings)
                       if self.run and self.run.paths is not None else None),
+            "decoys": decoys.place(self.run, self.decoy_basis()[0]),
         }
         return json.dumps(data, indent=2, default=str)
 
@@ -876,6 +886,32 @@ def _soc_markdown(report: Report, query_dir: str = "out") -> list[str]:
     return lines + [""]
 
 
+def _decoys_markdown(report: Report) -> list[str]:
+    """Part 2: the three places where a decoy pays off most, from where this run went."""
+    missed, basis = report.decoy_basis()
+    top = decoys.place(report.run, missed)
+    if not top:
+        return []
+    lines = ["## Where to place a decoy", "",
+             "A decoy is something new that no legitimate user touches, so any touch is an "
+             "alert you can trust. These are the three places where this run's intruder came "
+             f"first and where it most closes a gap ({basis}). Advice only: Dolos placed "
+             "nothing.", "",
+             "| # | Where | Decoy | Why here | Alerts on |", "|---|---|---|---|---|"]
+    for d in top:
+        why = f"step {d['step']}"
+        if d["missed"]:
+            why += f"; missed: {', '.join(d['missed'])}"
+        rest = [t for t in d["catches"] if t not in d["missed"]]
+        if rest:
+            why += f"; also catches {', '.join(rest)}"
+        if d["on_route"]:
+            why += "; on a route"
+        lines.append(f"| {d['rank']} | {_cell(d['where'], 120)} | {_cell(d['what'], 160)} | "
+                     f"{_cell(why, 200)} | {_cell(d['alert'], 200)} |")
+    return lines + [""]
+
+
 def _visible_markdown(report: Report) -> list[str]:
     """Dolos's sensor as a witness: which techniques left a trace on the network."""
     if not report.coverage:
@@ -972,7 +1008,8 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
         lines += _hosts_markdown(run.findings) + _vulns_markdown(run)
         lines += _segments_markdown(run.network)
     lines += ["# Part 2: would your SOC have seen it", ""]
-    lines += _soc_markdown(report, query_dir) + _visible_markdown(report)
+    lines += (_soc_markdown(report, query_dir) + _decoys_markdown(report)
+              + _visible_markdown(report))
     lines += ["# Appendix", ""]
     lines += _rule_pack_markdown(report)
     timeline = _logged_markdown(report.steps)

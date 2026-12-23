@@ -64,6 +64,7 @@ how, and what remains your organization's responsibility.
     - [Beyond Windows: mail, files, WordPress, SNMP and DNS](#beyond-windows-mail-files-wordpress-snmp-and-dns)
     - [Pace: fast to low-and-slow](#pace-fast-to-low-and-slow)
 6. [The report](#the-report)
+    - [Where to place a decoy](#where-to-place-a-decoy)
     - [Known exploited vulnerabilities](#known-exploited-vulnerabilities)
     - [Network segments](#network-segments)
     - [Close these routes](#close-these-routes)
@@ -508,10 +509,11 @@ same parts:
   vulnerabilities* (below); and the *network segments*.
 - **Part 2: would your SOC have seen it.** *Your SIEM*: the result of
   [`dolos compare`](#matching-a-run-with-your-siem), per technique seen or missed and what to
-  do. Until you have run it, this part gives the three steps. *Visible on the network*: what
-  Dolos's own sensor recorded of each technique. That is a witness, not a verdict: if your SIEM
-  missed something that was visible here, the data existed, and the gap is in what your SOC
-  collects or in its rules.
+  do. Until you have run it, this part gives the three steps. *Where to place a decoy*: the
+  [three places](#where-to-place-a-decoy) where a decoy pays off most. *Visible on the
+  network*: what Dolos's own sensor recorded of each technique. That is a witness, not a
+  verdict: if your SIEM missed something that was visible here, the data existed, and the
+  gap is in what your SOC collects or in its rules.
 - **Appendix:** A. the [Dolos rule pack](#where-the-rule-pack-falls-short) run on Dolos's own
   sensor (which of the shipped rules caught what, what would make them catch the rest, and
   [at what pace they go blind](#at-what-pace-the-rules-go-blind)); B. when each step showed up in
@@ -543,6 +545,32 @@ telemetry says so at the top, instead of a silent "no telemetry" on every rule. 
 [`detections/`](detections/) into your own Sentinel to see what fires there, and
 [match the run with your SIEM](#matching-a-run-with-your-siem) to see what your SOC
 saw of it.
+
+### Where to place a decoy
+
+A decoy is something new that no legitimate user touches: a host on an unused address, a
+share, a web path, a DNS record, an account. Any touch is an alert you can trust, but only if
+an intruder comes there. The run shows where it did, so the report names the **three places**
+where a decoy pays off most, picked one at a time:
+
+1. **What your SOC missed:** a decoy there gives an alert where detection falls short. From
+   `dolos compare` when you ran it; until then from the Dolos rule pack, and the report says so.
+2. **What it adds:** each place covers what the earlier picks did not, so two file servers do
+   not take two of the three places while a technique is still uncovered.
+3. **How early the intruder came there:** a decoy at step 3 fires before it has learned much.
+
+| Decoy | Proposed where | Only when the run |
+|---|---|---|
+| A host on an unused address | the free address among the live hosts of a segment that was swept, in scope and not excluded | swept or scanned that segment |
+| A share with a decoy document | a server whose shares were listed | listed shares there |
+| A canary path (`/backup.zip`, `/.env`) | a web server that was probed | probed that web server |
+| A DNS record | the DNS server | queried DNS (reverse sweep, zone transfer) |
+| A honeytoken account | the domain found | looked up accounts, the password policy or trusts |
+
+Never on a fragile or excluded host, and never an existing host or share: a real user would
+touch it. A decoy host counts only what touching its address proves (the sweep and the scan);
+what it offers besides is named, not counted. This is advice: Dolos places nothing and sends
+nothing for it, and the three places are in `report.json` (`decoys`) for your own tooling.
 
 ### Known exploited vulnerabilities
 
@@ -1323,30 +1351,25 @@ changes one line in `config/scope.yaml` and offers the download:
 ./dolos model qwen3.5:9b      # or name one directly
 ```
 
-- **What we tested.** We ran the models below in the practice lab, on 4 CPU cores without a
-  GPU. `pta eval-agent` scores each run against what the lab holds:
+- **What we tested.** We ran the models below in the easy practice lab, on 4 CPU cores without
+  a GPU. `pta eval-agent` scores each run against what the lab holds:
 
   | Planner | Runs | Found | Found by the model itself | Time per run |
   |---|---|---|---|---|
   | script (no AI) | 2 | 100% | - | 2 minutes |
   | `qwen3.5:4b` | 2 | 100% | 96 to 100% | 18 to 37 minutes |
-  | `qwen2.5:3b` (earlier version) | 3 | 84 to 96% | 20 to 56% | 5 to 15 minutes |
-  | `qwen3.5:9b` (earlier version) | 2 | 84% | 84% | 47 to 49 minutes |
 
   This lab is easy: every fact is behind a common port and a fixed follow-up, so a model and
   the scripted baseline both find all of it, and it cannot tell them apart. It checks that the
   model can drive a whole run. In one run `qwen3.5:4b` found everything by itself: every host
   and open port, the domain and its controller, all five users and the share, without running
   a step twice or guessing the domain. In the other it got stuck after 18 steps with 96% found,
-  and the script did the rest. For the comparison that does tell them apart, see the
-  [realistic scenario](#practice-lab). Time per run depends on the hardware (see *Without a
-  GPU* below), not on the quality of the choices. The two lower rows were measured before
-  Dolos checked the domain controller ports outside the 100 most common ones (464, 636,
-  3268, 3269); that is where their missing 16% went. In that measurement `qwen2.5:3b` kept
-  getting stuck, so the script did much of its work, and `qwen3.5:9b` found no more than
-  `qwen3.5:4b`, with fewer unusable answers. In the realistic scenario, which does tell
-  models apart, `qwen3.5:9b` was the steadier of the two (see there). The larger models are
-  not tested yet; their memory and core figures are our estimates.
+  and the script did the rest. The comparison of models, `qwen3.5:4b` against `qwen3.5:9b`,
+  is in the [realistic scenario](#practice-lab), which does tell them apart. Time per run
+  depends on the hardware (see *Without a GPU* below), not on the quality of the choices.
+  `qwen2.5:3b` was only measured with an earlier version of Dolos, where it kept getting
+  stuck and the script did much of its work. The larger models are not tested yet; their
+  memory and core figures are our estimates.
 - **Any local model works** if Ollama can serve it with structured output. Models that run in
   Ollama's own cloud are refused: scan results stay on your machine.
 - **GPU.** With an NVIDIA driver and the NVIDIA Container Toolkit on the host, `./dolos` gives
@@ -1450,15 +1473,16 @@ the finance app names, the file server without SMB signing); tests check that ev
 reaches the model whole and that the planner holds no knowledge of this lab. Three runs each,
 on 4 CPU cores without a GPU, with the same one-hour limit, facts file sha256 `de8ab62e2f4f`:
 
-| | Scripted baseline | `qwen3.5:4b` | `qwen3.5:9b` |
-|---|---|---|---|
-| Coverage | 81%, 81%, 81% | 86%, 90%, 86% | 90%, 90%, 90% |
-| File shares found | 0, 0, 0 of 2 | 1, 2, 1 of 2 | 2, 2, 2 of 2 |
-| High-value facts | 1, 0, 0 of 4 | 1, 1, 1 of 4 | 1, 1, 1 of 4 |
-| Hidden services (port found) | 0 of 2 | 0 of 2 | 0 of 2 |
-| Fragile printer left alone | 3 of 3 | 3 of 3 | 3 of 3 |
-| Steps refused by the cage | 0 | 1, 0, 2 | 0, 0, 0 |
-| Steps taken of 30 | 30 | 28 to 30 | 26, 25, 25 (time limit) |
+| | Scripted baseline | `qwen3.5:4b` | `qwen3.5:9b` | `ministral-3:8b` |
+|---|---|---|---|---|
+| Coverage | 81%, 81%, 81% | 86%, 90%, 86% | 90%, 90%, 90% | 86%, 86%, 86% |
+| File shares found | 0, 0, 0 of 2 | 1, 2, 1 of 2 | 2, 2, 2 of 2 | 1, 1, 1 of 2 |
+| High-value facts | 1, 0, 0 of 4 | 1, 1, 1 of 4 | 1, 1, 1 of 4 | 1, 1, 1 of 4 |
+| Hidden services (port found) | 0 of 2 | 0 of 2 | 0 of 2 | 0 of 2 |
+| Fragile printer left alone | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| Steps refused by the cage | 0 | 1, 0, 2 | 0, 0, 0 | 0, 0, 0 |
+| Answers that were no usable step | - | - | 2, 6, 6 | 0, 0, 0 |
+| Steps taken of 30 | 30 | 28 to 30 | 26, 25, 25 (time limit) | 13, 16, 15 (time limit) |
 
 With the same steps, the model finds more, and more of what matters: it reaches the file
 shares, where the fixed order of the baseline spends its budget on web follow-ups first. Its
@@ -1475,6 +1499,13 @@ service. It never read the intranet's or the NAS's page, where the leads are: it
 those hosts' ports and services instead. Its limit on a CPU is time: at about two and a half
 minutes per step, every run reached the one-hour limit with four or five steps unused, and
 two to six answers per run were no usable step.
+
+`ministral-3:8b`, from another model family, made no mistakes: no unusable answer, no step
+refused or repeated, the printer left alone. With about half the steps it found as much as
+`qwen3.5:4b`. On a CPU it is the slowest: its first step took ten minutes and the rest three
+to four each, so every run reached the one-hour limit after 13 to 16 steps and found one
+share of the two. It is therefore not in the model menu, but any local model can be chosen
+(`./dolos model ministral-3:8b`); with a GPU, its time per step is no longer the limit.
 
 ### Telemetry pipeline
 
