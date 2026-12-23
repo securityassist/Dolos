@@ -214,6 +214,39 @@ input[type="checkbox"] { accent-color: var(--purple); width: 15px; height: 15px;
 }
 .badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .badge-ok { background: var(--ok-bg); color: var(--ok); }
+/* attack graph: own SVG, no library */
+.graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+@media (max-width: 900px) { .graph-wrap { grid-template-columns: 1fr; } }
+.graph { overflow-x: auto; max-height: 640px; overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel-2); }
+.graph svg { display: block; }
+.graph-panel { border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 14px; background: var(--panel-2); min-height: 120px; }
+.graph-panel h5 { margin: 4px 0 6px; font-size: 14px; }
+.graph-panel ul { margin: 4px 0 8px; padding-left: 18px; }
+.g-node rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.g-node text { fill: var(--text); font-size: 12px; }
+.g-node text.sub { fill: var(--muted); font-size: 11px; }
+.g-node.start rect { stroke: var(--purple); }
+.g-node.impact-high rect { stroke: var(--bad); }
+.g-node.impact-medium rect { stroke: var(--warn); }
+.g-node.impact-low rect { stroke: var(--muted); }
+.g-edge path.line { fill: none; stroke-width: 2; }
+.g-edge path.hit { fill: none; stroke: transparent; stroke-width: 14; }
+.g-edge text { font-size: 11px; fill: var(--muted); }
+.g-edge.vulnerable path.line { stroke: var(--bad); }
+.g-edge.possible path.line { stroke: var(--warn); stroke-dasharray: 5 4; }
+.g-edge.misconfig path.line { stroke: var(--purple); }
+.g-edge.route path.line { stroke: var(--faint); }
+.g-edge.route.impact-high path.line { stroke: var(--bad); opacity: .7; }
+.g-edge.route.impact-medium path.line { stroke: var(--warn); opacity: .7; }
+.g-edge, .g-node { cursor: pointer; outline: none; }
+.g-edge:focus path.line, .g-edge.selected path.line { stroke-width: 4; }
+.g-node:focus rect, .g-node.selected rect { stroke-width: 3; }
+.graph .pad { padding: 14px; margin: 0; }
+.legend { margin-left: 8px; white-space: nowrap; }
+.key { display: inline-block; width: 18px; height: 3px; margin: 0 4px 3px 10px; vertical-align: middle; }
+.key-vulnerable { background: var(--bad); }
+.key-possible { background: repeating-linear-gradient(90deg, var(--warn) 0 5px, transparent 5px 9px); }
+.key-misconfig { background: var(--purple); }
 .badge-bad { background: var(--bad-bg); color: var(--bad); }
 .badge-warn { background: var(--warn-bg); color: var(--warn); }
 .badge-info { background: var(--info-bg); color: var(--info); }

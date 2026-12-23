@@ -8,3 +8,4 @@ config/scope.yaml
 deploy/out/
 deploy/config/scope.yaml
 deploy/config/sensor.env
+deploy/config/cve/

@@ -75,7 +75,7 @@ from pta.planner.summary import grounded
 DEFAULT_MODEL = "qwen3.5:4b"
 DISCOVERY_ACTIONS = ("ping_sweep", "port_scan", "udp_scan", "service_detect")
 LLM_ACTIONS = DISCOVERY_ACTIONS + (
-    "passive_discovery", "reverse_dns_sweep", "cldap_ping", "ipv6_discovery",
+    "vuln_scan", "passive_discovery", "reverse_dns_sweep", "cldap_ping", "ipv6_discovery",
     "nse_safe", "http_probe", "smb_list_shares", "dns_srv_lookup", "web_fingerprint",
     "web_content_scan", "smb_enum", "ldap_query", "kerbrute_userenum", "wordpress_enum",
     "nfs_list_exports", "smtp_user_enum", "snmp_query", "dns_zone_transfer",
@@ -115,6 +115,10 @@ TOOL_NOTES: dict[str, str] = {
     "udp_scan": "Reveals open UDP ports of one host (DNS 53, NTP 123, SNMP 161, ...), which a "
                 "TCP port scan never sees. Slow: keep the list short.",
     "service_detect": "Reveals the product and version behind open ports of one host.",
+    "vuln_scan": "Identifies the versions on open ports of one host, like service_detect, and "
+                 "checks them against the local list of known exploited vulnerabilities (CISA "
+                 "KEV). Per port: vulnerable, possibly vulnerable, unknown or no match. Sends "
+                 "the same as service_detect; nothing is exploited.",
     "nse_safe": "Runs read-only nmap scripts on ports of one host. http-title, http-headers: "
                 "a web page's title and server headers. ssl-cert: names in a TLS certificate. "
                 "ssh-hostkey: SSH host keys. smb-protocols, smb2-security-mode, smb2-time: SMB "
@@ -617,7 +621,7 @@ class LlmPlanner(SubnetReconPlanner):
                 self.ports_probed.setdefault(target, set()).update(covered)
         elif outcome.allowed:
             self._ran_on.add((proposal.action, str(proposal.params.get("target"))))
-        if outcome.allowed and proposal.action == "service_detect":
+        if outcome.allowed and proposal.action in ("service_detect", "vuln_scan"):
             self.version_scanned.update((str(proposal.params.get("target")), port)
                                         for port in proposal.params.get("ports") or [])
         if self.fallback is None:
@@ -765,6 +769,7 @@ class LlmPlanner(SubnetReconPlanner):
             possible = {
                 "port_scan": True, "udp_scan": True,
                 "service_detect": bool(ports), "nse_safe": bool(ports),
+                "vuln_scan": bool(ports),
                 "http_probe": web, "web_fingerprint": web, "web_content_scan": web,
                 "smb_list_shares": smb, "smb_enum": smb,
                 "ldap_query": bool(ports & {389, 3268}),
@@ -1016,6 +1021,8 @@ class LlmPlanner(SubnetReconPlanner):
             n = parse_ldif_entries(out)
             return f"{what}: " + (f"{query} {clean(', '.join(values), 160)}" if values
                                   else f"{n} entries, no {query} readable anonymously")
+        if p.action == "vuln_scan":
+            return f"{what}: " + self._summarize_vulns(outcome)
         if p.action in ("wordpress_enum", "nfs_list_exports", "smtp_user_enum", "snmp_query"):
             return f"{what}: " + self._summarize_services(p, out)
         if p.action == "passive_discovery":
@@ -1057,6 +1064,19 @@ class LlmPlanner(SubnetReconPlanner):
             ports = [f"{s.port}/udp {clean(s.label, 20)}" for h in hosts
                      for s in h.udp_ports.values()]
         return f"{what}: " + (f"open {'; '.join(ports)}" if ports else "nothing open")
+
+    def _summarize_vulns(self, outcome: Outcome) -> str:
+        """Per port the outcome of the lookup: parsed values only, never banner text."""
+        found = getattr(outcome, "vulns", None) or []
+        if not found:
+            return "versions identified; no list of known exploited vulnerabilities to check"
+        parts = []
+        for v in sorted(found, key=lambda x: x.get("port", 0)):
+            cves = ", ".join(c["id"] for c in (v.get("cves") or [])[:3])
+            product = clean(":".join((v.get("cpe") or "").split(":")[2:5]), 50)
+            parts.append(f"{v.get('port')} {v.get('outcome')}"
+                         + (f" {cves}" if cves else "") + (f" ({product})" if product else ""))
+        return clean("; ".join(parts), 400)
 
     def _summarize_services(self, p: Proposal, out: str) -> str:
         """The services actions report through nmap scripts: one line of what each found."""

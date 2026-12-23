@@ -317,13 +317,60 @@ def _remote_management(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
         "Remote logons that do not come from the management network.")
 
 
+WEB_PORTS = {80, 443, 8000, 8008, 8080, 8443, 8888}
+
+
+def _vulnerable(hosts: Hosts) -> dict[str, list[tuple[int, dict[str, Any]]]]:
+    """Per host the ports whose exact version is inside the range of a known exploited CVE."""
+    found = {ip: [(port, v) for port, v in sorted(h.vulns.items())
+                  if v.get("outcome") == "vulnerable" and v.get("cves")]
+             for ip, h in hosts.items()}
+    return {ip: ports for ip, ports in found.items() if ports}
+
+
+def _product(v: dict[str, Any]) -> str:
+    """Vendor, product and version from the CPE: parsed fields, no banner text."""
+    parts = (v.get("cpe") or "").split(":")[2:5]
+    return _safe(" ".join(x.replace("_", " ") for x in parts if x)) or "the software"
+
+
+def _known_exploited(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    where = _vulnerable(hosts)
+    if not where:
+        return None
+    evidence, web, other = [], False, False
+    for ip, ports in where.items():
+        for port, v in ports:
+            web, other = web or port in WEB_PORTS, other or port not in WEB_PORTS
+            ids = [c["id"] for c in v["cves"]][:3]
+            more = len(v["cves"]) - len(ids) + int(v.get("more") or 0)
+            evidence.append(f"{ip}:{port} runs {_product(v)}, inside the range of "
+                            f"{', '.join(map(_safe, ids))}"
+                            + (f" and {more} more" if more > 0 else "")
+                            + " (CISA KEV)")
+    steps = []
+    if web:
+        steps.append(("exploit the known vulnerability in the public-facing service", "T1190"))
+    if other:
+        steps.append(("exploit the known vulnerability in the network service", "T1210"))
+    return AttackPath(
+        "known-exploited", "Known exploited vulnerabilities in the versions found",
+        _sorted(list(where)), evidence, steps,
+        ["the detected version is right", "the vendor did not backport a fix",
+         "the vulnerable feature is turned on"],
+        "Update the software to a fixed version; CISA sets a due date for each KEV entry.",
+        "Exploit traffic to the service, followed by new processes or outbound connections "
+        "from the host.")
+
+
 RULES: tuple[Callable[[Hosts, dict[str, Any]], AttackPath | None], ...] = (
-    _password_spraying, _smb_relay, _smbv1, _open_shares, _nfs_exports, _snmp_public,
-    _zone_transfer, _wordpress, _phishing, _remote_management, _adcs_web, _trusts)
+    _known_exploited, _password_spraying, _smb_relay, _smbv1, _open_shares, _nfs_exports,
+    _snmp_public, _zone_transfer, _wordpress, _phishing, _remote_management, _adcs_web, _trusts)
 
 
 IMPACT: dict[str, str] = {
-    "password-spraying": "high", "smb-relay": "high", "adcs-web-enrollment": "high",
+    "known-exploited": "high", "password-spraying": "high", "smb-relay": "high",
+    "adcs-web-enrollment": "high",
     "file-shares": "medium", "nfs-exports": "medium", "smbv1": "medium",
     "domain-trusts": "medium", "remote-management": "medium",
     "zone-transfer": "low", "snmp-public": "low", "wordpress": "low", "phishing": "low",
@@ -348,6 +395,7 @@ MITIGATIONS = {
 }
 
 REFERENCES: dict[str, dict[str, list[str]]] = {
+    "known-exploited": {"mitre": ["M1051", "M1016"], "cis": ["7.4", "7.7"], "microsoft": []},
     "password-spraying": {
         "mitre": ["M1027", "M1032", "M1036"], "cis": ["5.2", "6.3", "6.4"],
         "microsoft": ["Network access: Do not allow anonymous enumeration of SAM accounts and "
@@ -433,7 +481,14 @@ def _do_wordpress(ip: str, h: HostState, net: dict[str, Any]) -> str:
     return "; ".join(todo)
 
 
+def _do_update(ip: str, h: HostState, net: dict[str, Any]) -> str:
+    items = [f"{_product(v)} on port {port} ({', '.join(c['id'] for c in v['cves'][:2])})"
+             for port, v in _vulnerable({ip: h}).get(ip, [])]
+    return "update " + "; ".join(items)
+
+
 ACTIONS: dict[str, Callable[[str, HostState, dict[str, Any]], str]] = {
+    "known-exploited": _do_update,
     "password-spraying": _do_accounts,
     "smb-relay": lambda ip, h, n: (
         "require SMB signing (Group Policy 'Microsoft network server: Digitally sign "

@@ -361,6 +361,11 @@ function hostNotes(f) {
   if ((f.shares || []).length) notes.push(`shares: ${f.shares.slice(0, 5).join(", ")}`);
   if ((f.wordpress || []).length) notes.push("WordPress");
   if (f.snmp) notes.push("SNMP answers a default community");
+  for (const v of f.vulns || []) {
+    if ((v.outcome === "vulnerable" || v.outcome === "possibly vulnerable") && (v.cves || []).length) {
+      notes.push(v.outcome + " on " + v.port + ": " + v.cves[0].id);
+    }
+  }
   return notes.join("; ") || "–";
 }
 
@@ -372,6 +377,158 @@ function socCounts(soc) {
   const t = (soc.techniques || []).filter((x) => x.verdict !== "no network trace");
   return [t.filter((x) => x.verdict === "detected").length, t.length];
 }
+
+// --- attack graph: Dolos -> hosts -> what a route gives (data from report.json) ----------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const EDGE_CLASS = { vulnerable: "vulnerable", "possibly vulnerable": "possible", misconfiguration: "misconfig" };
+const OUTCOME_RANK = { vulnerable: 0, misconfiguration: 1, "possibly vulnerable": 2 };
+let renderedGraph = null;
+const IMPACT_ORDER = { high: 0, medium: 1, low: 2 };
+
+function svg(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const cut = (text, n) => (String(text || "").length > n ? String(text).slice(0, n - 1) + "…" : String(text || ""));
+const curve = (x1, y1, x2, y2) => {
+  const mx = (x1 + x2) / 2;
+  return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+};
+
+function graphPanel(title, items) {
+  const panel = $("graph-panel");
+  panel.replaceChildren(el("h5", {}, title), ...items);
+}
+
+function edgeDetails(edges) {
+  const out = [];
+  for (const e of edges) {
+    if (e.kind === "weakness") {
+      out.push(el("div", {}, badge(e.outcome, e.outcome === "vulnerable" ? "bad"
+        : e.outcome === "possibly vulnerable" ? "warn" : "info"), " ", el("strong", {}, e.label)));
+      if ((e.evidence || []).length) out.push(el("ul", {}, ...e.evidence.map((x) => el("li", {}, x))));
+      if (e.close) out.push(el("p", { cls: "small" }, el("strong", {}, "Close it: "), e.close));
+    } else {
+      out.push(el("div", {}, badge(e.impact || "?", IMPACT[e.impact] || "muted"), " ", el("strong", {}, e.title)));
+      out.push(el("ul", {}, ...(e.steps || []).map((s) => el("li", {}, `${s.what} (`, el("span", { cls: "mono" }, s.technique), ")"))));
+      if ((e.assumptions || []).length) {
+        out.push(el("p", { cls: "small muted" }, "Needs: " + e.assumptions.join("; ")));
+      }
+      if (e.detect) out.push(el("p", { cls: "small" }, el("strong", {}, "Where it shows: "), e.detect));
+    }
+  }
+  return out;
+}
+
+function selectable(node, label, open) {
+  node.setAttribute("tabindex", "0");
+  node.setAttribute("role", "button");
+  node.setAttribute("aria-label", label);
+  const choose = () => {
+    for (const s of $("graph").querySelectorAll(".selected")) s.classList.remove("selected");
+    node.classList.add("selected");
+    open();
+  };
+  node.addEventListener("click", choose);
+  node.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); choose(); }
+  });
+  return node;
+}
+
+function renderGraph(graph) {
+  const box = $("graph-box");
+  const has = graph && (graph.edges || []).length;
+  box.hidden = !graph;
+  if (!graph) return;
+  const key = JSON.stringify(graph);
+  if (key === renderedGraph) return;
+  renderedGraph = key;
+  const note = [];
+  if (graph.more_hosts) note.push(`${graph.more_hosts} more host(s) on a route are not drawn; the report lists them.`);
+  if (graph.without_route) note.push(`${graph.without_route} host(s) without a route.`);
+  $("graph-note").textContent = note.join(" ");
+  if (!has) {
+    $("graph").replaceChildren(el("p", { cls: "muted small pad" },
+      "No route follows from what this run saw. That does not prove there is none."));
+    return;
+  }
+  const hosts = graph.nodes.filter((n) => n.kind === "host");
+  const goals = graph.nodes.filter((n) => n.kind === "goal");
+  const W = Math.max(720, $("graph").clientWidth || 720);
+  const ROW = 52, TOP = 30;
+  const H = TOP * 2 + Math.max(hosts.length, goals.length, 1) * ROW;
+  const xStart = 70, xHost = Math.round(W * 0.55), xGoal = W - 95;
+  const pos = { start: [xStart, H / 2] };
+  hosts.forEach((n, i) => { pos[n.id] = [xHost, TOP + ROW * i + ROW / 2]; });
+  const gap = (H - TOP * 2) / Math.max(goals.length, 1);
+  goals.forEach((n, i) => { pos[n.id] = [xGoal, TOP + gap * i + gap / 2]; });
+  const half = { start: 50, host: 72, goal: 85 };
+
+  const root = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `Attack graph: ${hosts.length} host(s), ${goals.length} goal(s)` });
+  const edgeLayer = svg("g"), nodeLayer = svg("g");
+  root.append(edgeLayer, nodeLayer);
+
+  // One line per host for its weaknesses, one per host and goal for the routes.
+  const groups = new Map();
+  for (const e of graph.edges) {
+    const k = `${e.kind}|${e.from}|${e.to}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  for (const [k, edges] of groups) {
+    const [kind, from, to] = k.split("|");
+    if (!pos[from] || !pos[to]) continue;
+    const fromKind = from === "start" ? "start" : "host";
+    const toKind = kind === "weakness" ? "host" : "goal";
+    const [x1, y1] = pos[from], [x2, y2] = pos[to];
+    const sx = x1 + half[fromKind], ex = x2 - half[toKind];
+    const d = curve(sx, y1, ex, y2);
+    let cls, label;
+    if (kind === "weakness") {
+      const worst = edges.map((e) => e.outcome).sort((a, b) => OUTCOME_RANK[a] - OUTCOME_RANK[b])[0];
+      cls = `g-edge ${EDGE_CLASS[worst] || "misconfig"}`;
+      label = svg("text", { x: ex - 8, y: y2 - 7, "text-anchor": "end" },
+        cut(edges.map((e) => e.label).join("; "), 46));
+    } else {
+      const impact = edges.map((e) => e.impact).sort((a, b) => (IMPACT_ORDER[a] ?? 3) - (IMPACT_ORDER[b] ?? 3))[0];
+      cls = `g-edge route impact-${impact}`;
+      label = svg("text", { x: sx + 8, y: y1 - 7 }, cut([...new Set(edges.map((e) => e.label))].join(", "), 24));
+    }
+    const g = svg("g", { class: cls }, svg("path", { class: "hit", d }), svg("path", { class: "line", d }), label);
+    const title = kind === "weakness" ? `Dolos → ${to}` : `${from} → ${(graph.nodes.find((n) => n.id === to) || {}).label}`;
+    edgeLayer.append(selectable(g, `${title}: ${edges.map((e) => e.label).join("; ")}`,
+      () => graphPanel(title, edgeDetails(edges))));
+  }
+
+  for (const n of graph.nodes) {
+    if (!pos[n.id]) continue;
+    const [x, y] = pos[n.id];
+    const w = half[n.kind] * 2, h = n.detail && n.kind === "host" ? 38 : 30;
+    const g = svg("g", { class: `g-node ${n.kind}${n.impact ? " impact-" + n.impact : ""}` },
+      svg("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 7 }),
+      svg("text", { x, y: n.detail && n.kind === "host" ? y - 3 : y + 4, "text-anchor": "middle",
+        class: n.kind === "host" ? "mono" : "" }, cut(n.label, 24)));
+    if (n.detail && n.kind === "host") {
+      g.append(svg("text", { x, y: y + 12, "text-anchor": "middle", class: "sub" }, cut(n.detail, 26)));
+    }
+    const related = graph.edges.filter((e) => e.from === n.id || e.to === n.id);
+    nodeLayer.append(selectable(g, `${n.label}${n.detail ? ", " + n.detail : ""}`, () => graphPanel(
+      n.label, n.kind === "start" ? [el("p", {}, n.detail)] : edgeDetails(related))));
+  }
+  $("graph").replaceChildren(root);
+  graphPanel("Attack graph", [el("p", { cls: "muted small" },
+    `${hosts.length} host(s) on a route or with a known exploited vulnerability. Pick a line or a box.`)]);
+}
+
 
 function renderReport(view) {
   const rep = view.report;
@@ -416,6 +573,8 @@ function renderReport(view) {
   $("summary").replaceChildren(...((sum && sum.lines) || []).map((l) =>
     el("li", {}, el("strong", {}, l.title), ` (${l.facts})`, l.reason ? `. Why first: ${l.reason}` : "")));
 
+  // Part 1: the attack graph, routes to close, hosts and services.
+  renderGraph(rep.graph || null);
   // Part 1: routes to close, hosts and services.
   $("paths-box").hidden = !(run && run.paths);
   $("paths-none").hidden = paths.length > 0;

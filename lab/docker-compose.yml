@@ -11,6 +11,8 @@
 #                         only the page titles give away (config/lab-hidden.yaml)
 #   10.66.2.25-28         optional (profile services): WordPress, mail, NFS, DNS and SNMP for the
 #                         recon of the services around a domain (config/lab-services.yaml)
+#   10.66.2.33-42         optional (profile realistic): a small office with leads that only
+#                         reading a result gives (config/lab-realistic.yaml)
 #   10.66.2.200  ollama    optional (profile llm): the local model for `planner: llm`
 #
 # The lab network is `internal`: containers have no route to your LAN or the internet, so a
@@ -232,6 +234,124 @@ services:
       test: ["CMD-SHELL", "netstat -ltn | grep -q ':53 ' && netstat -lun | grep -q ':161 '"]
       interval: 2s
       retries: 15
+
+  # The realistic scenario (profile realistic, config/lab-realistic.yaml): a small office as
+  # networks are, mostly devices of no interest, and leads that only reading a result gives:
+  # a page title that names another host's port outside nmap's top 1000, a chained second
+  # lead, and a NAS whose front page names its administration port. Facts:
+  # lab/facts-realistic.yaml. Built only from the lab's existing images.
+  real-workstation:
+    image: pta-lab-web
+    hostname: ws-0133
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.33
+    command: ["sleep", "infinity"]     # answers ping, listens on nothing
+
+  real-ssh:
+    build: ./targets/ssh
+    image: pta-lab-ssh
+    hostname: ws-0134
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.34
+
+  real-camera:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: cam-entrance
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.35
+    volumes:
+      - ./targets/realistic/camera.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 2s
+      retries: 15
+
+  real-printer:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: printer-2f
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.36
+    volumes:
+      - ./targets/realistic/printer.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':9100 '"]
+      interval: 2s
+      retries: 15
+
+  real-intranet:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: intranet
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.37
+    volumes:
+      - ./targets/realistic/intranet.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 2s
+      retries: 15
+
+  real-finance:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: finance
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.38
+    volumes:
+      - ./targets/realistic/finance.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':18080 '"]
+      interval: 2s
+      retries: 15
+
+  real-exports:
+    build: ./targets/smb
+    image: pta-lab-smb
+    hostname: exports
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.39
+    volumes:
+      - ./targets/realistic/exports-smb.conf:/etc/samba/smb.conf:ro
+
+  real-nas:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: nas
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.40
+    volumes:
+      - ./targets/realistic/nas.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':28080 '"]
+      interval: 2s
+      retries: 15
+
+  real-files:
+    build: ./targets/smb
+    image: pta-lab-smb
+    hostname: files
+    profiles: [realistic]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.42
 
   # The segments scenario (profile segments): a second segment behind a filtering router.
   router:

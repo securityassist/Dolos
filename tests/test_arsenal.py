@@ -18,6 +18,7 @@ SAMPLE_PARAMS: dict[str, dict] = {
     "ping_sweep": {"network": "10.66.2.8/29", "probes": "tcp"},
     "port_scan": {"target": "10.66.2.10", "top_ports": 100},
     "service_detect": {"target": "10.66.2.10", "ports": [80]},
+    "vuln_scan": {"target": "10.66.2.10", "ports": [80, 443]},
     "nse_safe": {"target": "10.66.2.13", "ports": [389], "scripts": ["ldap-rootdse"]},
     "http_probe": {"target": "10.66.2.10", "paths": ["/", "/admin"]},
     "smb_list_shares": {"target": "10.66.2.12"},

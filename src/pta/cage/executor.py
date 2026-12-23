@@ -45,6 +45,8 @@ class Outcome:
     reason: str = ""
     results: list[ProcResult] = field(default_factory=list)
     fragile_hosts: list[str] = field(default_factory=list)   # excluded by the policy just now
+    # vuln_scan: one outcome per service (planner/vulns.py), from the local list only.
+    vulns: list[dict[str, Any]] = field(default_factory=list)
 
 
 Runner = Callable[[list[str], float], ProcResult]
@@ -164,8 +166,12 @@ class CageExecutor:
         source_ips: Callable[[list[ipaddress.IPv4Network]], list[str]] = local_source_ips,
         policy: Policy | None = None,
         sensor_dir: str | os.PathLike[str] | None = None,
+        kev: Any = None,
     ):
         self.scope = scope
+        # The list of known exploited vulnerabilities (planner/vulns.KevList), read once,
+        # read-only. None: vuln_scan identifies versions but cannot check them.
+        self.kev = kev
         self.policy = policy or Policy()
         # Dolos's own Zeek logs: what passive_discovery reads. Never written to here.
         self.sensor_dir = sensor_dir
@@ -208,6 +214,7 @@ class CageExecutor:
             exclude=[str(n) for n in self.scope.excluded],
             source_ips=self.source_ips(list(self.scope.networks)),
             policy=self._policy_record(),
+            cve_list=self.kev.describe() if self.kev else None,
             **meta,
         )
 
@@ -360,6 +367,8 @@ class CageExecutor:
                 except FileNotFoundError as exc:
                     res = ProcResult(argv, 127, "", str(exc), 0.0)
                 outcome.results.append(res)
+            if action == "vuln_scan":
+                self._match_vulns(model.target, outcome)
         except BaseException:
             # Stopped mid-action (operator stop, Ctrl-C): the part that ran is still audited.
             interrupted = True
@@ -378,6 +387,7 @@ class CageExecutor:
                 **({"interrupted": True} if interrupted else {}),
                 **({"capped": capped} if capped else {}),
                 **({"exclude_added": added} if added else {}),
+                **self._vulns_record(action, outcome),
                 invocations=[
                     {"argv": r.argv, "returncode": r.returncode,
                      "duration_s": round(r.duration_s, 3)}
@@ -386,6 +396,29 @@ class CageExecutor:
             )
         self._guard_fragile(outcome)
         return outcome
+
+    def _match_vulns(self, target: str, outcome: Outcome) -> None:
+        """vuln_scan: each service the scan saw against the local list. Sends nothing."""
+        if self.kev is None or not outcome.results:
+            return
+        from pta.planner import vulns
+        from pta.planner.observe import parse_nmap_xml
+
+        for scan in parse_nmap_xml(outcome.results[0].stdout):
+            if scan.ip != target:
+                continue
+            services = [{"port": s.port, "name": s.name, "product": s.product,
+                         "version": s.version, "extrainfo": s.extrainfo, "cpe": s.cpe,
+                         "guessed": s.guessed} for s in scan.open_ports.values()]
+            outcome.vulns = [v.to_dict() for v in vulns.assess_host(scan.ip, services,
+                                                                     self.kev)]
+
+    def _vulns_record(self, action: str, outcome: Outcome) -> dict[str, Any]:
+        if action != "vuln_scan":
+            return {}
+        if self.kev is None:
+            return {"vulns_skipped": "no CVE list: run ./dolos update-cve"}
+        return {"vulns": outcome.vulns}
 
     def _in_scope(self, ip: str) -> bool:
         try:

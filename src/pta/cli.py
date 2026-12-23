@@ -36,7 +36,15 @@ def cmd_actions(_: argparse.Namespace) -> int:
 def cmd_check_config(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     print(f"config OK; scope = {cfg.scope}")
+    _warn_cve_list(args.config)
     return 0
+
+
+def _warn_cve_list(config: str) -> None:
+    from pta.planner import vulns
+    warning = vulns.status(vulns.path_for(config))
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
 
 
 def cmd_verify_audit(args: argparse.Namespace) -> int:
@@ -372,8 +380,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     if blocked and not args.dry_run:
         print(f"not starting: {blocked}", file=sys.stderr)
         return 2
+    from pta.planner import vulns
+
+    kev = vulns.load(vulns.path_for(args.config))
     executor = CageExecutor(scope, AuditLog(cfg.audit_path), runner=runner, policy=policy,
-                            sensor_dir=_sensor_dir(cfg))
+                            sensor_dir=_sensor_dir(cfg), kev=kev)
     segment_opts = {
         "traceroute": cfg.segments.traceroute,
         "passive": cfg.segments.passive,
@@ -518,6 +529,7 @@ def cmd_start(args: argparse.Namespace) -> int:
           f" planner): scope {', '.join(cfg.scope)}"
           + (f", excluding {', '.join(cfg.exclude)}" if cfg.exclude else ""))
     print("follow it with `dolos status`; stop it at any time with `dolos stop`")
+    _warn_cve_list(args.config)
     if cfg.approve_followups:
         print("after the nmap scan it waits for `dolos approve`")
     return 0
@@ -585,6 +597,49 @@ def cmd_purge(args: argparse.Namespace) -> int:
         print("nothing deleted: add --yes to delete them")
         return 0
     print(f"deleted {execute_purge(plan)} files")
+    return 0
+
+
+def cmd_update_cve(args: argparse.Namespace) -> int:
+    """Fetch (or read) the list of known exploited vulnerabilities for vuln_scan."""
+    from pathlib import Path
+
+    from pta.planner import vulns
+
+    if args.from_files:
+        try:
+            *nvd_files, kev_file = args.from_files
+            pages = [json.loads(Path(f).read_text(encoding="utf-8")) for f in nvd_files]
+            kev = json.loads(Path(kev_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    else:
+        print("Downloading the public list of known exploited vulnerabilities from:")
+        print(f"  {vulns.NVD_URL}?hasKev")
+        print(f"  {vulns.KEV_URL}")
+        print("The requests name nothing of your network: everyone gets the same list.")
+        if not args.yes:
+            print("add --yes to download (./dolos update-cve asks first)")
+            return 1
+        try:
+            pages, kev = vulns.download()
+        except (OSError, ValueError) as exc:
+            print(f"error: download failed: {exc}. Without internet: pta update-cve --from "
+                  "NVD.json KEV.json, with files fetched elsewhere.", file=sys.stderr)
+            return 2
+    data = vulns.build(pages, kev)
+    if not data["cves"]:
+        print("error: the list is empty; nothing written", file=sys.stderr)
+        return 2
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(out)
+    kev_list = vulns.load(out)
+    print(f"wrote {out}: {len(data['cves'])} known exploited vulnerabilities "
+          f"(fetched {data['fetched']}, sha256 {kev_list.sha256[:12] if kev_list else '?'})")
     return 0
 
 
@@ -687,6 +742,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--note", help="free text: SOC informed, contact, ...")
     p.add_argument("--yes", action="store_true", help="no questions; needs --authorized-by")
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("update-cve",
+                       help="fetch the list of known exploited vulnerabilities for vuln_scan")
+    p.add_argument("--out", default="config/cve/known_exploited.json")
+    p.add_argument("--from", dest="from_files", nargs="+", metavar="FILE",
+                   help="no download: NVD hasKev page(s), then CISA's KEV JSON, fetched elsewhere")
+    p.add_argument("--yes", action="store_true", help="download without asking")
+    p.set_defaults(func=cmd_update_cve)
 
     p = sub.add_parser("model", help="choose which local model drives LLM runs")
     p.add_argument("name", nargs="?", help="model name or menu number (default: ask)")

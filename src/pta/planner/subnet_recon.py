@@ -179,6 +179,9 @@ class HostState:
     rsync: list[str] = field(default_factory=list)
     tftp: str | None = None
     rdp_nla: bool | None = None           # RDP asks for a logon before the session (NLA)
+    # vuln_scan: per port the outcome against the list of known exploited vulnerabilities
+    # (planner/vulns.py): outcome, reason, CVEs. Version-based, nothing confirmed.
+    vulns: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
 def scan_targets(params: dict[str, Any]) -> list[str]:
@@ -348,7 +351,19 @@ class SubnetReconPlanner:
             for ip in sorted(self.hosts, key=ipaddress.ip_address):
                 for svc in sorted(self.hosts[ip].services.values(), key=lambda s: s.port):
                     self._follow_up_service(ip, svc)
+                self._maybe_vuln_scan(ip)
         return self.results()
+
+    def _maybe_vuln_scan(self, ip: str) -> None:
+        """Look the identified versions of a host up, as an attacker would next."""
+        named = sorted(port for port, svc in self.hosts[ip].services.items()
+                       if svc.product or svc.cpe)
+        if named:
+            self._add(Proposal(
+                "vuln_scan", {"target": ip, "ports": named[:32]},
+                f"{ip} runs identified software on {', '.join(map(str, named[:8]))}: check the "
+                "versions against the known exploited vulnerabilities",
+                f"vuln:{ip}", host=ip))
 
     def skip_hosts(self, hosts: list[str]) -> None:
         """The operator keeps these hosts out of the follow-up phase."""
@@ -406,6 +421,11 @@ class SubnetReconPlanner:
             named = {port: text for port, text in named.items() if text}
             if named:
                 entry["services"] = named
+            cpes = {str(port): svc.cpe for port, svc in sorted(h.services.items()) if svc.cpe}
+            if cpes:
+                entry["cpe"] = cpes
+            if h.vulns:
+                entry["vulns"] = [{"port": port, **v} for port, v in sorted(h.vulns.items())]
             if h.vendor:
                 entry["vendor"] = h.vendor
             if ip in self.skipped:
@@ -568,6 +588,15 @@ class SubnetReconPlanner:
                 self._follow_up_service(ip, svc)
         return True
 
+    def _after_vuln_scan(self, p: Proposal, outcome: Outcome) -> bool:
+        identified = self._after_service_detect(p, outcome)
+        host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
+        for v in getattr(outcome, "vulns", None) or []:
+            host.vulns[int(v["port"])] = {k: v[k] for k in ("outcome", "reason", "cves", "more",
+                                                             "cpe", "banner") if k in v}
+        return identified or any(v.get("outcome") in ("vulnerable", "possibly vulnerable")
+                                 for v in host.vulns.values())
+
     def _after_service_detect(self, p: Proposal, outcome: Outcome) -> bool:
         ip = p.params["target"]
         host = self.hosts.setdefault(ip, HostState(ip))
@@ -577,7 +606,8 @@ class SubnetReconPlanner:
                 known = host.services.get(port)
                 if known is None or (svc.product and not known.product) or (
                         svc.name and svc.name != known.name) or (
-                        known.guessed and svc.name and not svc.guessed):
+                        known.guessed and svc.name and not svc.guessed) or (
+                        svc.version and not known.version) or (svc.cpe and not known.cpe):
                     host.services[port] = svc
                     identified = identified or bool(svc.product or svc.name)
         return identified

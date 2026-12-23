@@ -27,6 +27,30 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- A new action, `vuln_scan`, that the agent can choose: nmap version detection on a host's
+  open ports (the same packets as `service_detect`), after which the cage checks each version
+  against a local copy of the CISA list of known exploited vulnerabilities. Every service gets
+  one outcome with its reason: vulnerable, possibly vulnerable, unknown or no match. No
+  vulnerability is probed or exploited.
+- `dolos update-cve` fetches that list (CISA KEV plus the NVD's affected versions for those
+  CVEs), after naming both URLs and asking; `--from` reads files you fetched yourself.
+  `dolos up` and `dolos start` warn when it is missing or older than 30 days.
+- The report has a section *Known exploited vulnerabilities* with a table per outcome, a
+  summary line, and a new high-impact route for a vulnerable version. The host tables in the
+  report and the dashboard note vulnerable and possibly vulnerable ports.
+- The dashboard's report starts with an attack graph: Dolos, the hosts with a weakness (a
+  known exploited CVE, a possibly vulnerable version or a misconfiguration) and what a route
+  there gives, with the evidence and the fix a click away. Drawn as plain SVG from
+  `graph` in `report.json`; the report has the same as text under *Routes at a glance*.
+- A fourth practice-lab scenario, `realistic` (`make lab-realistic`, 10.66.2.33 to .42): a
+  small office with mostly devices of no interest, a fragile printer, and leads that only
+  reading a result gives (a page title naming another host's port outside nmap's top 1000, a
+  chained second lead, a NAS whose front page names its administration port). Both planners
+  get the same 30 steps. Tests check that every lead reaches the model and that the planner
+  holds no knowledge of the lab. The README compares the scripted baseline, `qwen3.5:4b` and
+  `qwen3.5:9b` on it, three runs each; the model menu's notes give the measured coverage.
+- The agent scorecard counts high-value facts named in advance in the facts file, whether
+  fragile devices were left alone, and prints the facts file's sha256.
 - `dolos init` asks whether the network is production or test (`--environment`).
   Production works as before, with office hours as the default scan window. The new
   `environment: test` keeps the authorization period but has no scan window, so runs may act

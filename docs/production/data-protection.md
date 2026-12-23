@@ -20,6 +20,7 @@ data, because it can be linked to a person:
 | **Device names announced on the link** (e.g. `iPhone-van-Jan`) | The sensor's name packets (mDNS, LLMNR, NBT-NS, multicast and broadcast only), read back by `passive_discovery`; on by default, `segments.passive: false` turns it off | **Sometimes**: a device name can hold a person's name | Sensor log (`dns.log`); results and audit log keep only names of in-scope, not excluded addresses |
 | Host names in certificates and PTR records | `tls_cert_inspect`, `reverse_dns_sweep` | Usually not; can be for a workstation used by one person | Audit log, results |
 | IPv6 addresses that answer on the link | `ipv6_discovery`, opt-in (`segments.ipv6`) | Usually not | Audit log, results |
+| Software versions and the known exploited CVEs they match | `vuln_scan`: nmap version detection, then a lookup in the local KEV list | No | Audit log, results, report |
 
 What Dolos does **not** process: passwords or hashes (it never asks for or tries one), the
 content of files or mail (it never opens a share, mounts an export or sends a message), and
@@ -70,7 +71,9 @@ configuration.
 
 Only on the Dolos host, in `deploy/out/`. There is no transfer to third parties and no
 transfer outside the EU: Dolos does not contact any external service while it runs. The only
-internet access is at setup, to download the images and, optionally, the AI model. If you
+internet access is at setup, to download the images and, optionally, the AI model, and
+when you run `./dolos update-cve` to fetch the list of known exploited vulnerabilities. That
+download is the same for everyone and names nothing of your network. If you
 forward the audit log to your SIEM, that SIEM's own processing record applies.
 
 ## Records of processing (Article 30): suggested entry

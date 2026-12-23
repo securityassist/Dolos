@@ -30,6 +30,8 @@ from pta.detections.pace import to_json as pace_json
 from pta.detections.rules import Rule
 from pta.detections.sources import DECEPTION, sentinel_source
 from pta.detections.visibility import StepVisibility, step_visibility
+from pta.planner.graph import attack_graph
+from pta.planner.graph import markdown as graph_markdown
 from pta.planner.summary import summary
 from pta.telemetry.kusto import Kusto, KustoError
 
@@ -100,6 +102,7 @@ class RunTrace:
     ended: str = ""
     stopped: str = ""
     findings: list[dict[str, Any]] = field(default_factory=list)   # per host, from run_end
+    cve_list: dict[str, Any] | None = None   # the KEV list the run checked against, if any
 
     @property
     def label(self) -> str:
@@ -154,6 +157,8 @@ class Report:
                      "summary": summary(self.run.paths, self.run.path_choices)}
                     if self.run else None),
             "soc": self.soc,
+            "graph": (attack_graph(self.run.paths, self.run.findings)
+                      if self.run and self.run.paths is not None else None),
         }
         return json.dumps(data, indent=2, default=str)
 
@@ -292,7 +297,9 @@ def run_trace(
                     exclude=list(starts[-1].get("exclude") or []),
                     started=str(starts[-1].get("ts") or ""), ended=str(end.get("ts") or ""),
                     stopped=str(end.get("stopped") or ""),
-                    findings=[f for f in end.get("findings") or [] if isinstance(f, dict)])
+                    findings=[f for f in end.get("findings") or [] if isinstance(f, dict)],
+                    cve_list=(starts[-1].get("cve_list")
+                              if isinstance(starts[-1].get("cve_list"), dict) else None))
 
 
 def run_rule(
@@ -660,6 +667,11 @@ def _header_markdown(report: Report) -> list[str]:
                          f"{(run.ended or '?')[:19].replace('T', ' ')} UTC"
                          + (f", ended by: {run.stopped}" if run.stopped else ""))
         lines += [f"- **Planner:** {run.label}", f"- **Pace:** {run.pace}"]
+        cve = run.cve_list
+        lines.append(f"- **Known exploited vulnerabilities:** CISA KEV list of "
+                     f"{cve.get('fetched') or '?'}, {cve.get('cves', '?')} CVEs" if cve else
+                     "- **Known exploited vulnerabilities:** no CVE list: run "
+                     "`./dolos update-cve`")
     if report.window:
         lines.append(f"- **Telemetry window:** {report.window[0]} to {report.window[1]}")
     return lines + [""]
@@ -683,6 +695,12 @@ def _overview_markdown(report: Report) -> list[str]:
         live, open_ = len(run.findings), len(_open_hosts(run.findings))
         lines.append(f"- **Found:** {live} live hosts, {open_} with open ports "
                      "(part 1, *Hosts and services*).")
+        n = _vuln_counts(run.findings)
+        if any(n.values()):
+            lines.append(f"- **Known exploited:** {n['vulnerable']} vulnerable, "
+                         f"{n['possibly vulnerable']} possibly vulnerable, {n['unknown']} "
+                         f"unknown, {n['no match']} no match (part 1, *Known exploited "
+                         "vulnerabilities*).")
     if run and run.paths is not None:
         lines.append(f"- **To close:** {len(run.paths)} route(s) an attacker could take next"
                      + (" (part 1, *Close these routes*)." if run.paths else "."))
@@ -735,12 +753,85 @@ def _hosts_markdown(findings: list[dict[str, Any]]) -> list[str]:
             notes.append("WordPress")
         if f.get("snmp"):
             notes.append("SNMP answers a default community")
+        for v in f.get("vulns") or []:
+            if v.get("outcome") in ("vulnerable", "possibly vulnerable") and v.get("cves"):
+                notes.append(f"{v['outcome']} on {v.get('port')}: {v['cves'][0].get('id')}")
         lines.append(f"| {f.get('ip')} | {_cell(f.get('vendor'), 40) or '-'} | "
                      f"{_cell('; '.join(ports), 400)} | {_cell('; '.join(notes), 200) or '-'} |")
     quiet = [str(f.get("ip")) for f in findings if f not in shown]
     if quiet:
         lines += ["", f"No open ports found on: {', '.join(quiet)}."]
     return lines + [""]
+
+
+def _vuln_rows(findings: list[dict[str, Any]], outcome: str) -> list[dict[str, Any]]:
+    rows = [{**v, "ip": f.get("ip")} for f in findings for v in f.get("vulns") or []
+            if v.get("outcome") == outcome]
+    return sorted(rows, key=lambda v: ([int(x) for x in str(v["ip"]).split(".")
+                                        if x.isdigit()], v.get("port") or 0))
+
+
+def _vuln_counts(findings: list[dict[str, Any]]) -> dict[str, int]:
+    from pta.planner import vulns
+    return vulns.counts([v for f in findings for v in f.get("vulns") or []])
+
+
+def _cves_cell(v: dict[str, Any]) -> str:
+    cves = v.get("cves") or []
+    shown = [f"{c.get('id')} ({c.get('affected')}; KEV {c.get('added') or '?'}"
+             + (", ransomware" if c.get("ransomware") else "") + ")" for c in cves[:3]]
+    more = len(cves) - len(shown) + int(v.get("more") or 0)
+    return _cell("; ".join(shown) + (f"; and {more} more" if more > 0 else ""), 400)
+
+
+def _vulns_markdown(run: RunTrace) -> list[str]:
+    """Part 1: the versions found, against the list of known exploited vulnerabilities."""
+    n = _vuln_counts(run.findings)
+    scanned = any(st.get("action") == "vuln_scan" and st.get("allowed") for st in run.steps)
+    if not any(n.values()):
+        if not scanned:
+            return []
+        return ["## Known exploited vulnerabilities", "",
+                "vuln_scan ran, but there was no CVE list to check the versions against. "
+                "Run `./dolos update-cve` before the next run." if not run.cve_list else
+                "vuln_scan ran and found no service it could check.", ""]
+    lines = ["## Known exploited vulnerabilities", "",
+             "Each version nmap identified, checked against the CISA list of known exploited "
+             "vulnerabilities (KEV) on this host. Version-based: nothing was exploited or "
+             "probed, so a fix the vendor backported is not visible.", "",
+             f"**{n['vulnerable']} vulnerable, {n['possibly vulnerable']} possibly vulnerable, "
+             f"{n['unknown']} unknown, {n['no match']} no match.**", ""]
+    for outcome, title in (("vulnerable", "Vulnerable"),
+                           ("possibly vulnerable", "Possibly vulnerable")):
+        rows = _vuln_rows(run.findings, outcome)
+        if rows:
+            lines += [f"### {title}", "",
+                      "| Host:port | Software (nmap) | CVE (affected versions; KEV date) | Why |",
+                      "|---|---|---|---|"]
+            lines += [f"| {v['ip']}:{v.get('port')} | {_cell(v.get('banner'), 80) or '-'} | "
+                      f"{_cves_cell(v)} | {_cell(v.get('reason'), 160)} |" for v in rows]
+            lines.append("")
+    rows = _vuln_rows(run.findings, "unknown")
+    if rows:
+        lines += ["### Unknown: could not be assessed", "",
+                  "| Host:port | Software (nmap) | What is missing |", "|---|---|---|"]
+        lines += [f"| {v['ip']}:{v.get('port')} | {_cell(v.get('banner'), 80) or '-'} | "
+                  f"{_cell(v.get('reason'), 160)} |" for v in rows]
+        lines.append("")
+    if n["no match"]:
+        lines += [f"{n['no match']} service(s) with a known version match no known exploited "
+                  "vulnerability; they are listed in appendix D.", ""]
+    return lines
+
+
+def _no_match_markdown(run: RunTrace) -> list[str]:
+    rows = _vuln_rows(run.findings, "no match")
+    if not rows:
+        return []
+    return ["## D. Checked, no known exploited vulnerability", "",
+            "| Host:port | Software (nmap) |", "|---|---|",
+            *[f"| {v['ip']}:{v.get('port')} | {_cell(v.get('banner'), 80) or '-'} |"
+              for v in rows], ""]
 
 
 def _soc_markdown(report: Report, query_dir: str = "out") -> list[str]:
@@ -874,7 +965,12 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
     lines += ["# Part 1: what an intruder learns", ""]
     if run:
         lines += _worklist_markdown(run.paths, run.path_choices)
-        lines += _hosts_markdown(run.findings) + _segments_markdown(run.network)
+        if run.paths is not None:
+            glance = graph_markdown(attack_graph(run.paths, run.findings))
+            if glance:
+                lines += ["### Routes at a glance", "", *glance, ""]
+        lines += _hosts_markdown(run.findings) + _vulns_markdown(run)
+        lines += _segments_markdown(run.network)
     lines += ["# Part 2: would your SOC have seen it", ""]
     lines += _soc_markdown(report, query_dir) + _visible_markdown(report)
     lines += ["# Appendix", ""]
@@ -887,4 +983,5 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
         if evidence:
             lines += ["## C. " + evidence[0].removeprefix("## "), *evidence[1:]]
         lines += _drive_markdown(run)
+        lines += _no_match_markdown(run)
     return "\n".join(lines) + "\n"

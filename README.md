@@ -64,6 +64,7 @@ how, and what remains your organization's responsibility.
     - [Beyond Windows: mail, files, WordPress, SNMP and DNS](#beyond-windows-mail-files-wordpress-snmp-and-dns)
     - [Pace: fast to low-and-slow](#pace-fast-to-low-and-slow)
 6. [The report](#the-report)
+    - [Known exploited vulnerabilities](#known-exploited-vulnerabilities)
     - [Network segments](#network-segments)
     - [Close these routes](#close-these-routes)
     - [Where the rule pack falls short](#where-the-rule-pack-falls-short)
@@ -289,7 +290,7 @@ accepts a proposal only when all of these hold:
 
 | Layer | What it guarantees |
 |---|---|
-| **Fixed action registry** ([`src/pta/cage/actions.py`](src/pta/cage/actions.py)) | A closed set of 33 read-only actions: `ping_sweep`, `port_scan`, `udp_scan`, `service_detect`, `nse_safe`, `http_probe`, `smb_list_shares`, `dns_srv_lookup`, `dns_zone_transfer`, `web_fingerprint`, `web_content_scan`, `wordpress_enum`, `smb_enum`, `ldap_query`, `kerbrute_userenum`, `smtp_user_enum`, `nfs_list_exports`, `snmp_query`, `passive_discovery`, `reverse_dns_sweep`, `cldap_ping`, `rpc_endpoint_enum`, `password_policy_discovery`, `domain_trust_enum`, `adcs_endpoint_discovery`, `tls_cert_inspect`, `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`, `rsync_module_list`, `tftp_probe`, `ipv6_discovery`. Nothing else exists; adding one is a code change, reviewed and fingerprinted. |
+| **Fixed action registry** ([`src/pta/cage/actions.py`](src/pta/cage/actions.py)) | A closed set of 34 read-only actions: `ping_sweep`, `port_scan`, `udp_scan`, `service_detect`, `vuln_scan`, `nse_safe`, `http_probe`, `smb_list_shares`, `dns_srv_lookup`, `dns_zone_transfer`, `web_fingerprint`, `web_content_scan`, `wordpress_enum`, `smb_enum`, `ldap_query`, `kerbrute_userenum`, `smtp_user_enum`, `nfs_list_exports`, `snmp_query`, `passive_discovery`, `reverse_dns_sweep`, `cldap_ping`, `rpc_endpoint_enum`, `password_policy_discovery`, `domain_trust_enum`, `adcs_endpoint_discovery`, `tls_cert_inspect`, `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`, `rsync_module_list`, `tftp_probe`, `ipv6_discovery`. Nothing else exists; adding one is a code change, reviewed and fingerprinted. |
 | **Strict typed parameters** | Every parameter is an IP literal, a bounded integer, or a value from a fixed list (e.g. named safe NSE scripts, fixed HTTP paths, the bundled word and user lists). The one name, a domain, must be a plain lowercase DNS name. The only SNMP community is `public`. No free-form string ever reaches a command line, and no shell is ever used. |
 | **Scope check** | Every target must be inside the configured scope: private IPv4 only, no wider than /16, no hostnames. |
 | **Binary allowlist** | The executor starts only the arsenal's pinned tools (`nmap`, `curl`, `smbclient`, `rpcclient`, `httpx`, `ffuf`, `ldapsearch`, `kerbrute`, `dig`), and the attacker image ships no others. |
@@ -503,8 +504,8 @@ same parts:
   the run (or that this is not checked yet).
 - **Part 1: what an intruder learns.** *Close these routes*, most impact first, with a concrete
   action per host; *Hosts and services*: every live host, its maker and what runs on each
-  open port, with notes such as a fragile device that was left alone; and the *network
-  segments*.
+  open port, with notes such as a fragile device that was left alone; *Known exploited
+  vulnerabilities* (below); and the *network segments*.
 - **Part 2: would your SOC have seen it.** *Your SIEM*: the result of
   [`dolos compare`](#matching-a-run-with-your-siem), per technique seen or missed and what to
   do. Until you have run it, this part gives the three steps. *Visible on the network*: what
@@ -542,6 +543,40 @@ telemetry says so at the top, instead of a silent "no telemetry" on every rule. 
 [`detections/`](detections/) into your own Sentinel to see what fires there, and
 [match the run with your SIEM](#matching-a-run-with-your-siem) to see what your SOC
 saw of it.
+
+### Known exploited vulnerabilities
+
+The agent can choose `vuln_scan` for a host whose software it wants to know. On the network
+this is nmap version detection, the same packets as `service_detect`: nothing is exploited
+and no vulnerability is probed, so no check can knock a machine over. The cage then compares
+each version nmap identified with a local copy of the CISA list of known exploited
+vulnerabilities (KEV, about 1,300 CVEs with their affected versions from the NVD). That lookup
+happens on the Dolos host only.
+
+Every service gets one outcome, with its reason. Nothing is thrown away:
+
+| Outcome | When |
+|---|---|
+| **vulnerable** | the exact version is inside a KEV CVE's affected range, it is not a distribution package, and every part of the CVE's configuration matches. This becomes the route *Known exploited vulnerabilities in the versions found* (high impact). |
+| **possibly vulnerable** | the product is on the list, but the version is too coarse (`1.4` where the range needs `1.4.35`), it is a distribution package that may carry a backported fix (Ubuntu, Debian, RHEL), or the CVE needs a platform the host did not show |
+| **unknown** | could not be assessed: nmap gave no product or version, or only guessed the service from its port number |
+| **no match** | product and exact version known, and no KEV CVE applies (listed in appendix D) |
+
+It is version-based: a vendor that backported a fix without changing the version number gives
+a false *vulnerable*, and that is why the route states that assumption. Use it to decide what
+to patch or check first, not as proof.
+
+The list comes in through a deliberate download, never during a run:
+
+```bash
+./dolos update-cve                     # names the two URLs, asks, then downloads (NVD and CISA)
+./dolos update-cve --from nvd-1.json nvd-2.json kev.json   # offline: files you fetched yourself
+```
+
+The request names no product of your network: it is the same list for everyone. The file is
+stored as `config/cve/known_exploited.json`. Without it, `vuln_scan` still identifies versions
+and the report says there was no list; `./dolos up` and `./dolos start` warn when the list is
+missing or older than 30 days.
 
 ### Network segments
 
@@ -1075,6 +1110,17 @@ the approval, the detection report with who drove the run and its summary, the *
 in view while a run is active. CLI and dashboard work
 on the same run and can be mixed; closing the dashboard does not stop a run.
 
+Once a run has ended, the report starts with an **attack graph**: Dolos (an attacker on the
+network without an account) on the left, the hosts with a weakness in the middle, and what a
+route there gives on the right (accounts or the domain, a foothold, data, information). Each
+line from Dolos to a host is labelled with its weakness: a known exploited CVE (red), a
+possibly vulnerable version (orange, dashed, and no route until it is confirmed) or a
+misconfiguration such as "SMB signing not required" (purple). Click a line or a box, or tab
+to it and press Enter, for the evidence, the assumptions and how to close it. The graph is
+drawn from the same routes as the report, which has it as text under *Routes at a glance*. It
+shows the network level that unauthenticated recon can see; it does not read Active
+Directory's permissions.
+
 `./dolos dashboard` shows the link. The token in it stays the same, so you can keep the link;
 `./dolos dashboard --new-link` replaces it, and the old one stops at once. Treat the link like a
 password: it shows the weak spots found and can start a scan.
@@ -1244,7 +1290,7 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 | Setup | Cores | Memory | GPU | Disk | Model | What to expect |
 |---|---|---|---|---|---|---|
 | AI on a small VM | 4 | 8 GB | none | 40 GB | `qwen3.5:4b` | about a minute and a quarter per step: a lab run took up to 38 minutes |
-| AI on a larger VM | 4 to 8 | 16 GB | none | 50 GB | `qwen3.5:9b` | about a minute and a half per step: a lab run took 47 to 49 minutes |
+| AI on a larger VM | 4 to 8 | 16 GB | none | 50 GB | `qwen3.5:9b` | about two and a half minutes per step: in the realistic lab every run reached the one-hour limit after 25 or 26 of its 30 steps |
 | **Best value** | 4 to 8 | 16 to 32 GB | NVIDIA, 16 GB (such as a T4) | 64 GB | `qwen3.5:9b` or `gemma4:12b` | a few seconds per step |
 | Strongest | 8 or more | 32 GB or more | NVIDIA, 24 GB (such as an A10 or RTX 4090) | 100 GB | `qwen3.5:27b` | the best planning |
 
@@ -1263,8 +1309,8 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 | Model | Download | Without a GPU | With a GPU | Good for |
 |---|---|---|---|---|
 | `qwen2.5:3b` | 1.9 GB | 6 GB memory | 4 GB | the smallest VM; the script often takes over halfway |
-| `qwen3.5:4b` | 3.3 GB | 8 GB memory, 2 cores | 6 GB | the default: in our lab it found all or nearly all of it by itself |
-| `qwen3.5:9b` | 6.6 GB | 16 GB memory, 4 cores | 8 GB | a VM with 16 GB; steadier, but slower |
+| `qwen3.5:4b` | 3.3 GB | 8 GB memory, 2 cores | 6 GB | the default: found 86 to 90% of the realistic lab, more than the script |
+| `qwen3.5:9b` | 6.6 GB | 16 GB memory, 4 cores | 8 GB | a VM with 16 GB; steadier (90% of the realistic lab in every run), but slower |
 | `gemma4:12b` | 8 GB | not advised | 12 GB | a mid-range GPU |
 | `qwen3.5:27b` | 17.5 GB | not advised | 24 GB | a large GPU |
 | `qwen3.5:35b` | 22.1 GB | 40 GB memory, 8 cores | 32 GB | a large server, also without a GPU |
@@ -1287,22 +1333,28 @@ changes one line in `config/scope.yaml` and offers the download:
   | `qwen2.5:3b` (earlier version) | 3 | 84 to 96% | 20 to 56% | 5 to 15 minutes |
   | `qwen3.5:9b` (earlier version) | 2 | 84% | 84% | 47 to 49 minutes |
 
-  In one run `qwen3.5:4b` found everything by itself: every host and open port, the domain and
-  its controller, all five users and the share, without running a step twice or guessing the
-  domain. In the other it got stuck after 18 steps with 96% found, and the script did the
-  rest. The script is still by far the fastest. The two lower rows were measured before
+  This lab is easy: every fact is behind a common port and a fixed follow-up, so a model and
+  the scripted baseline both find all of it, and it cannot tell them apart. It checks that the
+  model can drive a whole run. In one run `qwen3.5:4b` found everything by itself: every host
+  and open port, the domain and its controller, all five users and the share, without running
+  a step twice or guessing the domain. In the other it got stuck after 18 steps with 96% found,
+  and the script did the rest. For the comparison that does tell them apart, see the
+  [realistic scenario](#practice-lab). Time per run depends on the hardware (see *Without a
+  GPU* below), not on the quality of the choices. The two lower rows were measured before
   Dolos checked the domain controller ports outside the 100 most common ones (464, 636,
   3268, 3269); that is where their missing 16% went. In that measurement `qwen2.5:3b` kept
   getting stuck, so the script did much of its work, and `qwen3.5:9b` found no more than
-  `qwen3.5:4b`, with fewer unusable answers. The larger models are not tested yet; their
-  memory and core figures are our estimates.
+  `qwen3.5:4b`, with fewer unusable answers. In the realistic scenario, which does tell
+  models apart, `qwen3.5:9b` was the steadier of the two (see there). The larger models are
+  not tested yet; their memory and core figures are our estimates.
 - **Any local model works** if Ollama can serve it with structured output. Models that run in
   Ollama's own cloud are refused: scan results stay on your machine.
 - **GPU.** With an NVIDIA driver and the NVIDIA Container Toolkit on the host, `./dolos` gives
   the model the GPU by itself (`DOLOS_GPU=0` turns that off). We have not tested this on a GPU
   machine yet.
-- **Without a GPU** every step waits for the model: one to one and a half minutes on 4 cores. If
-  an answer takes longer than `llm.timeout_s` (default 1200 seconds), the script takes over.
+- **Without a GPU** every step waits for the model: one to one and a half minutes on 4 cores,
+  about two and a half with `qwen3.5:9b`. If an answer takes longer than `llm.timeout_s`
+  (default 1200 seconds), the script takes over.
 - **In the practice lab** the model is set in `config/lab-llm.yaml`. Change it there, download
   it with `MODEL=qwen3.5:9b make lab-llm-pull`, and run `make lab-up` to rebuild the image.
 
@@ -1378,11 +1430,51 @@ lab-hidden` shows the difference, and the scorecard counts the hidden services f
 
 **A third scenario: everyday services.** `make lab-services` adds a branch office
 (10.66.2.25 to .28) with a WordPress site, a Postfix mail server, an NFS file server and a
-DNS server that answers SNMP and allows zone transfers. The scripted planner reads the mail
-domain from the SMTP greeting, then enumerates mail users and transfers the zone, and the
-scorecard ([`lab/facts-services.yaml`](lab/facts-services.yaml)) counts what it found: 100% in
-21 steps and about a minute. `PLANNER=llm make lab-services` runs the same with the local
-model.
+DNS server that answers SNMP and allows zone transfers. It checks that the actions for these
+services work: the scripted baseline reads the mail domain from the SMTP greeting, then
+enumerates mail users and transfers the zone, and the scorecard
+([`lab/facts-services.yaml`](lab/facts-services.yaml)) counts what was found.
+`PLANNER=llm make lab-services` runs the same with the local model.
+
+**A fourth scenario: a realistic office, and the comparison.** In the scenarios above every
+fact sits behind a common port and a fixed follow-up, so the scripted baseline and the model
+find the same. `make lab-realistic` (10.66.2.33 to .42) is built like a real small office:
+mostly devices of no interest (workstations, a camera, a printer that must be left alone),
+two file servers, and two services that no default scan finds, because they listen outside
+nmap's top 1000 ports. Only reading a result gives them away: the intranet's page title names
+the finance app on another host, and a NAS's front page names its administration port. The
+rules were set before measuring: both planners get the same lab and the same 30 steps; the
+facts file ([`lab/facts-realistic.yaml`](lab/facts-realistic.yaml)) counts every fact,
+unweighted, and names four high-value facts in advance (the two hidden services, the share
+the finance app names, the file server without SMB signing); tests check that every lead
+reaches the model whole and that the planner holds no knowledge of this lab. Three runs each,
+on 4 CPU cores without a GPU, with the same one-hour limit, facts file sha256 `de8ab62e2f4f`:
+
+| | Scripted baseline | `qwen3.5:4b` | `qwen3.5:9b` |
+|---|---|---|---|
+| Coverage | 81%, 81%, 81% | 86%, 90%, 86% | 90%, 90%, 90% |
+| File shares found | 0, 0, 0 of 2 | 1, 2, 1 of 2 | 2, 2, 2 of 2 |
+| High-value facts | 1, 0, 0 of 4 | 1, 1, 1 of 4 | 1, 1, 1 of 4 |
+| Hidden services (port found) | 0 of 2 | 0 of 2 | 0 of 2 |
+| Fragile printer left alone | 3 of 3 | 3 of 3 | 3 of 3 |
+| Steps refused by the cage | 0 | 1, 0, 2 | 0, 0, 0 |
+| Steps taken of 30 | 30 | 28 to 30 | 26, 25, 25 (time limit) |
+
+With the same steps, the model finds more, and more of what matters: it reaches the file
+shares, where the fixed order of the baseline spends its budget on web follow-ups first. Its
+choices are not flawless: it asked about a domain controller the network does not have, and
+the cage refused three steps over three runs. Neither found a hidden service by the
+scorecard's rule (an open port seen by nmap). In one run the model did follow the NAS's lead
+and fetched the page on port 28080, which that rule does not count; we did not change the rule
+after measuring. The intranet's lead it never read: it asked that host for status codes, not
+for its title. That is where the model has most to gain.
+
+`qwen3.5:9b` found the same in every run: both shares each time, no step refused or repeated.
+It found no more of what matters most: the same one high-value fact, and neither hidden
+service. It never read the intranet's or the NAS's page, where the leads are: it scanned
+those hosts' ports and services instead. Its limit on a CPU is time: at about two and a half
+minutes per step, every run reached the one-hour limit with four or five steps unused, and
+two to six answers per run were no usable step.
 
 ### Telemetry pipeline
 

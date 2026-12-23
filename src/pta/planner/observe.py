@@ -23,6 +23,10 @@ class Service:
     # nmap named the service after its port number (its table) and did not check it: port 88
     # is then "kerberos-sec", also on a camera that runs a web server there.
     guessed: bool = False
+    # nmap's extra detail ("Ubuntu Linux; protocol 2.0") and its CPE names for the service
+    # ("cpe:/a:lighttpd:lighttpd:1.4.35"): what the CVE match compares. Parsed, not free text.
+    extrainfo: str = ""
+    cpe: list[str] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -102,12 +106,22 @@ def parse_nmap_xml(text: str) -> list[HostScan]:
                 product=svc.get("product", "") if svc is not None else "",
                 version=svc.get("version", "") if svc is not None else "",
                 guessed=svc is not None and svc.get("method") == "table",
+                extrainfo=_clean(svc.get("extrainfo", "")) if svc is not None else "",
+                cpe=[c for c in ((e.text or "").strip() for e in svc.iter("cpe"))
+                     if _CPE.fullmatch(c)][:4] if svc is not None else [],
             )
         hosts.append(scan)
     return hosts
 
 
 _MAC = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
+# A CPE 2.2 URI as nmap writes it: part, vendor, product and optionally version and update.
+_CPE = re.compile(r"cpe:/[aho](?::[A-Za-z0-9._~%+-]{1,64}){1,4}")
+
+
+def _clean(text: str) -> str:
+    """A short, printable piece of a service banner: letters, digits and simple punctuation."""
+    return re.sub(r"[^\w .;:,()/+-]", "", text)[:80].strip()
 _VENDOR = re.compile(r"[^\w .,&()+-]")
 
 

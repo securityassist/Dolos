@@ -68,7 +68,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install --no-cache-dir --no-deps --no-build-isolation .
 COPY config ./config
-COPY lab/facts.yaml lab/facts-hidden.yaml lab/facts-services.yaml ./lab/
+COPY lab/facts.yaml lab/facts-hidden.yaml lab/facts-services.yaml lab/facts-realistic.yaml ./lab/
 COPY detections ./detections
 
 USER 10001

@@ -17,6 +17,8 @@
 #                      [--siem sentinel|splunk|elastic]
 #   ./dolos compare F  compare the export of that query with what the run did
 #                      [more files: an Elastic telemetry export, for the chain]
+#   ./dolos update-cve fetch the list of known exploited vulnerabilities for vuln_scan
+#                      (asks first)  [--from NVD.json KEV.json: files fetched elsewhere]
 #   ./dolos logs       follow the run's output
 #   ./dolos down       stop everything (runs, sensor, Kusto)
 set -euo pipefail
@@ -203,6 +205,7 @@ cmd="${1:-help}"
 case "$cmd" in
   up)
     up_dolos
+    if [ -f config/scope.yaml ]; then in_dolos dolos check-config config/scope.yaml || true; fi
     start_sensor || true
     echo "dashboard: ./dolos dashboard shows the link"
     ;;
@@ -260,6 +263,26 @@ case "$cmd" in
     done
     in_dolos pta compare "${files[@]}" "$@"
     ;;
+  update-cve)
+    ensure_up
+    if [ "${1:-}" = "--from" ]; then
+      shift
+      # The container sees out/ and config/: bring the files there first.
+      files=(); n=0
+      for f in "$@"; do
+        n=$((n + 1)); cp -- "$f" "out/cve_source_$n.json"; files+=("out/cve_source_$n.json")
+      done
+      in_dolos pta update-cve --from "${files[@]}"
+      rm -f out/cve_source_*.json
+    else
+      in_dolos pta update-cve </dev/null || true   # names the two URLs and stops (exit 1)
+      read -r -p "Download? (yes/no) " answer
+      case "$answer" in
+        y|yes|j|ja) in_dolos pta update-cve --yes ;;
+        *) echo "nothing downloaded" ;;
+      esac
+    fi
+    ;;
   logs)
     tail -n 50 -f out/run/run.log
     ;;
@@ -271,7 +294,7 @@ case "$cmd" in
     in_dolos pta "$@"
     ;;
   help|-h|--help)
-    sed -n '2,21p' "$self" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$self" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "unknown command: $cmd (see ./dolos help)" >&2

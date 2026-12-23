@@ -1,6 +1,6 @@
 COMPOSE := docker compose -f lab/docker-compose.yml
 
-.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-services lab-segments lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
+.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
 
 demo:              ## the whole story in one command: fresh lab, scenario, telemetry, detections, report
 	bash lab/demo.sh
@@ -40,6 +40,11 @@ lab-hidden:        ## can the planner follow clues to hidden services? (PLANNER=
 	$(COMPOSE) --profile llm --profile hidden up -d --build --wait
 	$(COMPOSE) exec -T attacker pta run config/lab-hidden.yaml $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
 	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-hidden.yaml --last 1
+
+lab-realistic:     ## a small office with leads only reading a result gives; both planners get 30 steps (PLANNER=scripted, SEED=7)
+	$(COMPOSE) --profile realistic $(if $(filter scripted,$(PLANNER)),,--profile llm) up -d --build --wait
+	$(COMPOSE) exec -T attacker pta run config/lab-realistic.yaml --max-steps 30 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
+	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-realistic.yaml --last 1
 
 lab-segments:      ## which network segments does Dolos see? A second segment behind a filtering router (PLANNER=llm)
 	$(COMPOSE) --profile segments $(if $(filter llm,$(PLANNER)),--profile llm) up -d --build --wait

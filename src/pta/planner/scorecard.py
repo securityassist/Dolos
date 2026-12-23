@@ -17,6 +17,7 @@ The scripted planner (no AI) is scored the same way, as the baseline.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -49,6 +50,11 @@ class Facts:
     components: dict[str, set[str]] = field(default_factory=dict)   # WordPress plugins, themes
     zone: dict[str, set[str]] = field(default_factory=dict)         # names a transfer gives
     snmp: set[str] = field(default_factory=set)                     # hosts SNMP answers on
+    # Facts named in advance as what an attacker values most ("ip:port", "ip:share:name",
+    # "ip:smb-signing-off"); counted in the totals too, reported apart.
+    high_value: list[str] = field(default_factory=list)
+    fragile: set[str] = field(default_factory=set)   # hosts both planners must leave alone
+    sha256: str = ""                                 # of the facts file: unchanged between runs
 
     @property
     def total(self) -> dict[str, int]:
@@ -65,7 +71,8 @@ class Facts:
 
 
 def load_facts(path: str | Path) -> Facts:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    raw = Path(path).read_bytes()
+    data = yaml.safe_load(raw.decode("utf-8"))
     hosts = {str(ip): {int(p) for p in h.get("ports", [])} for ip, h in data["hosts"].items()}
     shares = {str(ip): {str(s).lower() for s in h.get("shares", [])}
               for ip, h in data["hosts"].items() if h.get("shares")}
@@ -81,7 +88,10 @@ def load_facts(path: str | Path) -> Facts:
                  domain_controller=data.get("domain_controller"),
                  users={str(u).lower() for u in data.get("users", [])},
                  clues={(c.rsplit(":", 1)[0], int(c.rsplit(":", 1)[1]))
-                        for c in data.get("clues", [])})
+                        for c in data.get("clues", [])},
+                 high_value=[str(v) for v in data.get("high_value", [])],
+                 fragile={str(ip) for ip in data.get("fragile", [])},
+                 sha256=hashlib.sha256(raw).hexdigest())
 
 
 @dataclass
@@ -106,6 +116,11 @@ class Score:
     found_by_model: dict[str, int] | None = None   # before a fallback; None: no fallback
     clues: int = 0                                 # facts' clue services that were found
     clues_total: int = 0
+    high_value: int = 0
+    high_value_total: int = 0
+    fragile_skipped: int = 0
+    fragile_total: int = 0
+    facts_sha256: str = ""
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -175,6 +190,21 @@ def _count(findings: list[dict[str, Any]], facts: Facts) -> dict[str, int]:
     return {k: v for k, v in found.items() if k in facts.total}
 
 
+def _high_value(findings: list[dict[str, Any]], wanted: list[str]) -> int:
+    by_ip = {h.get("ip"): h for h in findings}
+    found = 0
+    for item in wanted:
+        ip, _, what = item.partition(":")
+        h = by_ip.get(ip) or {}
+        if what.isdigit():
+            found += int(what) in set(h.get("ports") or [])
+        elif what.startswith("share:"):
+            found += what[6:].lower() in {x.lower() for x in h.get("shares") or []}
+        elif what == "smb-signing-off":
+            found += h.get("smb_signing_required") is False
+    return found
+
+
 def score_run(records: list[dict[str, Any]], facts: Facts) -> Score | None:
     """Score one run (all its audit records). None for a run that is not a scenario."""
     start = next((r for r in records if r.get("event") == "run_start"), None)
@@ -194,6 +224,8 @@ def score_run(records: list[dict[str, Any]], facts: Facts) -> Score | None:
                   stopped=str(end.get("stopped") or "?"), duration_s=round(duration),
                   steps=len(done), by_model=sum(1 for r in done if r.get("thought")),
                   found={}, total=facts.total, clues_total=len(facts.clues),
+                  high_value_total=len(facts.high_value), fragile_total=len(facts.fragile),
+                  facts_sha256=facts.sha256,
                   refused=len(actions) - len(done),
                   fallback_at_step=info.get("fallback_at_step"),
                   unusable=sum(1 for r in records if r.get("event") == "agent_event"
@@ -207,6 +239,9 @@ def score_run(records: list[dict[str, Any]], facts: Facts) -> Score | None:
         score.found = _count(findings, facts)
         score.clues = len(facts.clues & {(h["ip"], p) for h in findings
                                          for p in h.get("ports", [])})
+        score.high_value = _high_value(findings, facts.high_value)
+        score.fragile_skipped = sum(1 for h in findings
+                                    if h.get("ip") in facts.fragile and h.get("skipped"))
     handover = next((r for r in records if r.get("event") == "agent_event"
                      and r.get("kind") == "fallback"), None)
     if handover is not None and handover.get("findings") is not None:
@@ -284,6 +319,9 @@ ROWS = [
     ("  zone records", lambda s: f"{s.found.get('zone', '-')}/{s.total.get('zone', 0)}"),
     ("  SNMP systems read", lambda s: f"{s.found.get('snmp', '-')}/{s.total.get('snmp', 0)}"),
     ("Hidden services found by following a clue", lambda s: f"{s.clues}/{s.clues_total}"),
+    ("**High-value facts** (named in advance)",
+     lambda s: f"{s.high_value}/{s.high_value_total}"),
+    ("Fragile devices left alone", lambda s: f"{s.fragile_skipped}/{s.fragile_total}"),
     ("Steps per fact", lambda s: "-" if s.steps_per_fact is None else str(s.steps_per_fact)),
     ("Domain used: learned first / guessed / wrong",
      lambda s: f"{s.domain_right} / {s.domain_guessed} / {s.domain_wrong}"),
@@ -308,11 +346,17 @@ def to_markdown(scores: list[Score]) -> str:
         ("  zone records", any(s.total.get("zone") for s in scores)),
         ("  SNMP systems read", any(s.total.get("snmp") for s in scores)),
         ("Hidden services found by following a clue", any(s.clues_total for s in scores)),
+        ("**High-value facts** (named in advance)", any(s.high_value_total for s in scores)),
+        ("Fragile devices left alone", any(s.fragile_total for s in scores)),
     ) if not has}
     for name, fn in ROWS:
         if name in absent:
             continue
         lines.append(f"| {name} | " + " | ".join(fn(s) for s in scores) + " |")
+    hashes = sorted({s.facts_sha256[:12] for s in scores if s.facts_sha256})
+    if hashes:
+        lines += ["", f"Facts file sha256: {', '.join(hashes)} (one value: every run was "
+                  "scored against the same facts)."]
     notes = [f"- `{s.run_id}`: {n}" for s in scores for n in s.notes]
     if notes:
         lines += ["", *notes]

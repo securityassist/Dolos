@@ -28,13 +28,13 @@ class Model:
 # and core figures are our estimates.
 MODELS = (
     Model("qwen2.5:3b", 1.9, 6, 4, 1, "lightest, weakest choices: the script often takes over"),
-    Model("qwen3.5:4b", 3.3, 8, 6, 2, "the default: found 96 to 100% of the lab itself"),
-    Model("qwen3.5:9b", 6.6, 16, 8, 4, "good balance, slow without a GPU"),
+    Model("qwen3.5:4b", 3.3, 8, 6, 2, "the default: found 86 to 90% of the realistic lab"),
+    Model("qwen3.5:9b", 6.6, 16, 8, 4, "steadier: found 90% of the realistic lab, slow on a CPU"),
     Model("gemma4:12b", 8.0, 20, 12, 0, "for a mid-range GPU"),
     Model("qwen3.5:27b", 17.5, 32, 24, 0, "strong, for a large GPU"),
     Model("qwen3.5:35b", 22.1, 40, 32, 8, "also for a large server without a GPU"),
 )
-DEFAULT = "qwen3.5:4b"   # measured in the lab: it found as much as the script on its own
+DEFAULT = "qwen3.5:4b"   # measured in the lab: it found more than the script on its own
 SLACK = 0.93        # a "16 GB" machine reports a little less
 DISK_SPARE_GB = 3   # keep this free after the download: logs, reports, the Kusto database
 

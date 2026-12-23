@@ -282,6 +282,24 @@ def build_service_detect(p: ServiceDetect) -> list[list[str]]:
     ]
 
 
+# --- vuln_scan ----------------------------------------------------------------------
+#
+# What an attacker does next with versions: look them up. On the network this is exactly
+# service_detect (nmap -sV, no vulnerability probes); the cage then compares the CPEs nmap
+# reports with the local list of known exploited vulnerabilities (planner/vulns.py).
+
+
+class VulnScan(_HostParams):
+    ports: Annotated[list[Port], Field(min_length=1, max_length=32)]
+    intensity: Annotated[int, Field(ge=0, le=7)] = 7
+    timing: Timing = 3
+
+
+def build_vuln_scan(p: VulnScan) -> list[list[str]]:
+    return build_service_detect(ServiceDetect(target=p.target, ports=p.ports,
+                                              intensity=p.intensity, timing=p.timing))
+
+
 # --- nse_safe -----------------------------------------------------------------------
 
 
@@ -910,6 +928,10 @@ REGISTRY: dict[str, ActionSpec] = {
                    "Scan TCP ports on one host."),
         ActionSpec("service_detect", ServiceDetect, build_service_detect, ("T1046",),
                    "Identify service versions on known-open ports (nmap -sV)."),
+        ActionSpec("vuln_scan", VulnScan, build_vuln_scan, ("T1595.002", "T1046"),
+                   "Identify versions on open ports (nmap -sV) and check them against the "
+                   "local list of known exploited vulnerabilities. Sends the same as "
+                   "service_detect; nothing is exploited or probed."),
         ActionSpec("nse_safe", NseSafe, build_nse_safe, ("T1046", "T1595.002"),
                    "Run allowlisted safe/discovery NSE scripts."),
         ActionSpec("http_probe", HttpProbe, build_http_probe, ("T1595.003",),

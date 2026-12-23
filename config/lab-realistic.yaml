@@ -1,0 +1,23 @@
+# The realistic scenario of the practice lab (make lab-realistic): a small office as networks
+# are, mostly devices of no interest, and leads that only reading a result gives. Both
+# planners get the same lab and the same step budget (make passes --max-steps 30), and are
+# scored against lab/facts-realistic.yaml.
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.32/28   # .33-.42: workstations, camera, printer, intranet, finance, NAS, files
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-23
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: llm        # compare with: make lab-realistic PLANNER=scripted
+llm:
+  model: qwen3.5:4b
+  max_steps: 30
+seed: 42
+max_duration_s: 3600
+audit_path: out/audit.jsonl
+sink: none

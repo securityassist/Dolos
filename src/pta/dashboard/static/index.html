@@ -37,6 +37,22 @@
       </div>
 
       <h3 class="part">Part 1: what an intruder learns</h3>
+      <div id="graph-box" hidden>
+        <h4>Attack graph</h4>
+        <p class="muted small">From Dolos, an attacker on this network without an account, to the
+          hosts with a weakness and what a route there gives. Click a line or a box, or tab to it
+          and press Enter, for the evidence and how to close it.
+          <span class="legend"><span class="key key-vulnerable"></span>known exploited CVE
+          <span class="key key-possible"></span>possibly vulnerable
+          <span class="key key-misconfig"></span>misconfiguration</span></p>
+        <div class="graph-wrap">
+          <div id="graph" class="graph" role="group" aria-label="Attack graph"></div>
+          <aside id="graph-panel" class="graph-panel" aria-live="polite">
+            <p class="muted small">Pick a line or a box.</p>
+          </aside>
+        </div>
+        <p id="graph-note" class="muted small"></p>
+      </div>
       <div id="paths-box">
         <h4>Close these routes</h4>
         <p class="muted small">Most impact first: high gives an attacker accounts or the domain,

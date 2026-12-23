@@ -47,7 +47,22 @@ EVIDENCE = {
     "remote-management": host(FAR, [22, 3389], ttl=63),
     "adcs-web-enrollment": host(DC, [80], adcs=True),
     "domain-trusts": host(DC, [], trusts=["partner.example"]),
+    "known-exploited": host(FILES, [80], vulns={80: {
+        "outcome": "vulnerable", "cpe": "cpe:/a:lighttpd:lighttpd:1.4.35", "reason": "in range",
+        "cves": [{"id": "CVE-2099-0001", "affected": ">= 1.4.0 and < 1.4.36"}]}}),
 }
+
+
+def test_only_a_vulnerable_outcome_gives_the_known_exploited_route():
+    path = found(EVIDENCE["known-exploited"])["known-exploited"]
+    assert path["impact"] == "high"
+    assert [s["technique"] for s in path["steps"]] == ["T1190"]       # port 80: public-facing
+    assert "CVE-2099-0001" in path["evidence"][0] and "lighttpd 1.4.35" in path["evidence"][0]
+    assert "CVE-2099-0001" in path["actions"][0]["do"]
+    for outcome in ("possibly vulnerable", "unknown", "no match"):
+        h = host(FILES, [445], vulns={445: {"outcome": outcome, "cpe": "cpe:/a:samba:samba",
+                                            "cves": [{"id": "CVE-2099-0009"}]}})
+        assert found(h) == {}
 
 
 @pytest.mark.parametrize("path", EVIDENCE)
