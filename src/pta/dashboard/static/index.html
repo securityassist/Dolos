@@ -7,6 +7,7 @@
   <link rel="icon" type="image/png" href="/mark.png">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
+  <script src="/view.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -29,7 +30,22 @@
         <span id="report-meta" class="muted mono"></span>
       </div>
       <p id="report-planner" class="planner-line"></p>
+      <p id="rv-meta" class="rv-meta rv-only" hidden></p>
+      <nav class="rv-nav rv-only" hidden aria-label="Report sections">
+        <a href="#rv-map-sec">Network map</a><a href="#rv-attack-sec">ATT&amp;CK</a>
+        <a href="#rv-timeline-sec">Timeline</a><a href="#rv-hunt-sec">SOC hunt</a>
+        <a href="#rv-decoys-sec">Decoys</a><a href="#rv-fix-sec">Fix list</a>
+        <a href="#rv-quality-sec">Run quality</a>
+      </nav>
+      <p id="rv-error" class="banner" hidden></p>
       <h3>Summary</h3>
+      <div class="rv-only" hidden>
+        <div id="rv-tiles" class="rv-tiles"></div>
+        <div class="rv-two">
+          <div class="rv-panel"><h5><span class="rv-who">SOC</span>Next steps</h5><ol id="rv-todo-soc"></ol></div>
+          <div class="rv-panel"><h5><span class="rv-who">IT</span>Next steps</h5><ol id="rv-todo-it"></ol></div>
+        </div>
+      </div>
       <ul id="summary-facts"></ul>
       <div id="summary-box" hidden>
         <p id="summary-note" class="muted small"></p>
@@ -37,6 +53,16 @@
       </div>
 
       <h3 class="part">Part 1: what an intruder learns</h3>
+      <div id="rv-map-sec" class="rv-only" hidden>
+        <h4>Network map: what sits where</h4>
+        <p id="rv-map-lead" class="muted small"></p>
+        <div id="rv-map-legend" class="rv-legend"></div>
+        <div class="rv-scroll"><svg id="rv-map" class="rv-map" role="img" aria-label="Network map"></svg></div>
+        <h4>The attacker's route</h4>
+        <p class="muted small">Which host the agent turned to, step by step. Click a step, or a
+          device on the map, to see it on the timeline and in the hunt table.</p>
+        <div id="rv-route" class="rv-route"></div>
+      </div>
       <div id="graph-box" hidden>
         <h4>Attack graph</h4>
         <p class="muted small">From Dolos, an attacker on this network without an account, to the
@@ -62,8 +88,8 @@
         <p id="paths-none" class="muted" hidden>No route follows from what this run saw. That
           does not prove there is none.</p>
       </div>
-      <div id="hosts-box" hidden>
-        <h4>Hosts and services</h4>
+      <details id="hosts-box" hidden>
+        <summary><h4 class="inline">Hosts and services, as a table</h4></summary>
         <p class="muted small">What each live host showed to anyone on this network, without
           logging in. A name with "?" is a guess from the port number.</p>
         <div class="table-wrap">
@@ -73,7 +99,7 @@
           </table>
         </div>
         <p id="hosts-quiet" class="muted small"></p>
-      </div>
+      </details>
 
       <h3 class="part">Part 2: would your SOC have seen it</h3>
       <div id="soc-todo" hidden>
@@ -96,15 +122,64 @@
           </table>
         </div>
       </div>
-      <h4>Visible on the network</h4>
-      <p class="muted small">What Dolos's own sensor (Zeek, on this host) recorded of each
-        technique. A witness, not a verdict: if your SIEM missed a technique that was visible
-        here, the data existed, and the gap is in what your SOC collects or in its rules.</p>
-      <div class="table-wrap">
-        <table id="visible-table">
-          <thead><tr><th>Technique</th><th>Executed by</th><th>Recorded by Dolos's sensor</th></tr></thead>
-          <tbody></tbody>
-        </table>
+      <div id="rv-attack-sec" class="rv-only" hidden>
+        <h4>MITRE ATT&amp;CK: what ran, and what caught it</h4>
+        <p class="muted small">Every technique Dolos can execute, by tactic. Lit: executed this
+          run, with what recorded it on Dolos's own sensor and which Dolos rule fired. Dimmed:
+          Dolos can do it, but the agent did not this time. "Your SIEM" is filled in once you run
+          <span class="mono">./dolos compare</span>.</p>
+        <div id="rv-matrix" class="rv-matrix"></div>
+        <div id="rv-falsealarms"></div>
+      </div>
+      <div id="rv-timeline-sec" class="rv-only" hidden>
+        <h4>Timeline (UTC)</h4>
+        <p class="muted small">Each step as a bar from when its tool started to when it ended,
+          coloured by ATT&amp;CK tactic. The dotted line before it is the agent thinking, when
+          nothing goes over the network. Times in UTC, as in your SIEM. Hover for the command.</p>
+        <div class="rv-panel">
+          <div class="muted small">Where the run's time went</div>
+          <div id="rv-timebar" class="rv-bar"></div>
+          <div id="rv-timebar-legend" class="rv-legend"></div>
+        </div>
+        <div id="rv-tl-legend" class="rv-legend"></div>
+        <div class="rv-scroll"><svg id="rv-gantt" role="img" aria-label="Timeline of the run's steps"></svg></div>
+      </div>
+      <div id="rv-hunt-sec" class="rv-only" hidden>
+        <h4>SOC hunt: find each step in your own logs</h4>
+        <p id="rv-hunt-lead" class="muted small"></p>
+        <div id="rv-filters" class="rv-filters"></div>
+        <div class="table-wrap"><table id="rv-hunt" class="rv-hunt"></table></div>
+        <details class="rv-kql-box">
+          <summary>Sentinel query for this run (KQL)</summary>
+          <span id="rv-kql-copy"></span>
+          <pre id="rv-kql" class="rv-kql mono"></pre>
+          <p class="muted small">Run it in Sentinel, under Logs; export the result as CSV, then
+            <span class="mono">./dolos compare export.csv</span>. The Splunk and Elastic versions
+            are next to the report.</p>
+        </details>
+      </div>
+
+      <div class="rv-only" hidden>
+        <h3 class="part">Part 3: what to do</h3>
+        <div id="rv-decoys-sec">
+          <h4>Where to place a decoy</h4>
+          <p class="muted small">Something new that no legitimate user touches, so any touch is an
+            alert you can trust, at the places this run's intruder actually came. At most three;
+            advice only: Dolos placed nothing. Dashed on the map.</p>
+          <div id="rv-decoys" class="rv-decoys"></div>
+        </div>
+        <div id="rv-fix-sec">
+          <h4>Fix list for IT</h4>
+          <p class="muted small">From this run's own results. Dolos logged in nowhere and exploited
+            nothing: these are exposures, not proven weaknesses.</p>
+          <ol id="rv-fix" class="rv-fix"></ol>
+        </div>
+        <div id="rv-quality-sec">
+          <h4>Run quality</h4>
+          <p class="muted small">How the agent used its time: for whoever runs Dolos, not for the
+            SOC.</p>
+          <ul id="rv-quality" class="rv-quality"></ul>
+        </div>
       </div>
 
       <details id="rulepack-box">

@@ -39,6 +39,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/view.js": ("view.js", "text/javascript; charset=utf-8"),
     "/logo.png": ("logo.png", "image/png"),
     "/mark.png": ("mark.png", "image/png"),
 }
@@ -174,6 +175,11 @@ class Dashboard:
             text = ""
         data["markdown"] = text[:REPORT_MAX_CHARS]
         data["markdown_cut"] = len(text) > REPORT_MAX_CHARS
+        # The run's Sentinel query, to copy from the hunt table (the page shows it as text).
+        try:
+            data["kql"] = (path.parent / "sentinel_query.kql").read_text(encoding="utf-8")[:20000]
+        except (FileNotFoundError, UnicodeDecodeError):
+            data["kql"] = ""
         return data
 
     # --- act ----------------------------------------------------------------------

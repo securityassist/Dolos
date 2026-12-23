@@ -110,5 +110,5 @@ def test_the_report_names_its_basis_and_says_dolos_placed_nothing():
     section = text.split("## Where to place a decoy")[1].split("\n## ")[0]
     assert "missed: T1135" in section
     report.soc = {"missed": [], "techniques": []}
-    assert "(your SIEM)" in to_markdown(report)
+    assert "The gaps are from your SIEM." in to_markdown(report)
     assert '"decoys"' in report.to_json()

@@ -565,6 +565,9 @@ function renderReport(view) {
     facts.push(el("li", {}, el("strong", {}, "Your SOC: "), "not checked yet; see part 2."));
   }
   $("summary-facts").replaceChildren(...facts);
+  // With the run view (view.js), its tiles say all of this and more.
+  $("summary-facts").hidden = !!rep.view;
+  if (window.DolosRunView) window.DolosRunView.render(rep);
   const sum = (run && run.summary) || null;
   $("summary-box").hidden = !(sum && sum.lines && sum.lines.length);
   $("summary-note").textContent = sum && sum.by_model
@@ -623,17 +626,6 @@ function renderReport(view) {
       el("td", {}, t.todo || "–"))));
   }
   const coverage = rep.coverage || [];
-  replaceRows($("visible-table").tBodies[0], coverage.map((c) => {
-    let seen;
-    if (c.no_trace) seen = badge("sends nothing", "muted");
-    else if ((c.seen_by || []).length) seen = el("span", {}, badge("yes", "ok"), ` ${c.seen_by.join(", ")}`);
-    else seen = c.visible === false ? badge("no", "bad") : badge("not measured", "muted");
-    return el("tr", {},
-      el("td", { cls: "mono" }, c.technique),
-      el("td", { cls: "mono" }, (c.actions || []).join(", ")),
-      el("td", {}, seen));
-  }));
-
   // Appendix: the Dolos rule pack on Dolos's own sensor.
   const gaps = coverage.filter((c) => c.gap);
   $("gaps-summary").textContent = coverage.length

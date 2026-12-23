@@ -78,6 +78,9 @@ def test_non_interactive_init_needs_an_authorization(tmp_path):
 def test_interactive_init(tmp_path):
     answers = iter([
         "",                    # scope: accept 192.168.20.0/24
+        "",                    # environment: accept production
+        "mon-fri 19:00-07:00", # window
+        "",                    # time zone: Europe/Amsterdam
         "192.168.20.50/31",   # extra exclusion
         "n",                   # no approval wait
         "2",                   # the second model on the list (always the model drives)
@@ -91,9 +94,6 @@ def test_interactive_init(tmp_path):
         "Jane Doe",
         "CHG-42",              # reference
         "2027-01-31",          # valid until
-        "",                    # environment: accept production
-        "mon-fri 19:00-07:00", # window
-        "",                    # time zone: Europe/Amsterdam
         "SOC informed",
     ])
     a = args(tmp_path)
@@ -104,7 +104,7 @@ def test_interactive_init(tmp_path):
     assert cfg.pace == "slow" and "pace: slow" in open(a.out).read()
     assert cfg.planner == "llm" and cfg.llm.model == "qwen3.5:4b"
     assert cfg.authorization.reference == "CHG-42" and cfg.authorization.note == "SOC informed"
-    assert cfg.environment == "production"
+    assert cfg.environment == "production" and "192.168.20.2" in cfg.exclude   # the gateway
     assert cfg.segments.passive is True and cfg.segments.ipv6 is True
     assert cfg.segments.interface == "ens33"
     assert str(cfg.authorization.valid_until) == "2027-01-31"
@@ -114,15 +114,17 @@ def test_interactive_init(tmp_path):
 
 
 def test_interactive_init_for_a_test_network_has_no_window(tmp_path):
-    answers = iter(["", "", "", "", "", "", "", "", "", "",   # defaults up to the question
+    answers = iter(["",                                       # scope
+                    "test",                                   # environment: no window
+                    "", "", "", "", "", "", "", "", "",       # defaults up to the question
                     "yes", "Jane Doe", "CHG-7", "2027-01-31",
-                    "test",                                    # environment
-                    ""])                                       # note
+                    ""])                                      # note
     a = args(tmp_path)
     assert setup_wizard.main(a, ask=lambda q: next(answers), run=fake_ip) == 0
     cfg = load_config(a.out)
     assert cfg.environment == "test" and cfg.window is None
     assert "\nwindow:" not in open(a.out).read()
+    assert cfg.exclude == ["192.168.20.129"]   # this host; the gateway stays in scope
     assert cfg.authorization.reference == "CHG-7"
     assert cfg.build_policy().max_timing == 4
 
@@ -133,6 +135,7 @@ def test_non_interactive_init_for_a_test_network(tmp_path):
     assert setup_wizard.main(a, ask=None, run=fake_ip) == 0
     cfg = load_config(a.out)
     assert cfg.environment == "test" and cfg.window is None
+    assert "192.168.20.2" not in cfg.exclude and "192.168.20.129" in cfg.exclude
     with pytest.raises(SystemExit, match="no scan window"):
         setup_wizard.main(args(tmp_path, yes=True, authorized_by="Jane Doe",
                                reference="CHG-1", environment="test",
@@ -140,7 +143,7 @@ def test_non_interactive_init_for_a_test_network(tmp_path):
 
 
 def test_saying_no_to_authorization_writes_nothing(tmp_path):
-    answers = iter(["", "", "", "", "", "", "", "", "", "", "no"])
+    answers = iter(["", "", "", "", "", "", "", "", "", "", "", "", "", "no"])
     a = args(tmp_path)
     with pytest.raises(SystemExit, match="not authorized"):
         setup_wizard.main(a, ask=lambda q: next(answers), run=fake_ip)
@@ -198,6 +201,10 @@ def test_init_stops_before_the_questions_when_it_cannot_write(tmp_path, capsys, 
 def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
     answers = iter([
         "192.168.20.0/33", "8.8.8.0/24", "192.168.20.0/24",
+        "prd", "",                                      # environment: a typo, then production
+        "weekdays", "mon-fry 09:00-17:00", "mon-fri 9:00-17:00", "mon-fri 09:00-09:00",
+        "mon-fri 09:00-17:00",
+        "Amsterdam", "Europe/Amsterdam",
         "192.168.20.999", "192.168.20.50",
         "maybe", "yes",
         "2",                                            # model: the second on the list
@@ -210,10 +217,6 @@ def test_a_typo_costs_one_question_not_the_wizard(tmp_path, capsys):
         "", "Jane Doe",
         "", "CHG-42",
         "31-01-2027", "2020-01-01", "2099-01-01", dt.date.today().isoformat(),
-        "prd", "",                                      # environment: a typo, then production
-        "weekdays", "mon-fry 09:00-17:00", "mon-fri 9:00-17:00", "mon-fri 09:00-09:00",
-        "mon-fri 09:00-17:00",
-        "Amsterdam", "Europe/Amsterdam",
         "",
     ])
     a = args(tmp_path)

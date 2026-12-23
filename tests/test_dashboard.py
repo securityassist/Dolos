@@ -60,7 +60,7 @@ def test_the_page_is_served_with_a_strict_policy(dash):
     csp = headers["Content-Security-Policy"]
     assert "default-src 'none'" in csp and "script-src 'self'" in csp
     assert headers["X-Frame-Options"] == "DENY" and headers["Referrer-Policy"] == "no-referrer"
-    for asset in ("/app.js", "/app.css", "/logo.png", "/mark.png"):
+    for asset in ("/app.js", "/view.js", "/app.css", "/logo.png", "/mark.png"):
         assert call(port, "GET", asset, token=None)[0] == 200
 
 
@@ -159,10 +159,13 @@ def test_binding_to_every_interface_is_refused(tmp_path):
 
 
 def test_the_page_never_renders_data_as_html():
-    js = "\n".join(line for line in (STATIC / "app.js").read_text().splitlines()
-                   if not line.lstrip().startswith("//"))   # code only, not the comments
-    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-        assert sink not in js, sink
+    for name in ("app.js", "view.js"):
+        js = "\n".join(line for line in (STATIC / name).read_text().splitlines()
+                       if not line.lstrip().startswith("//"))   # code only, not the comments
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+            assert sink not in js, (name, sink)
+        # The policy blocks style attributes: colour and size go through classes or CSSOM.
+        assert not re.search(r"""["']style["']\s*[:,]""", js), (name, "style attribute")
     html = (STATIC / "index.html").read_text()
     assert not re.search(r"<script>|\son[a-z]+=|https?://", html), "inline script or remote asset"
 

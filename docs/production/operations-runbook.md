@@ -22,7 +22,8 @@ The operator and the authorizer are different people.
 2. **Configure.** `./dolos init` asks for scope, exclusions, approval step, model, pace,
    authorization, reference, end date and window. Review `config/scope.yaml` against the
    ticket; `docker compose exec dolos pta check-config config/scope.yaml` validates it.
-3. **Exclude what must not be touched.** The wizard excludes the Dolos host and the gateway.
+3. **Exclude what must not be touched.** The wizard excludes the Dolos host, and in production
+   the gateway.
    Add critical servers, medical or industrial equipment, and anything the owner names. The
    cage also stops at any host that turns out to be a printer or industrial controller,
    but it can only recognize those by their ports; known fragile hosts belong in `exclude`.

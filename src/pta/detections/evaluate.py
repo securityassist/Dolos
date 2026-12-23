@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
-from pta.detections import decoys
+from pta.detections import decoys, runview
 from pta.detections.pace import RulePace, blind_pace
 from pta.detections.pace import markdown as pace_markdown
 from pta.detections.pace import to_json as pace_json
@@ -104,6 +104,8 @@ class RunTrace:
     stopped: str = ""
     findings: list[dict[str, Any]] = field(default_factory=list)   # per host, from run_end
     cve_list: dict[str, Any] | None = None   # the KEV list the run checked against, if any
+    source: list[str] = field(default_factory=list)   # the Dolos host's own addresses
+    followups_at: str = ""      # when the follow-up phase began (the approval record)
 
     @property
     def label(self) -> str:
@@ -146,7 +148,7 @@ class Report:
             return set(self.soc.get("missed") or []), "your SIEM"
         return ({c.technique for c in self.coverage
                  if c.verdict not in ("detected", "no network trace")},
-                "the Dolos rule pack (run `./dolos compare` for your SIEM's view)")
+                "the Dolos rule pack; run `./dolos compare` to rank by what your SIEM missed")
 
     @property
     def no_telemetry(self) -> list[str]:
@@ -169,6 +171,7 @@ class Report:
             "graph": (attack_graph(self.run.paths, self.run.findings)
                       if self.run and self.run.paths is not None else None),
             "decoys": decoys.place(self.run, self.decoy_basis()[0]),
+            "view": runview.build(self, self.decoy_basis()[0]),
         }
         return json.dumps(data, indent=2, default=str)
 
@@ -275,9 +278,16 @@ def run_trace(
                 target = f"{target} (domain {params['domain']})"
             explain = r.get("explain") if isinstance(r.get("explain"), dict) else {}
             by = "model" if r.get("thought") else "scripted"
+            calls = [i for i in r.get("invocations") or [] if isinstance(i, dict)]
             steps.append({
                 "n": len(steps) + 1, "action": r.get("action"), "target": str(target),
                 "by": by,
+                # For the SOC: when it ended, how long its tools ran, what exactly ran.
+                "ts": str(r.get("ts") or ""),
+                "took_s": round(sum(float(i.get("duration_s") or 0) for i in calls), 1),
+                "argv": [" ".join(str(a) for a in i.get("argv") or [])[:600] for i in calls][:8],
+                "rc": [i.get("returncode") for i in calls][:8],
+                "mitre": [str(m) for m in r.get("mitre") or []],
                 "reasoning": r.get("thought") or r.get("planner_note") or "",
                 "allowed": bool(r.get("allowed")), "reason": r.get("reason"),
                 "goal": explain.get("objective") if by == "model"
@@ -298,6 +308,7 @@ def run_trace(
             choices = r.get("choices") or []
     for st in steps:
         st["learned"] = learned.get(st["n"], "")
+    approval = next((r for r in mine if r.get("event") == "approval"), {})
     policy = starts[-1].get("policy") if isinstance(starts[-1].get("policy"), dict) else {}
     end = next((r for r in reversed(mine) if r.get("event") == "run_end"), {})
     return RunTrace(run_id=str(run_id), planner=planner, steps=steps, events=events,
@@ -309,7 +320,9 @@ def run_trace(
                     stopped=str(end.get("stopped") or ""),
                     findings=[f for f in end.get("findings") or [] if isinstance(f, dict)],
                     cve_list=(starts[-1].get("cve_list")
-                              if isinstance(starts[-1].get("cve_list"), dict) else None))
+                              if isinstance(starts[-1].get("cve_list"), dict) else None),
+                    source=[str(ip) for ip in starts[-1].get("source_ips") or []],
+                    followups_at=str(approval.get("ts") or ""))
 
 
 def run_rule(
@@ -886,17 +899,48 @@ def _soc_markdown(report: Report, query_dir: str = "out") -> list[str]:
     return lines + [""]
 
 
+def _hunt_markdown(report: Report) -> list[str]:
+    """Part 2: every step with what a SOC analyst needs to find it in their own logs."""
+    if report.run is None:
+        return []
+    rows = runview.steps(report.run, report.steps)
+    if not rows:
+        return []
+    source = ", ".join(report.run.source) or "the Dolos host"
+    status = {"logged": "logged", "no trace": "sends nothing", "refused": "refused by the cage",
+              "timeout": "timed out", "not logged": "**not logged**"}
+    lines = ["## Find each step in your SIEM", "",
+             f"Source: {source}. Times in UTC, when the tool started; the dashboard shows the "
+             "same as a timeline. *Dolos's sensor* is what Zeek on this host recorded, a witness "
+             "for whether the step reached the network; your SIEM may differ.", "",
+             "| # | Time (UTC) | Took | Technique | Command | Target | Dolos's sensor |",
+             "|---|---|---|---|---|---|---|"]
+    for s in rows:
+        when = s["start"][11:19] if s["start"] else "-"
+        cmd = (_cell(" ; ".join(s["argv"]), 240) if s["argv"]
+               else f"none: {_cell(s['reason'], 120)}")
+        seen = (f"{', '.join(s['seen_by'])}: {s['rows']} rows" if s["seen_by"]
+                else status.get(s["status"], s["status"]))
+        target = _cell(", ".join(s["targets"]), 80) or "-"
+        lines.append(f"| {s['n']} | {when} | {s['took_s']:g} s | {', '.join(s['mitre']) or '-'} | "
+                     f"`{cmd.replace('`', chr(39))}` | {target} | {_cell(seen, 120)} |")
+    return lines + [""]
+
+
 def _decoys_markdown(report: Report) -> list[str]:
     """Part 2: the three places where a decoy pays off most, from where this run went."""
     missed, basis = report.decoy_basis()
     top = decoys.place(report.run, missed)
     if not top:
         return []
+    places = ("the place" if len(top) == 1
+              else f"the {['two', 'three'][len(top) - 2]} places" if len(top) <= 3
+              else f"the {len(top)} places")
     lines = ["## Where to place a decoy", "",
              "A decoy is something new that no legitimate user touches, so any touch is an "
-             "alert you can trust. These are the three places where this run's intruder came "
-             f"first and where it most closes a gap ({basis}). Advice only: Dolos placed "
-             "nothing.", "",
+             f"alert you can trust. These are {places} where this run's intruder came first "
+             "and where a decoy most closes a gap in detection. The gaps are from "
+             f"{basis}. Advice only: Dolos placed nothing.", "",
              "| # | Where | Decoy | Why here | Alerts on |", "|---|---|---|---|---|"]
     for d in top:
         why = f"step {d['step']}"
@@ -1008,7 +1052,7 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
         lines += _hosts_markdown(run.findings) + _vulns_markdown(run)
         lines += _segments_markdown(run.network)
     lines += ["# Part 2: would your SOC have seen it", ""]
-    lines += (_soc_markdown(report, query_dir) + _decoys_markdown(report)
+    lines += (_soc_markdown(report, query_dir) + _hunt_markdown(report) + _decoys_markdown(report)
               + _visible_markdown(report))
     lines += ["# Appendix", ""]
     lines += _rule_pack_markdown(report)

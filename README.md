@@ -182,8 +182,8 @@ every step the AI takes and why:
 `./dolos up` builds the image from this checkout. To use the signed release image instead,
 see [Prebuilt and signed (optional)](#prebuilt-and-signed-optional).
 
-The wizard proposes your own subnet as the scope and excludes the host and gateway for you; the
-run scans, shows what it found, waits for your `approve`, then runs its follow-ups. The full
+The wizard proposes your own subnet as the scope and excludes the host for you, and in a
+production network the gateway too; the run scans, shows what it found, waits for your `approve`, then runs its follow-ups. The full
 reference (the approval flow, skipping hosts, and the web dashboard) is in
 [Deploy in your own network](#deploy-in-your-own-network).
 
@@ -509,7 +509,9 @@ same parts:
   vulnerabilities* (below); and the *network segments*.
 - **Part 2: would your SOC have seen it.** *Your SIEM*: the result of
   [`dolos compare`](#matching-a-run-with-your-siem), per technique seen or missed and what to
-  do. Until you have run it, this part gives the three steps. *Where to place a decoy*: the
+  do. Until you have run it, this part gives the three steps. *Find each step in your SIEM*:
+  per step the UTC time, how long it took, the technique, the exact command, the target and
+  what Dolos's sensor logged, to look it up in your own logs. *Where to place a decoy*: the
   [three places](#where-to-place-a-decoy) where a decoy pays off most. *Visible on the
   network*: what Dolos's own sensor recorded of each technique. That is a witness, not a
   verdict: if your SIEM missed something that was visible here, the data existed, and the
@@ -1068,9 +1070,12 @@ git clone https://github.com/securityassist/Dolos.git && cd Dolos/deploy
 ```
 
 **`./dolos init`** looks at the host's interfaces and proposes the subnet of the default route
-as the scope (narrowed to a /24 if the subnet is wider than /16). The host's own address and the
-default gateway are excluded automatically; you add anything else that must never be touched,
-such as critical servers. It asks which model drives the run, the [pace](#pace-fast-to-low-and-slow),
+as the scope (narrowed to a /24 if the subnet is wider than /16). It first asks whether the
+network is production or test. The host's own address is always excluded. In production the
+default gateway is excluded too: everyone's traffic depends on it, it often belongs to another
+team, and a router that blocks scanners could cut Dolos off mid-run. In a test network it stays
+in scope, as it is one of an intruder's first targets (its admin page, DNS, UPnP). You add
+anything else that must never be touched, such as critical servers. It asks which model drives the run, the [pace](#pace-fast-to-low-and-slow),
 whether to wait for your approval after the scan, the maximum run time, the interface for the
 network sensor, and an explicit confirmation that you are authorized to test
 the scope: your name, the engagement letter or change ticket, and the last day the authorization
@@ -1148,6 +1153,30 @@ to it and press Enter, for the evidence, the assumptions and how to close it. Th
 drawn from the same routes as the report, which has it as text under *Routes at a glance*. It
 shows the network level that unauthenticated recon can see; it does not read Active
 Directory's permissions.
+
+The report card is laid out for the people who act on it, in three parts:
+
+- **Summary:** tiles (live hosts, routes to close, known exploited vulnerabilities, whether your
+  SIEM saw the run, blind spots, decoy places, where the run's time went) and two short lists of
+  next steps, one for the SOC and one for IT.
+- **Part 1, what an intruder learns:** a **network map** of what sits where: each segment as a
+  line, Dolos's own position, what was never touched, and every live host grouped by what it
+  most likely is (from its ports and maker: a guess, and the page says so), with its open ports
+  coloured by risk and the proposed decoys drawn dashed. Below it the **attacker's route**, step
+  by step, then the attack graph and the routes to close.
+- **Part 2, would your SOC have seen it:** an **ATT&CK matrix** of every technique Dolos can
+  execute, lit where the run executed it, with what recorded it, which rule fired and what your
+  SIEM saw; a rule that fired on a technique the run did not execute is flagged as a likely false
+  positive. A **timeline** in UTC shows each tool's start and end, coloured by tactic, with the
+  agent's thinking time between steps. The **SOC hunt** table gives per step the time, the
+  exact command (with a copy button), the target, the technique and what Dolos's sensor logged,
+  filterable by tactic or text, with the run's Sentinel query underneath.
+- **Part 3, what to do:** the decoy places, a fix list for IT (most serious first) and the
+  run's quality (time-outs, refused steps, where the agent kept returning).
+
+Clicking a host on the map or a step anywhere highlights it on the map, the route, the
+timeline and in the hunt table. Everything is built from the audit log and the sensor's
+telemetry of that run; nothing is fetched from elsewhere.
 
 `./dolos dashboard` shows the link. The token in it stays the same, so you can keep the link;
 `./dolos dashboard --new-link` replaces it, and the old one stops at once. Treat the link like a

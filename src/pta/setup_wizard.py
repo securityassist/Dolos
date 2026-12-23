@@ -1,8 +1,9 @@
 """`dolos init`: write config/scope.yaml for your own network.
 
 It looks at this host's interfaces (`ip -j`), proposes the subnet of the default route as the
-scope, keeps this host and the default gateway out of reach, asks for more exclusions and an
-explicit confirmation that you are authorized to scan, then validates and writes the config.
+scope, keeps this host out of reach (and in production the default gateway), asks for more
+exclusions and an explicit confirmation that you are authorized to scan, then validates and
+writes the config.
 Interface detection runs only here, never as a cage action.
 
 Everything can be given as flags too (`--yes` for no questions), for scripted installs.
@@ -132,11 +133,14 @@ def propose_scope(net: HostNetwork) -> tuple[list[str], str | None]:
     return [str(network)], ifaces[0].name
 
 
-def propose_exclude(net: HostNetwork, scope: list[str]) -> list[str]:
-    """This host's own addresses and the gateway, where they fall inside the scope."""
+def propose_exclude(net: HostNetwork, scope: list[str], gateway: bool = True) -> list[str]:
+    """This host's own addresses, where they fall inside the scope, and in production the
+    gateway too: everyone's traffic depends on it, it may belong to another team, and a
+    router that blocks scanners could cut Dolos off mid-run. In a test network it stays in
+    scope, as it is one of an intruder's first targets (admin page, DNS, UPnP)."""
     nets = [ipaddress.IPv4Network(s) for s in scope]
     out = []
-    for ip in [*net.own_ips(), *([net.gateway] if net.gateway else [])]:
+    for ip in [*net.own_ips(), *([net.gateway] if net.gateway and gateway else [])]:
         if any(ipaddress.IPv4Address(ip) in n for n in nets) and ip not in out:
             out.append(ip)
     return out
@@ -166,7 +170,7 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         "scope:",
         *[f"  - {s}" for s in cfg.scope],
         "",
-        "# Never touched: this host, the gateway, and anything else you named.",
+        "# Never touched: this host, in production the gateway, and anything else you named.",
         "exclude:" + ("" if cfg.exclude else " []"),
         *[f"  - {e}" for e in cfg.exclude],
         "",
@@ -441,13 +445,29 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
     if not scope:
         raise SystemExit("no scope: give --scope 192.168.1.0/24")
 
+    # Asked first: it decides whether the gateway is kept out of reach, and the scan window.
+    window = None
+    if ask:
+        environment = _until_valid(
+            ask, "Production or test network? Production keeps the gateway out of reach and"
+            " has a scan window; test scans the gateway too, at any hour (production/test)",
+            getattr(args, "environment", None) or "production", _environment)
+        if environment == "production":
+            window = _until_valid(ask, "Scan window (days and local hours)",
+                                  args.window or DEFAULT_WINDOW, _window)
+            window["timezone"] = _until_valid(ask, "Time zone",
+                                              args.timezone or DEFAULT_TIMEZONE, _timezone)
+    else:
+        environment = getattr(args, "environment", None) or "production"
+
     exclude = list(args.exclude or [])
-    for ip in propose_exclude(net, scope):
+    for ip in propose_exclude(net, scope, gateway=environment == "production"):
         if ip not in exclude:
             exclude.append(ip)
     if ask:
         print(f"Kept out of reach automatically: {', '.join(exclude) or 'nothing'}"
-              "  (this host and the gateway)")
+              + ("  (this host and the gateway)" if environment == "production"
+                 else "  (this host; the gateway stays in scope in a test network)"))
         more = _until_valid(ask, "Other addresses or CIDRs to never touch (critical servers)",
                             "", _exclusions)
         exclude += [m for m in more if m not in exclude]
@@ -490,16 +510,6 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
             args.valid_until or (dt.date.today()
                                  + dt.timedelta(days=DEFAULT_VALID_DAYS)).isoformat(),
             _valid_until)
-        environment = _until_valid(
-            ask, "Production or test network? Test has no scan window: runs may act at any"
-            " hour (production/test)", getattr(args, "environment", None) or "production",
-            _environment)
-        window = None
-        if environment == "production":
-            window = _until_valid(ask, "Scan window (days and local hours)",
-                                  args.window or DEFAULT_WINDOW, _window)
-            window["timezone"] = _until_valid(ask, "Time zone",
-                                              args.timezone or DEFAULT_TIMEZONE, _timezone)
         note = _until_valid(ask, "Note (SOC informed, contact, ...)", args.note or "",
                             _length(0, 500))
     else:
@@ -509,7 +519,6 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         reference = args.reference
         valid_until = (dt.date.fromisoformat(args.valid_until) if args.valid_until
                        else dt.date.today() + dt.timedelta(days=DEFAULT_VALID_DAYS))
-        environment = getattr(args, "environment", None) or "production"
         if environment == "test":
             if args.window or args.timezone:
                 raise SystemExit("--environment test has no scan window: leave out --window "

@@ -7,8 +7,31 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard's report card is laid out for the SOC and for IT: summary tiles with next steps
+  for each; a network map of what sits where (segments, Dolos's position, hosts grouped by what
+  they most likely are, open ports by risk, the proposed decoys); the attacker's route; an
+  ATT&CK matrix with what recorded each technique, which rule fired and what your SIEM saw; a
+  timeline in UTC of every tool's start and end with the agent's thinking time between; a SOC
+  hunt table with the exact command per step; a fix list and the run's quality. A rule that
+  fired on a technique the run did not execute is flagged as a likely false positive. Selecting
+  a host or step highlights it everywhere. Built from `report.json`'s new `view` (from the audit
+  log and the sensor), with the page's strict policy unchanged.
+- The report's part 2 has *Find each step in your SIEM*: per step the UTC time, the duration,
+  the technique, the command, the target and what Dolos's sensor logged.
+
+### Fixed
+
+- Makers with non-ASCII names ("BSH Hausgeräte", full-width punctuation) are no longer mangled:
+  nmap writes them byte by byte.
+- The decoy section no longer says "three places" when the run gave fewer.
+
 ### Changed
 
+- `dolos init` asks whether the network is production or test first. Production keeps the
+  default gateway out of reach as before; a test network now leaves it in scope, as it is one
+  of an intruder's first targets. The scan window follows right after that question.
 - The report is rebuilt around two questions: part 1, what an intruder learns (routes to
   close, a new table of every host with its maker and the software on each port, network
   segments), and part 2, whether your SOC saw it (the `dolos compare` result, or the three

@@ -243,3 +243,22 @@ def test_findings_name_the_software_maker_and_skipped_hosts_for_the_report():
     assert found["10.66.2.25"]["vendor"] == "Cam Inc" and found["10.66.2.25"]["ports"] == [
         88, 443, 554]
     assert found["10.66.2.26"]["skipped"] is True and "services" not in found["10.66.2.26"]
+
+
+def test_a_maker_name_nmap_wrote_byte_by_byte_is_read_back_whole():
+    from pta.planner.observe import parse_nmap_xml
+    xml = """<nmaprun><host><status state="up" reason="arp-response"/>
+      <address addr="10.0.0.25" addrtype="ipv4"/>
+      <address addr="00:11:22:33:44:55" addrtype="mac" vendor="BSH Hausger&#xC3;&#xA4;te GmbH"/>
+      </host><host><status state="up" reason="arp-response"/>
+      <address addr="10.0.0.7" addrtype="ipv4"/>
+      <address addr="00:11:22:33:44:66" addrtype="mac"
+        vendor="Shenzhen Bilian Electronic&#xEF;&#xBC;&#x88;LTD&#xEF;&#xBC;&#x89;"/>
+      </host><host><status state="up" reason="arp-response"/>
+      <address addr="10.0.0.8" addrtype="ipv4"/>
+      <address addr="00:11:22:33:44:77" addrtype="mac" vendor="Caf&#xE9; Devices"/>
+      </host></nmaprun>"""
+    vendors = {h.ip: h.vendor for h in parse_nmap_xml(xml)}
+    assert vendors["10.0.0.25"] == "BSH Hausgeräte GmbH"
+    assert vendors["10.0.0.7"] == "Shenzhen Bilian Electronic(LTD)"
+    assert vendors["10.0.0.8"] == "Café Devices"   # real Latin-1 stays as it is

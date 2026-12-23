@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from defusedxml import DefusedXmlException, ElementTree
@@ -73,7 +74,7 @@ def parse_nmap_xml(text: str) -> list[HostScan]:
         mac = next((a for a in host.iter("address") if a.get("addrtype") == "mac"), None)
         if mac is not None and _MAC.fullmatch(mac.get("addr") or ""):
             scan.mac = (mac.get("addr") or "").upper()
-            scan.vendor = _VENDOR.sub("", mac.get("vendor") or "")[:40] or None
+            scan.vendor = _VENDOR.sub("", _utf8(mac.get("vendor") or ""))[:40].strip() or None
         reason = status.get("reason") or ""
         if reason and reason not in ("user-set", "localhost-response"):
             scan.reason = reason[:40]
@@ -123,6 +124,16 @@ def _clean(text: str) -> str:
     """A short, printable piece of a service banner: letters, digits and simple punctuation."""
     return re.sub(r"[^\w .;:,()/+-]", "", text)[:80].strip()
 _VENDOR = re.compile(r"[^\w .,&()+-]")
+
+
+def _utf8(text: str) -> str:
+    """nmap writes each byte of a non-ASCII maker name as its own character reference, so
+    "Hausgeräte" arrives as "HausgerÃ¤te". Undo that where it is what happened, then fold
+    full-width forms ("（") to plain ones. Anything else stays as it is."""
+    try:
+        return unicodedata.normalize("NFKC", text.encode("latin-1").decode("utf-8"))
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
 
 
 def _int(value: str | None) -> int | None:
