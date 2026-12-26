@@ -9,7 +9,9 @@ your own rules and your EDR. Dolos answers that in three steps, and nothing is s
    Security notables) and `out/elastic_query.esql` (Elastic Security alerts). You can also
    run `pta siem-query --siem sentinel|splunk|elastic`. Each query finds every alert in the
    run's time window that names the Dolos host's IP. The run records that IP itself: the
-   address the host sends from towards the scope, which is what your sensors see.
+   address the host sends from towards the scope, which is what your sensors see. The
+   Sentinel query also searches for the run's [log marker](log-marker.md) and returns its
+   rows as kind `marker`. `out/marker_search.kql` is the same search on its own.
 2. **The export.** Run the query in your SIEM and export the result as CSV (or JSON).
 3. **The comparison.** `pta compare export.csv` (or `./dolos compare export.csv`) puts those
    alerts next to what the run executed and writes `out/compare.md` and `out/compare.json`.
@@ -42,12 +44,27 @@ Dolos rules are recognized by name, so their techniques are known even when the 
 them, and so are Defender for Identity's reconnaissance alerts (such as "Account enumeration
 reconnaissance" or "Network-mapping reconnaissance (DNS)"): they count as detections for the
 techniques they cover. **Missed** means the run did this and no alert covers it: a blind spot in your SOC. For
-each, `compare.md` says what to do. With the run's own `out/report.json` next to it, it knows
+each, `compare.md` first says what the export's telemetry shows around its steps:
+
+1. *log rows seen, no alert: check the rule.* The log source reaches your SIEM, so a rule is
+   missing or does not match.
+2. *no log rows seen: check log collection.* Nothing from the Dolos host arrived around the
+   step. Fix the source, its forwarding or its table before you write a rule.
+3. *cannot tell: no telemetry in the export.* The export has only alerts. Use the Sentinel
+   query (alerts and telemetry in one result), or give Elastic's second export too.
+
+It then says what to do. With the run's own `out/report.json` next to it, it knows
 whether Dolos's sensor recorded the step: then the source exists and has to reach your SIEM,
 or a rule is missing there (and it names the shipped Dolos rule to import, from the sensor
 set only if you have that source). Where no source can see it, it names a decoy. Alerts
 that name the Dolos IP but no matching technique are listed separately for you to check by hand.
-They never count as a detection.
+They never count as a detection. Nor do alerts that began after the log marker went out: they
+are listed apart, so the marker can never count as a detection.
+
+**The log marker in `compare.md`.** When the export has marker rows, `compare.md` lists the
+tables that received the marker. Each one shows that log source reaches your SIEM. A web marker
+says nothing about SMB, LDAP or Windows logs, and a table without it is a hint, not proof.
+Never allowlist the marker: see [The log marker](log-marker.md).
 
 If the host sits behind NAT, or the run predates this feature, give the address your SIEM sees
 with `pta siem-query --source-ip <IP>`. The Sentinel query is tested against tables shaped like

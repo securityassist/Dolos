@@ -173,7 +173,17 @@ class RunConfig(BaseModel):
     # SIEM for it and see which logs arrive. false sends nothing.
     log_marker: bool = True
     audit_path: str = "out/audit.jsonl"
-    sink: Literal["none", "kusto", "sentinel"] = "kusto"
+    # Where Dolos's own telemetry goes after a run: kusto (the local emulator) or none. A sink
+    # that sends it to your own Sentinel is planned, not built, so `sentinel` is refused.
+    sink: Literal["none", "kusto"] = "kusto"
+
+    @field_validator("sink", mode="before")
+    @classmethod
+    def _sink_built(cls, v: object) -> object:
+        if v == "sentinel":
+            raise ValueError("sink: sentinel is planned, not built yet; use kusto or none. "
+                             "Dolos sends nothing to Sentinel.")
+        return v
 
     @field_validator("scope")
     @classmethod

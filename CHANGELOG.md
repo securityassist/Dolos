@@ -40,6 +40,13 @@ Security fixes are marked **Security**.
 
 ### Changed
 
+- `sink: sentinel` is refused. The Sentinel sink is planned, not built, so the config no
+  longer accepts a value that does nothing.
+- `docs/features/siem-matching.md` covers the log marker, `marker_search.kql` and what
+  `compare.md` says per missed technique.
+- New page `docs/after-your-first-run.md`: read the report, close routes, ask your SIEM, fix
+  the gap and test again with the same seed.
+
 - The README is a short front page. The rest of the documentation moved to `docs/`: a getting
   started guide, how Dolos works, the local LLM planner, the practice lab, production
   safeguards, and one page per feature under `docs/features/`, with an index in

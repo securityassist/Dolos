@@ -79,5 +79,6 @@ approval_wait_s: 28800
 # Hash-chained log of every proposed action (allowed or denied).
 audit_path: out/audit.jsonl
 
-# Where normalized telemetry goes: none | kusto (local emulator) | sentinel
+# Where Dolos's own telemetry goes after a run: kusto (the local emulator) or none.
+# A Sentinel sink is planned, not built: `sentinel` is refused.
 sink: kusto

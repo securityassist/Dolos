@@ -105,6 +105,7 @@ All features are listed in the [features overview](docs/features/README.md).
 | Section | What is in it |
 |---|---|
 | [Getting started](docs/getting-started.md) | Quick start, the demo, the CLI, deploying in your own network |
+| [After your first run](docs/after-your-first-run.md) | From the report to a fixed gap and a second run |
 | [How Dolos works](docs/how-it-works.md) | Why, the architecture, the boundary, maturity and limitations |
 | [Features](docs/features/README.md) | Every feature, one page each |
 | [Local LLM planner](docs/llm-planner.md) | The local model, choosing one, measured results |

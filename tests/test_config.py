@@ -37,3 +37,11 @@ def test_config_cannot_widen_capabilities(extra):
 def test_config_rejects_bad_scope(scope):
     with pytest.raises(ValidationError):
         RunConfig.model_validate({"scope": scope})
+
+
+def test_the_planned_sentinel_sink_is_refused():
+    # Not built yet: accepting it would suggest telemetry goes to Sentinel.
+    with pytest.raises(ValidationError, match="planned, not built"):
+        RunConfig(scope=["10.66.2.0/24"], environment="lab", sink="sentinel")
+    for sink in ("kusto", "none"):
+        assert RunConfig(scope=["10.66.2.0/24"], environment="lab", sink=sink).sink == sink

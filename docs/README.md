@@ -8,6 +8,8 @@ documentation. The [README](../README.md) on the front page is the short version
 
 - [Getting started](getting-started.md): the quick start, the demo, the CLI without a lab,
   deploying in your own network, and following and approving a run.
+- [After your first run](after-your-first-run.md): read the report, close routes, ask your
+  SIEM what it saw, fix the gap and test again.
 
 ## Guide
 

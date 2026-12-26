@@ -19,9 +19,10 @@ Dolos runs entirely on your own machine. By default, nothing about your network 
 - **No cloud analytics.** Telemetry is normalized and queried in a local Kusto emulator.
 - **Isolated lab.** The practice lab runs on a Docker `internal` network with no route to your
   LAN or the internet.
-- **You decide what leaves.** The only outbound path planned is an optional Sentinel sink.
-  It will be off unless you configure it, and it sends normalized telemetry to
-  *your own* Sentinel workspace.
+- **You decide what leaves.** Today nothing about your network leaves the host. The only
+  outbound path planned is an optional sink that sends normalized telemetry to *your own*
+  Sentinel workspace, off unless you configure it. It is not built yet, so the config refuses
+  `sink: sentinel`.
 
 ## The AI is in the driver's seat
 
