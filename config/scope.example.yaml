@@ -69,7 +69,8 @@ log_marker: true
 # Fix the seed to replay the exact same run; leave empty for a fresh variation every time.
 seed: 42
 
-# Hard stop for a run, in seconds (the wait for approval does not count).
+# Hard stop for a run, in seconds, at most 12 hours at any pace (the wait for approval does
+# not count). On a CPU, one /24 takes about an hour.
 max_duration_s: 600
 
 # How long a run waits for `dolos approve` after the scan results, in seconds (8 hours). The

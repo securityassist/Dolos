@@ -351,6 +351,17 @@ def _terminal_gate(results, seconds_left):
     return Approval(by="operator", skip_hosts=answer.replace(",", " ").split())
 
 
+SCRIPT_STEPS = 60   # the scripted planner's step limit, and the room it gets after a model
+
+
+def _step_limit(given: int | None, cfg: RunConfig) -> int:
+    """The run's hard step limit. With a model, its budget can grow to llm.step_cap; the room
+    after that is for the script to port-scan what the model left."""
+    if given is not None:
+        return given
+    return cfg.llm.step_cap + SCRIPT_STEPS if cfg.planner == "llm" else SCRIPT_STEPS
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """Run a scenario: nmap scan, results, (approval), follow-ups by open port."""
     import random
@@ -407,6 +418,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 2
         planner = LlmPlanner(list(scope.networks), rng, scope.excluded, client=client,
                              seed=seed, max_steps=cfg.llm.max_steps,
+                             extra_steps_per_10_hosts=cfg.llm.extra_steps_per_10_hosts,
+                             step_cap=cfg.llm.step_cap,
                              max_invalid=cfg.llm.max_invalid, **segment_opts)
     else:
         planner = SubnetReconPlanner(list(scope.networks), rng, scope.excluded,
@@ -467,7 +480,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     summary = run_scenario(
         executor, planner, Pacer(rng, args.speed * PACES[cfg.pace].speed), seed=seed,
         max_duration_s=cfg.max_duration_s, approval_wait_s=cfg.approval_wait_s,
-        max_steps=args.max_steps, on_step=show,
+        max_steps=_step_limit(args.max_steps, cfg), on_step=show,
         on_results=on_results, gate=gate, meta=meta, attack_paths=cfg.attack_paths,
         log_marker=cfg.log_marker,
     )
@@ -697,7 +710,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="fast, normal, slow or crawl (low and slow); default: the config's")
     # Fine-tuning on top of the pace, for tests and the lab. Hidden.
     p.add_argument("--speed", type=float, default=1.0, help=argparse.SUPPRESS)
-    p.add_argument("--max-steps", type=int, default=60)
+    p.add_argument("--max-steps", type=int,
+                   help="hard step limit (default: 60, or llm.step_cap + 60 with a model)")
     p.add_argument("--dry-run", action="store_true", help="print argv instead of running")
     p.add_argument("--run-dir", help="keep state for `status`/`approve`/`stop` here")
     # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.

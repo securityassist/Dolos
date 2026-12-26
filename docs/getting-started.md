@@ -131,6 +131,36 @@ written; edit it by hand or run the wizard again. Flags make it scriptable:
 --window "mon-fri 09:00-17:00" --scope 192.168.10.0/24 --exclude 192.168.10.5`; for a test
 network, `--environment test` without `--window`.
 
+### Big networks
+
+One run can cover more than a /24. Three things decide how far it gets.
+
+- **Time.** On a CPU, the model thinks for minutes per step: in a run on a home network, 83%
+  of the hour went to thinking and 17% to the tools. Plan for about an hour per /24.
+  `max_duration_s` may be up to 12 hours at any pace, and `./dolos init` proposes an hour per
+  256 addresses in scope.
+  In production, the scan window still ends a run, however long `max_duration_s` is. A GPU
+  takes the thinking down to seconds per step.
+- **Steps.** The model gets `llm.max_steps` steps (default 30). That fits about 30 live hosts.
+  Beyond that, the budget grows by `llm.extra_steps_per_10_hosts` steps (default 2) per 10 live
+  hosts found, up to `llm.step_cap` (default 120). If the budget runs out before every host is
+  port-scanned, the script scans the rest, and the report says so.
+- **Context.** Beyond 30 live hosts, the prompt lists hosts with nothing to show by address
+  only. Raise `llm.num_ctx` if the audit log shows `context_trimmed`.
+
+What fits, on 4 CPU cores with the default model:
+
+| Live hosts | Steps | Run time |
+|---|---|---|
+| up to 30 (one office /24) | 30 | about an hour |
+| 100 | 44 | about 2 hours |
+| 300 to 480 | 84 to 120 | 3.5 to 5 hours |
+
+These times are estimates from about 2.5 minutes per step. We measured a /24; we have not yet
+measured a bigger network. For a big network, one run per segment is often the better choice:
+each gets its own report and its own `compare`, and an intruder also works one segment at a
+time.
+
 ### Following and approving a run
 
 `./dolos status` shows the steps, the scan results and whether the run waits for your approval

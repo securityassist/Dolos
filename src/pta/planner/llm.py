@@ -448,6 +448,9 @@ no tools, commands or exploits. \
 {_DATA_RULE} Answer with JSON only: {{"choices": [{{"id": "...", "reason": "..."}}]}}"""
 
 MAX_PATH_CHOICES = 3
+# Up to this many live hosts, the base step budget and the full prompt fit. Beyond it, the
+# budget grows and hosts with nothing to show are listed by address only.
+BASE_HOSTS = 30
 
 
 def paths_schema(ids: list[str]) -> dict[str, Any]:
@@ -489,6 +492,8 @@ class LlmPlanner(SubnetReconPlanner):
         client: ChatClient,
         seed: int,
         max_steps: int = 30,
+        extra_steps_per_10_hosts: int = 0,
+        step_cap: int | None = None,
         max_invalid: int = 3,
         traceroute: bool = False,
         passive: bool = False,
@@ -498,6 +503,8 @@ class LlmPlanner(SubnetReconPlanner):
         self.actions = llm_actions(passive, ipv6_interface is not None)
         self.seed = seed
         self.max_steps = max_steps
+        self.extra_steps_per_10_hosts = extra_steps_per_10_hosts
+        self.step_cap = max(max_steps, step_cap or max_steps)
         self.max_invalid = max_invalid
         self.turns = 0            # times the model was asked for a step
         self.proposed = 0         # steps the model chose that were handed to the cage
@@ -674,7 +681,7 @@ class LlmPlanner(SubnetReconPlanner):
     def _peek(self) -> Proposal | None:
         """The model's next step, asking for it if needed; None when it is done."""
         while self.pending is None and not self.finished and self.fallback is None:
-            if self.proposed >= self.max_steps:
+            if self.proposed >= self.budget:
                 self.finished = self.budget_spent = True
                 if not self.followups_planned and self._unscanned():
                     # Every host gets its port scan: the script does the rest, and the report
@@ -705,6 +712,13 @@ class LlmPlanner(SubnetReconPlanner):
             for ip in sorted(self.hosts, key=ipaddress.ip_address):
                 if ip not in self.port_scanned:
                     self._propose_port_scan(ip)
+
+    @property
+    def budget(self) -> int:
+        """The model's step budget: max_steps, plus extra steps per 10 live hosts beyond the
+        first BASE_HOSTS, never above step_cap. It only grows, as hosts are found."""
+        extra = max(0, len(self.hosts) - BASE_HOSTS) // 10 * self.extra_steps_per_10_hosts
+        return min(self.step_cap, self.max_steps + extra)
 
     def _targets(self) -> list[str]:
         return [ip for ip in sorted(self.hosts, key=ipaddress.ip_address)
@@ -833,7 +847,20 @@ class LlmPlanner(SubnetReconPlanner):
                 # Parsed and validated by the planner; cleaned again for the prompt.
                 entry["learned"] = _cleaned(extras)
             hosts.append(entry)
-        return json.dumps(hosts, indent=1) if hosts else "[] (no hosts known yet)"
+        if not hosts:
+            return "[] (no hosts known yet)"
+        if len(hosts) <= BASE_HOSTS:
+            return json.dumps(hosts, indent=1)
+        # A big network: hosts with nothing to show go by address only, so the prompt still
+        # fits the model's context.
+        quiet = [h for h in hosts if set(h) == {"ip", "port_scanned", "open_ports"}
+                 and not h["open_ports"]]
+        listed = {h["ip"] for h in quiet}
+        return json.dumps({
+            "hosts": [h for h in hosts if h["ip"] not in listed],
+            "port_scanned_no_open_ports": [h["ip"] for h in quiet if h["port_scanned"]],
+            "not_port_scanned_yet": [h["ip"] for h in quiet if not h["port_scanned"]],
+        }, separators=(",", ":"))
 
     def _user_message(self, history_lines: int = HISTORY_LINES) -> str:
         scope = ", ".join(str(n) for n in self.networks)
@@ -848,7 +875,7 @@ class LlmPlanner(SubnetReconPlanner):
             f"scope: {scope}\n"
             f"excluded, never touch: {excluded}\n"
             f"excluded by the operator after the scan: {skipped}\n"
-            f"step budget: {self.max_steps - self.proposed} of {self.max_steps} left\n"
+            f"step budget: {self.budget - self.proposed} of {self.budget} left\n"
             f"objectives still open: {gaps}\n"
             + (f"facts: {facts}\n" if facts else "") + "\n"
             f"what is known so far:\n<scan_data>\n{self._scan_data()}\n</scan_data>\n\n"

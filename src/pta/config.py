@@ -14,7 +14,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from pta.cage.policy import PACES, WEEKDAYS, Policy, Window
+from pta.cage.policy import MAX_RUN_S, PACES, WEEKDAYS, Policy, Window
 from pta.cage.scope import Scope, parse_exclusion
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -104,11 +104,21 @@ class LlmSettings(BaseModel):
         return v
 
     max_steps: int = Field(default=30, ge=1, le=80)      # steps the model may take, sweep included
+    # A big network needs more steps: beyond the first 30 live hosts, the budget grows by this
+    # many steps per 10 hosts found, up to step_cap. 0 keeps it at max_steps.
+    extra_steps_per_10_hosts: int = Field(default=2, ge=0, le=10)
+    step_cap: int = Field(default=120, ge=1, le=400)
     max_invalid: int = Field(default=3, ge=1, le=10)     # unusable answers in a row -> fallback
     timeout_s: int = Field(default=1200, ge=10, le=3600)  # per answer; CPUs are slow
     # Context window in tokens. The prompt grows with the hosts found; 16384 fits a /24 lab
     # run. Larger costs memory (about 1 GB more per doubling on a 4B model).
     num_ctx: int = Field(default=16384, ge=4096, le=131072)
+
+    @model_validator(mode="after")
+    def _cap_fits(self) -> LlmSettings:
+        if self.step_cap < self.max_steps:
+            raise ValueError(f"step_cap {self.step_cap} is lower than max_steps {self.max_steps}")
+        return self
 
 
 class Segments(BaseModel):
@@ -154,9 +164,10 @@ class RunConfig(BaseModel):
     seed: int | None = None
     # How fast the run moves: fast, normal, slow, or crawl (low and slow, hours). The cage
     # enforces the nmap timing, the delay between probes and the ports per scan that go with
-    # it; slow and crawl may run up to 12 hours, inside the scan window.
+    # it.
     pace: Literal["fast", "normal", "slow", "crawl"] = "normal"
-    max_duration_s: int = Field(default=600, ge=10, le=12 * 3600)
+    # Hard stop for a run, at any pace up to 12 hours. The scan window still holds.
+    max_duration_s: int = Field(default=600, ge=10, le=MAX_RUN_S)
     # How long a run waits for `dolos approve` after the scan results. The wait does not
     # count as max_duration_s; the scan window and the authorization still hold.
     approval_wait_s: int = Field(default=8 * 3600, ge=60, le=7 * 86400)
@@ -204,15 +215,6 @@ class RunConfig(BaseModel):
         for net in scope.networks:
             if any(net.subnet_of(ex) for ex in scope.excluded):
                 raise ValueError(f"scope {net} is entirely excluded")
-        return self
-
-    @model_validator(mode="after")
-    def _duration_fits_pace(self) -> RunConfig:
-        most = PACES[self.pace].max_duration_s
-        if self.max_duration_s > most:
-            raise ValueError(f"max_duration_s {self.max_duration_s} is longer than pace "
-                             f"{self.pace} allows ({most}); use pace slow or crawl for longer "
-                             "runs")
         return self
 
     @model_validator(mode="after")

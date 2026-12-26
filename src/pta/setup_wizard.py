@@ -15,6 +15,7 @@ import argparse
 import datetime as dt
 import ipaddress
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -26,7 +27,7 @@ from typing import TypeVar
 from pydantic import ValidationError
 
 from pta import models
-from pta.cage.policy import PACES
+from pta.cage.policy import MAX_RUN_S, PACES
 from pta.cage.scope import (
     MAX_SCOPE_PREFIX,
     Scope,
@@ -183,6 +184,10 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         "llm:",
         f"  model: {cfg.llm.model}",
         f"  max_steps: {cfg.llm.max_steps}",
+        "  # Beyond 30 live hosts the budget grows by this many steps per 10 hosts, up to",
+        "  # step_cap.",
+        f"  extra_steps_per_10_hosts: {cfg.llm.extra_steps_per_10_hosts}",
+        f"  step_cap: {cfg.llm.step_cap}",
         "",
         "# production: authorization period, scan window and nmap timing up to -T3 enforced.",
         "# test: a test network; the authorization period holds, but there is no scan window",
@@ -234,11 +239,11 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         f"retention_days: {cfg.retention_days}",
         "",
         "# How fast a run moves: fast, normal, slow (pauses of minutes) or crawl (low and slow:",
-        "# 120 s between probes, at most 100 ports a scan, hours). slow and crawl may run up to",
-        "# 12 hours, inside the scan window.",
+        "# 120 s between probes, at most 100 ports a scan, hours).",
         f"pace: {cfg.pace}",
         "",
-        "# Hard stop for a run, in seconds (the wait for approval does not count).",
+        "# Hard stop for a run, in seconds, at most 12 hours at any pace (the wait for approval",
+        "# does not count). On a CPU, one /24 takes about an hour.",
         f"max_duration_s: {cfg.max_duration_s}",
         "",
         "# How long a run waits for ./dolos approve after the scan results, in seconds.",
@@ -306,18 +311,10 @@ def _exclusions(text: str) -> list[str]:
     return [format_network(parse_exclusion(x)) for x in _split(text)]
 
 
-def _duration_for(pace: str) -> Callable[[str], int]:
-    most = PACES[pace].max_duration_s
-
-    def parse(text: str) -> int:
-        if not text.isdigit() or not 10 <= int(text) <= most:
-            raise ValueError(f"give a number of seconds, from 10 to {most}")
-        return int(text)
-    return parse
-
-
 def _duration(text: str) -> int:
-    return _duration_for("normal")(text)
+    if not text.isdigit() or not 10 <= int(text) <= MAX_RUN_S:
+        raise ValueError(f"give a number of seconds, from 10 to {MAX_RUN_S}")
+    return int(text)
 
 
 def _pace(text: str) -> str:
@@ -339,6 +336,10 @@ def _environment(text: str) -> str:
 
 # A slow run needs the time to be slow in.
 PACE_DURATION = {"slow": 4 * 3600, "crawl": 12 * 3600}
+
+
+def _proposed_duration(pace: str, planner: str, model: str, scope: list[str]) -> int:
+    return max(PACE_DURATION.get(pace, 0), _default_duration(planner, model, scope))
 
 
 def _length(low: int, high: int) -> Callable[[str], str]:
@@ -423,10 +424,13 @@ def parse_window(text: str, timezone: str = DEFAULT_TIMEZONE) -> dict:
             "timezone": timezone}
 
 
-def _default_duration(planner: str, model: str) -> int:
-    """A model thinks per step (a lab run took qwen3.5:4b over 30 minutes on a CPU); give it
-    the longest run Dolos allows."""
-    return 3600 if planner == "llm" else 1800
+def _default_duration(planner: str, model: str, scope: list[str] | None = None) -> int:
+    """A model thinks per step: on a CPU, one /24 takes about an hour. Propose an hour per
+    256 addresses in scope, up to the longest run Dolos allows."""
+    if planner != "llm":
+        return 1800
+    addresses = sum(ipaddress.ip_network(n, strict=False).num_addresses for n in scope or [])
+    return min(MAX_RUN_S, 3600 * max(1, math.ceil(addresses / 256)))
 
 
 def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) -> tuple[
@@ -486,8 +490,8 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
             getattr(args, "pace", None) or "normal", _pace)
         max_duration = _until_valid(
             ask, "Maximum run time in seconds",
-            str(args.max_duration or PACE_DURATION.get(pace)
-                or _default_duration(planner, llm_model)), _duration_for(pace))
+            str(args.max_duration or _proposed_duration(pace, planner, llm_model, scope)),
+            _duration)
         interface = _ask(ask, "Interface for the Zeek sensor", interface or "")
         traceroute = _until_valid(
             ask, "Trace the route to the hosts found, to show the network segments in between?"
@@ -539,8 +543,7 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         planner = "llm"
         llm_model = args.llm_model or models.DEFAULT
         pace = getattr(args, "pace", None) or "normal"
-        max_duration = args.max_duration or PACE_DURATION.get(pace) \
-            or _default_duration(planner, llm_model)
+        max_duration = args.max_duration or _proposed_duration(pace, planner, llm_model, scope)
         by, note = args.authorized_by, args.note or ""
 
     cfg = RunConfig.model_validate({
@@ -635,7 +638,7 @@ def model_main(args: argparse.Namespace, ask: Ask | None = input) -> int:
     if cfg.planner != "llm":
         print("the config's planner is still scripted: use `dolos start --planner llm`, or set "
               "`planner: llm`")
-    if cfg.max_duration_s < _default_duration("llm", name):
-        print(f"a larger model may need more time than max_duration_s: {cfg.max_duration_s} "
-              "(at most 3600)")
+    if cfg.max_duration_s < _default_duration("llm", name, cfg.scope):
+        print(f"a model may need more time than max_duration_s: {cfg.max_duration_s} "
+              f"(at most {MAX_RUN_S})")
     return 0

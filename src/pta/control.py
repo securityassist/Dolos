@@ -156,7 +156,7 @@ def start_checked(
         from pta.cage.policy import PACES
         if pace not in PACES:
             raise ControlError(f"pace must be one of {', '.join(PACES)}")
-        try:   # the config's max_duration_s must fit the pace
+        try:   # the config must still be valid with this pace
             type(cfg).model_validate({**cfg.model_dump(), "pace": pace})
         except ValueError as exc:
             raise ControlError(f"pace {pace}: {exc}") from exc

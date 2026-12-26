@@ -7,8 +7,8 @@ dashboard:
 
 | Pace | Pauses between steps | nmap | Longest run | What it is for |
 |---|---|---|---|---|
-| `fast` | a quarter of normal | the environment's ceiling | 1 hour | a quick check |
-| `normal` (default) | seconds, now and then longer | the environment's ceiling | 1 hour | an agent at work |
+| `fast` | a quarter of normal | the environment's ceiling | 12 hours | a quick check |
+| `normal` (default) | seconds, now and then longer | the environment's ceiling | 12 hours | an agent at work |
 | `slow` | ten times normal: tens of seconds to minutes | at most `-T2` | 12 hours | a cautious intruder |
 | `crawl` | 200 times normal: about a minute to most of an hour | `-T2`, 120 seconds between probes, at most 100 ports a scan | 12 hours | low and slow |
 
@@ -21,7 +21,10 @@ dashboard:
   at `slow` and `crawl` one action may run up to one or four hours. No action outlives the scan
   window or the run: a tool that is still running when either ends is stopped. Give a crawl a
   scan window long enough to finish, and `max_duration_s` up to 12 hours (`./dolos init`
-  proposes 4 hours for `slow` and 12 for `crawl`).
+  proposes at least 4 hours for `slow` and 12 for `crawl`).
+- **The pace does not limit the run time.** Every pace may run up to 12 hours, so a big
+  network can take its time at `normal` too. See
+  [Big networks](../getting-started.md#big-networks).
 - **One run is enough to learn where your rules go blind.** The report works out, per rule, at
   which pace it stops firing, and puts that next to the pace this run actually had:
   [At what pace the rules go blind](detections.md#at-what-pace-the-rules-go-blind).

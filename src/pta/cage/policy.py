@@ -97,22 +97,23 @@ class Pace:
     max_timing: int            # nmap -T ceiling (the environment's ceiling may be lower)
     scan_delay_s: int          # nmap --scan-delay between probes; 0 for none
     max_top_ports: int | None  # most ports one port or UDP scan may cover
-    max_duration_s: int        # longest run this pace allows
     action_timeout_s: int = 300   # longest one action may run
 
 
+# The longest run Dolos allows, at any pace. A big network needs hours on a CPU; the pace
+# only sets how the run moves. In production the scan window still ends a run earlier.
+MAX_RUN_S = 12 * 3600
+
 PACES: dict[str, Pace] = {
-    "fast": Pace(speed=4.0, max_timing=4, scan_delay_s=0, max_top_ports=None,
-                 max_duration_s=3600),
-    "normal": Pace(speed=1.0, max_timing=4, scan_delay_s=0, max_top_ports=None,
-                   max_duration_s=3600),
+    "fast": Pace(speed=4.0, max_timing=4, scan_delay_s=0, max_top_ports=None),
+    "normal": Pace(speed=1.0, max_timing=4, scan_delay_s=0, max_top_ports=None),
     # Pauses of minutes, polite nmap timing.
     "slow": Pace(speed=0.1, max_timing=2, scan_delay_s=0, max_top_ports=None,
-                 max_duration_s=12 * 3600, action_timeout_s=3600),
+                 action_timeout_s=3600),
     # Low and slow: pauses of minutes to most of an hour, 120 s between probes, at most 100
     # ports a scan. One 100-port scan then takes over three hours, so an action may run four.
     "crawl": Pace(speed=1 / 200, max_timing=2, scan_delay_s=120, max_top_ports=100,
-                  max_duration_s=12 * 3600, action_timeout_s=4 * 3600),
+                  action_timeout_s=4 * 3600),
 }
 
 

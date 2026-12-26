@@ -47,7 +47,8 @@ The operator and the authorizer are different people.
    seconds between probes) find the pace at which the rules go blind, but take hours: one
    100-port scan at `crawl` takes over three. Give such a run a scan window long enough to
    finish and `max_duration_s` up to 12 hours, and tell the SOC that the activity will be
-   spread out. A tool still running when the window closes is stopped.
+   spread out. A tool still running when the window closes is stopped. A big network needs
+   time at any pace: on a CPU, plan for about an hour per /24, up to 12 hours.
 8. **Check the sensor.** `./dolos up` and `./dolos start` warn when Zeek cannot record (it
    cannot write its logs, or the host's address changed since `./dolos init`). A run without
    a recording sensor still maps the network, but its detection report stays empty.

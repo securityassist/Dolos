@@ -63,12 +63,12 @@ def test_the_planner_cannot_slow_or_speed_the_probes_itself(tmp_path):
     assert "scan_delay" not in str(answer_schema())
 
 
-def test_long_runs_need_a_slow_pace():
-    with pytest.raises(ValueError, match="longer than pace normal allows"):
-        RunConfig(**LAB, max_duration_s=7200)
-    assert RunConfig(**LAB, pace="crawl", max_duration_s=12 * 3600).max_duration_s == 43200
-    with pytest.raises(ValueError):
-        RunConfig(**LAB, pace="crawl", max_duration_s=13 * 3600)
+def test_every_pace_may_run_up_to_twelve_hours():
+    # A big network needs hours at any pace; the pace only sets how the run moves.
+    for pace in ("fast", "normal", "slow", "crawl"):
+        assert RunConfig(**LAB, pace=pace, max_duration_s=12 * 3600).max_duration_s == 43200
+        with pytest.raises(ValueError):
+            RunConfig(**LAB, pace=pace, max_duration_s=13 * 3600)
 
 
 def test_each_rule_knows_the_pace_at_which_it_goes_blind():

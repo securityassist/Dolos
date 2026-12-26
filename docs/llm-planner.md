@@ -14,7 +14,8 @@ known so far and what its last steps returned, including what the cage refused a
 **proposes one step** as JSON: an action, its parameters and a short thought, and, if it can,
 the goal the step serves, the earlier steps it builds on and what it expects. The cage runs it
 or refuses it, and the loop repeats until the model says it is done or its budget
-(`llm.max_steps`) runs out. Then it orders the routes the fixed rules found, with one sentence
+(`llm.max_steps`, which grows on a
+[big network](getting-started.md#big-networks)) runs out. Then it orders the routes the fixed rules found, with one sentence
 each on why; that is all the text it adds to the report.
 
 One `port_scan` can cover up to 32 hosts (`targets`), each checked against the scope by the
@@ -83,8 +84,8 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 
 - **No GPU? That is fine, it just takes longer.** Dolos runs the AI on a plain CPU as well, with
   the same model making the same choices; every step simply waits longer for it. Start the
-  run and let it work; on a real network, with more hosts than our lab, plan for an hour or
-  more. A GPU only makes it faster. The CPU times are what the models took on 4 cores in our
+  run and let it work; on a real network, plan for about an hour per /24 (see
+  [Big networks](getting-started.md#big-networks)). A GPU only makes it faster. The CPU times are what the models took on 4 cores in our
   lab; the GPU rows are our estimates, as we have not run Dolos on a GPU yet.
 - **Disk** covers the operating system, the Docker images (Ollama alone is about 8.5 GB, the
   Kusto emulator 4.7 GB) and the model, with room for logs and reports.
@@ -163,7 +164,8 @@ changes one line in `config/scope.yaml` and offers the download:
   results and the audit log say so, and at which step.
 - **Context window.** The prompt grows with what the run finds. `llm.num_ctx` (default 16384
   tokens) sets how much the model reads at once; raise it for large scopes, at the cost of
-  memory. If a prompt still does not fit, Dolos asks once more with a shorter step history
+  memory. Beyond 30 live hosts, hosts with nothing to show (no open port, nothing learned)
+  are listed by address only, so the prompt grows much more slowly. If a prompt still does not fit, Dolos asks once more with a shorter step history
   before the script takes over, and the audit log records that as `context_trimmed`.
 - **Hardware.** It runs on a CPU: on 4 cores, each step takes the model a while to choose.
   The Ollama image is large (about 8.5 GB), and the [model](#choosing-a-model) comes on top.

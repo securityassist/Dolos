@@ -46,6 +46,13 @@ Security fixes are marked **Security**.
   `compare.md` says per missed technique.
 - New page `docs/after-your-first-run.md`: read the report, close routes, ask your SIEM, fix
   the gap and test again with the same seed.
+- Every pace may run up to 12 hours. The pace sets how a run moves, no longer how long it may
+  take; in production the scan window still ends a run. `./dolos init` proposes an hour per
+  256 addresses in scope.
+- The model's step budget grows on a big network: beyond 30 live hosts, by
+  `llm.extra_steps_per_10_hosts` (default 2) per 10 hosts, up to `llm.step_cap` (default 120).
+  Beyond 30 live hosts, the prompt lists hosts with nothing to show by address only, so it
+  still fits the model's context. The getting started guide has a section on big networks.
 
 - The README is a short front page. The rest of the documentation moved to `docs/`: a getting
   started guide, how Dolos works, the local LLM planner, the practice lab, production
