@@ -40,7 +40,7 @@ make lab-scenario                 # the scripted scenario, then load and evaluat
 make lab-down
 ```
 
-The README's demo GIF is recorded from the dashboard during a lab run with
+The demo GIF on the README is recorded from the dashboard during a lab run with
 [`lab/record_demo.py`](lab/record_demo.py); its header says what it needs.
 
 ## Adding a read-only action
@@ -53,7 +53,8 @@ The README's demo GIF is recorded from the dashboard during a lab run with
 3. Add tests: the argv it builds (`tests/test_arsenal.py`), and that bad parameters and
    out-of-scope targets are refused (`tests/test_cage.py`).
 4. The registry's fingerprint changes; that is expected and shows in the audit log.
-5. Add it to `lab/smoke.sh` if the lab has a target for it, and to the README's action list.
+5. Add it to `lab/smoke.sh` if the lab has a target for it, and to the action list in
+   [docs/how-it-works.md](docs/how-it-works.md#how-the-boundary-is-enforced).
 
 ## Adding or changing a detection
 
@@ -70,8 +71,9 @@ The README's demo GIF is recorded from the dashboard during a lab run with
 ## Documentation style
 
 English, short sentences, concrete examples. No em-dashes. No compliance claims ("NIS2
-compliant"); say what Dolos does and let the reader map it. Keep the README in step with the
-code: counts, flags, config keys and report sections.
+compliant"); say what Dolos does and let the reader map it. Keep the README and `docs/` in step
+with the code: counts, flags, config keys and report sections. The README is the short front
+page; details go in `docs/`, and every new page is linked from `docs/README.md`.
 
 ## Pull requests
 

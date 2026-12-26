@@ -3,7 +3,7 @@ name: release
 # On a version tag: build the image that runs in your network, push it to GHCR, sign it with
 # cosign (keyless, GitHub OIDC), attest its build provenance, and publish a GitHub Release with
 # that version's CHANGELOG section and the image's SBOM. Local builds stay the default; this
-# image is an option (see README, "Prebuilt and signed").
+# image is an option (see docs/production/safeguards.md, "Prebuilt and signed").
 #
 # By hand (workflow_dispatch): build the image of an existing release tag without pushing it,
 # and attach its SBOM to that release. For releases made before this workflow existed.

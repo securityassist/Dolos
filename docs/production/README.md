@@ -6,6 +6,7 @@ running Dolos in your own network and running it at a client of Security Assist.
 
 | Document | For | Answers |
 |---|---|---|
+| [Production safeguards](safeguards.md) | CISO, operators | The safeguards in the product, the supply chain and container hardening |
 | [Threat model](threat-model.md) | CISO, security architect | What could go wrong with Dolos itself, and what stops it |
 | [Data protection](data-protection.md) | DPO, privacy officer | Which personal data a run touches, where it stays, for how long, and the DPIA screening |
 | [Operations runbook](operations-runbook.md) | Operators, SOC | Before, during and after a run; the emergency stop; what to do if something breaks |

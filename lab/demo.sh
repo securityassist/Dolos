@@ -40,7 +40,7 @@ if [ "$free_gb" -lt 5 ]; then
 fi
 cat <<'EOF'
 Note: the lab includes Microsoft's Kusto emulator. Starting it accepts Microsoft's EULA for
-that emulator (see the README). Remove the `kusto` service from lab/docker-compose.yml if you
+that emulator (see docs/practice-lab.md). Remove the `kusto` service from lab/docker-compose.yml if you
 do not want that.
 EOF
 

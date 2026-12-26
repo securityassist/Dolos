@@ -40,6 +40,11 @@ Security fixes are marked **Security**.
 
 ### Changed
 
+- The README is a short front page. The rest of the documentation moved to `docs/`: a getting
+  started guide, how Dolos works, the local LLM planner, the practice lab, production
+  safeguards, and one page per feature under `docs/features/`, with an index in
+  `docs/README.md`. A test checks every link and anchor in the README and the docs.
+
 - `dolos init` asks whether the network is production or test first. Production keeps the
   default gateway out of reach as before; a test network now leaves it in scope, as it is one
   of an intruder's first targets. The scan window follows right after that question.
