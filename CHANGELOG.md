@@ -34,6 +34,11 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- slow and crawl now hold for every action. Many actions had a fixed -T3 and no delay in their
+  command line, the web wordlist scan stayed at 50 requests a second, and Kerberos user
+  enumeration sent its names in a burst. The cage now applies the pace to those too. With the
+  local model, the pause at crawl was only 40 to 200 seconds; it now waits out the pace's
+  pause after the model has chosen.
 - compare no longer counts an alert for a sibling technique as a detection. An alert for
   T1595.003 (wordlist scanning) counted for a T1595.002 step (vulnerability scanning) when the
   times overlapped, which could hide a blind spot. Only the same technique or its parent or

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import shutil
 import signal
 import socket
@@ -57,6 +58,22 @@ class Outcome:
 
 
 Runner = Callable[[list[str], float], ProcResult]
+
+
+_TIMING = re.compile(r"-T[0-5]")
+
+
+def _without(argv: list[str], *flags: str) -> list[str]:
+    """argv without these flags and the value after each."""
+    out, skip = [], False
+    for a in argv:
+        if skip:
+            skip = False
+        elif a in flags:
+            skip = True
+        else:
+            out.append(a)
+    return out
 
 
 def _no_dns(argv: list[str]) -> list[str]:
@@ -373,7 +390,7 @@ class CageExecutor:
         except (ScopeError, ValidationError) as exc:
             return self._deny(action, raw_params, f"scope: {exc}", note, thought)
 
-        capped: dict[str, list[int]] = {}
+        capped: dict[str, list[int | str]] = {}
         timing = getattr(model, "timing", None)
         if isinstance(timing, int) and timing > self.policy.max_timing:
             model = model.model_copy(update={"timing": self.policy.max_timing})
@@ -398,6 +415,10 @@ class CageExecutor:
         if action == "port_scan":
             argvs += self._fragile_check(spec, model)
         argvs = [_no_dns(argv) for argv in argvs]
+        paced = [self._paced(argv) for argv in argvs]
+        if paced != argvs:
+            capped["pace"] = [self.policy.pace]   # the pace changed a fixed rate in the command
+            argvs = paced
         for argv in argvs:
             if spec.reader:
                 break   # reads the sensor's logs; no process is started
@@ -449,6 +470,25 @@ class CageExecutor:
             )
         self._guard_fragile(outcome)
         return outcome
+
+    def _paced(self, argv: list[str]) -> list[str]:
+        """The pace for actions with a fixed rate in their command line, not in a parameter:
+        nmap's -T3 and no delay, ffuf's 50 requests a second, kerbrute's burst of names."""
+        pol, slow = self.policy, self.policy.pace in ("slow", "crawl")
+        if argv[:1] == ["nmap"]:
+            out = [f"-T{pol.max_timing}" if _TIMING.fullmatch(a) and int(a[2]) > pol.max_timing
+                   else a for a in argv]
+            if pol.scan_delay_s and "--scan-delay" not in out:
+                out[1:1] = ["--scan-delay", f"{pol.scan_delay_s}s"]
+            return out
+        if argv[:1] == ["ffuf"] and slow:
+            out = _without(argv, "-rate", "-t") + ["-t", "1"]
+            # crawl: the pace's delay between requests; slow: a tenth of normal's 50 a second
+            return out + (["-p", str(pol.scan_delay_s)] if pol.scan_delay_s else ["-rate", "5"])
+        if argv[:1] == ["kerbrute"] and slow:
+            delay_ms = pol.scan_delay_s * 1000 if pol.scan_delay_s else 1000
+            return [argv[0], argv[1], "--delay", str(delay_ms), *argv[2:]]
+        return argv
 
     def _fragile_check(self, spec: ActionSpec, model: Any) -> list[list[str]]:
         """A TCP port scan also looks at the fragile ports it would not cover: Modbus (502),

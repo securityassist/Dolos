@@ -136,7 +136,9 @@ def run_scenario(
                     break
                 continue
             phase = planner.phase
+            asked = clock()
             proposal = planner.next()
+            thought_s = clock() - asked     # a model's time to choose; near zero for the script
             if proposal is None:
                 if getattr(planner, "budget_spent", False):
                     summary.stopped = f"step limit ({len(summary.steps)})"
@@ -150,12 +152,17 @@ def run_scenario(
             found = planner.observe(proposal, outcome)
             if outcome.fragile_hosts:   # the cage already refuses them; stop planning for them
                 planner.skip_hosts(outcome.fragile_hosts)
-            if getattr(planner, "paced_by_model", False):
-                # An LLM agent: the time the model took to choose this step was the real
-                # pause, so only a short jitter is added; no simulated deliberation.
+            by_model = getattr(planner, "paced_by_model", False)
+            if by_model and pacer.speed >= 1:
+                # An LLM agent at normal or fast: the time the model took to choose this step
+                # was the real pause, so only a short jitter is added.
                 delay = pacer.scan_delay()
             else:
                 delay = pacer.delay(found) if phase == "followup" else pacer.scan_delay()
+                if by_model:
+                    # At slow and crawl the pace wants longer pauses: wait out what the
+                    # model's thinking did not already cover.
+                    delay = max(pacer.scan_delay(), delay - thought_s)
             pause = min(delay, left())   # never sleep past the deadline
             step = Step(len(summary.steps) + 1, clock() - start, phase, proposal,
                         outcome.allowed, outcome.reason, found, pause)
