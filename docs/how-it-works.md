@@ -126,7 +126,7 @@ accepts a proposal only when all of these hold:
 | **Scope check** | Every target must be inside the configured scope: private IPv4 only, no wider than /16, no hostnames. |
 | **Binary allowlist** | The executor starts only the arsenal's pinned tools (`nmap`, `curl`, `smbclient`, `rpcclient`, `httpx`, `ffuf`, `ldapsearch`, `kerbrute`, `dig`), and the attacker image ships no others. |
 | **Config cannot widen anything** | The config file can only narrow *where* the simulator looks. It has no field for tools or flags, and unknown keys are rejected. |
-| **Hash-chained audit log** | Every proposal, allowed or denied, is logged with a timestamp. The log records the SHA-256 of the registry in force. Removing or editing a line breaks the chain (`pta verify-audit`). |
+| **Hash-chained audit log** | Every proposal, allowed or denied, is logged with a timestamp. The log records the SHA-256 of the registry in force. Removing or editing a line breaks the chain, and a head file next to the log (the record count and the last hash) shows an edited last line or lines cut off the end (`pta verify-audit`). The chain is not keyed: copy the head it prints somewhere the Dolos host cannot write. |
 
 What the tool deliberately cannot do: send POST requests, run NSE scripts outside the
 safe/discovery list, open an SMB share or read a file on it, try a password, bind to LDAP with

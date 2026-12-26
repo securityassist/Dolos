@@ -34,6 +34,10 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- verify-audit now sees an edited last line and lines cut off the end. The last line has no
+  successor to carry its hash, so the documentation promised more than the chain could check.
+  The audit log now keeps a head file with the record count and the last hash; verify-audit
+  compares it and prints the head, to record outside the host.
 - slow and crawl now hold for every action. Many actions had a fixed -T3 and no delay in their
   command line, the web wordlist scan stayed at 50 requests a second, and Kerberos user
   enumeration sent its names in a burst. The cage now applies the pace to those too. With the

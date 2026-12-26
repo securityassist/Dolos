@@ -79,7 +79,10 @@ window closes, or when the authorization period ends.
    and run `./dolos compare export.csv` (for Elastic, add the telemetry export as a second
    file). `out/compare.md` also gives the chain per step: how long until the first log row,
    until ingestion and until the alert.
-3. **Evidence:** `docker compose exec dolos pta verify-audit out/audit.jsonl` confirms the audit log is intact. If the
+3. **Evidence:** `docker compose exec dolos pta verify-audit out/audit.jsonl` confirms the audit log is intact,
+   and prints its head: the number of records and the hash of the last one. Write the head down
+   in your change ticket: with it, nobody can later rewrite the log and its head file together
+   unseen. If the
    audit log is evidence for an audit or a client, copy it to your SIEM or to write-once
    storage now: the hash chain shows edits, but it cannot stop someone with access to the
    host from rewriting the whole file.

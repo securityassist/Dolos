@@ -175,7 +175,8 @@ def test_audit_chain_covers_allowed_and_denied(env):
     events = [r["event"] for r in read_records(path)]
     assert events == ["run_start", "action", "action", "run_end"]
     assert read_records(path)[0]["registry_sha256"] == ex.fingerprint
-    assert verify_chain(path) == (True, "chain intact")
+    ok, msg = verify_chain(path)
+    assert ok and msg.startswith("chain intact; 4 records, head ")
 
 
 def test_audit_tampering_detected(env):
@@ -275,3 +276,41 @@ def test_ipv6_discovery_only_when_on_and_only_on_its_interface(tmp_path):
     assert ex.execute("ipv6_discovery", {"interface": "ens33"}).allowed
     assert runner.calls[-1][:6] == ["nmap", "-n", "-6", "-sn", "-e", "ens33"]
 
+
+
+def _three_records(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path)
+    for n in range(3):
+        log.record("action", n=n)
+    return path
+
+
+def test_an_edited_last_line_is_seen(tmp_path):
+    path = _three_records(tmp_path)
+    lines = path.read_text().splitlines()
+    lines[-1] = lines[-1].replace('"n": 2', '"n": 9')
+    path.write_text("\n".join(lines) + "\n")
+    ok, msg = verify_chain(path)
+    assert not ok and "edited" in msg
+
+
+def test_lines_cut_off_the_end_are_seen(tmp_path):
+    path = _three_records(tmp_path)
+    path.write_text("\n".join(path.read_text().splitlines()[:2]) + "\n")
+    ok, msg = verify_chain(path)
+    assert not ok and "2 records, its head says 3" in msg
+
+
+def test_without_a_head_file_the_end_is_not_vouched_for(tmp_path):
+    path = _three_records(tmp_path)
+    (tmp_path / "audit.jsonl.head").unlink()
+    ok, msg = verify_chain(path)
+    assert ok and "cannot be seen" in msg
+
+
+def test_a_later_run_continues_the_chain_and_the_head(tmp_path):
+    path = _three_records(tmp_path)
+    AuditLog(path).record("action", n=3)
+    ok, msg = verify_chain(path)
+    assert ok and "4 records" in msg
