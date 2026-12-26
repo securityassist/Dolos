@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
-from pta.detections.chain import StepChain, is_telemetry, load_telemetry
+from pta.detections.chain import StepChain, is_marker, is_telemetry, load_telemetry
 from pta.detections.chain import chain as chain_of
 from pta.detections.chain import markdown as chain_markdown
 from pta.detections.chain import to_json as chain_json
@@ -91,6 +91,11 @@ class Run:
     source_ips: list[str]
     scope: list[str]
     steps: list[Step]
+    # The log marker (planner/marker.py): its value and when it was sent, or empty when the
+    # run sent none. Not a step: nothing here counts it as one.
+    marker: str = ""
+    marker_at: str = ""
+    marker_sent: list[dict[str, Any]] = field(default_factory=list)
 
 
 def load_run(audit_path: str | Path, run_id: str | None = None) -> Run:
@@ -122,10 +127,19 @@ def load_run(audit_path: str | Path, run_id: str | None = None) -> Run:
         steps.append(Step(n=len(steps) + 1, ts=r["ts"], action=str(r.get("action")),
                           target=str(target), techniques=list(r.get("mitre") or []),
                           took_s=round(took, 3)))
-    end = mine[-1]["ts"] if mine else start["ts"]
+    # The run's window ends at its last step: the marker came after it, outside the run.
+    marker = next((r for r in mine if r.get("event") == "marker_result"), {})
+    sent = [r for r in mine if r.get("event") == "marker" and r.get("allowed")]
+    recon = [r for r in mine if r.get("event") not in ("marker", "marker_result")]
+    end = recon[-1]["ts"] if recon else start["ts"]
     return Run(run_id=str(start.get("run_id")), start=start["ts"], end=end,
                source_ips=list(start.get("source_ips") or []),
-               scope=list(start.get("scope") or []), steps=steps)
+               scope=list(start.get("scope") or []), steps=steps,
+               marker=str(marker.get("marker") or "") if sent else "",
+               marker_at=str(marker.get("started") or "") if sent else "",
+               marker_sent=[{"kind": (r.get("params") or {}).get("kind"),
+                             "target": (r.get("params") or {}).get("target"), "ts": r["ts"]}
+                            for r in sent])
 
 
 # SIEM -> file name for the query written next to the audit log after a run
@@ -257,8 +271,45 @@ let Telemetry = union isfuzzy=true withsource=Table {", ".join(TELEMETRY_TABLES)
     | project Kind = "telemetry", Table, TelemetryMinuteUtc = tostring(Minute),
         FirstGeneratedUtc = tostring(FirstGenerated), FirstIngestedUtc = tostring(FirstIngested),
         MaxIngestDelaySec = tolong(MaxDelay / 1s), Rows;
-union Alerts, Telemetry
+{_marker_part(run)}union Alerts, Telemetry{", Markers" if run.marker else ""}
 | order by Kind asc, AlertStartUtc asc, TelemetryMinuteUtc asc
+"""
+
+
+# How long after it was sent the marker is searched for: ingestion can lag.
+MARKER_SEARCH = timedelta(hours=1)
+
+
+def _marker_part(run: Run) -> str:
+    """Rows of Kind "marker": per table, how often the run's marker arrived and when first.
+    Not alerts and not telemetry: they only say which log sources received it."""
+    if not run.marker:
+        return ""
+    at = _kql_time(_parse_ts(run.marker_at))
+    return f"""// The log marker: which tables received it. `search` reads every table: slow on a
+// big workspace, and it may cost money. Not finding it is a hint, not proof.
+let Markers = search "{run.marker}"
+    | where TimeGenerated between (datetime({at}) - 5m .. datetime({at}) + 1h)
+    | summarize Rows = count(), FirstGenerated = min(TimeGenerated) by Table = $table
+    | project Kind = "marker", Table, Rows, FirstGeneratedUtc = tostring(FirstGenerated);
+"""
+
+
+def marker_query(run: Run) -> str | None:
+    """marker_search.kql: the marker alone, for a quick look in Sentinel. None without one."""
+    if not run.marker:
+        return None
+    at = _kql_time(_parse_ts(run.marker_at))
+    return f"""// Dolos run {run.run_id}: where its log marker "{run.marker}" arrived.
+// Dolos sent it once, after the last step, to the web and DNS servers this run found. Each table
+// that has it received traffic from those requests: that log source works. A table without it
+// proves nothing about other sources: a web marker says nothing about SMB, LDAP or Windows logs.
+// `search` reads every table in the workspace: it can be slow and, on some plans, cost money.
+// Never allowlist or exclude this value: an attacker could hide behind it.
+search "{run.marker}"
+| where TimeGenerated between (datetime({at}) - 5m .. datetime({at}) + 1h)
+| summarize Rows = count(), FirstGenerated = min(TimeGenerated) by Table = $table
+| order by FirstGenerated asc
 """
 
 
@@ -372,7 +423,7 @@ def load_alerts(path: str | Path | list[str | Path], rules: list[Rule] | None = 
     by_name = {r.name: r for r in rules or []}
     alerts = []
     for row in load_rows(path):
-        if is_telemetry(row):   # the chain's rows, not alerts
+        if is_telemetry(row) or is_marker(row):   # the chain's and the marker's rows
             continue
         start = _pick(row, "start", mapping)
         if start in (None, ""):
@@ -433,6 +484,10 @@ class TechniqueMatch:
     steps: int
     alerts: list[str]
     todo: str | None = None     # for a missed technique: what closes the gap
+    # For a missed technique, from the export's telemetry rows: "rows" (log rows around its
+    # steps, no alert), "no rows" (telemetry, but none around its steps) or "unknown" (the
+    # export has no telemetry at all).
+    logs: str = ""
 
     @property
     def verdict(self) -> str:
@@ -452,6 +507,11 @@ class Comparison:
     techniques: list[TechniqueMatch]
     unmatched: list[Alert]          # alerts on the Dolos host that fit no step
     chain: list[StepChain] = field(default_factory=list)   # logged, ingested, alerted
+    # Alerts that began once the marker was sent: they may be about the marker, so they
+    # count for no step. And per table, the marker rows the export holds.
+    after_marker: list[Alert] = field(default_factory=list)
+    markers: list[dict[str, Any]] = field(default_factory=list)
+    marker_searched: bool = False   # the export came from a query that looked for it
 
     @property
     def missed(self) -> list[str]:
@@ -467,6 +527,9 @@ class Comparison:
             "unmatched_alerts": [asdict(a) for a in self.unmatched],
             "missed": self.missed,
             "chain": chain_json(self.chain),
+            "after_marker_alerts": [asdict(a) for a in self.after_marker],
+            "marker": {"value": self.run.marker, "sent": self.run.marker_sent,
+                       "searched": self.marker_searched, "tables": self.markers},
         }, indent=2)
 
 
@@ -480,6 +543,12 @@ def compare(run: Run, alerts: list[Alert],
     """Tie each alert to the steps it is about: same technique (or its parent/child) and a
     time window that covers the step. An alert without techniques ties to nothing, so it is
     listed separately instead of quietly counting as a detection."""
+    if run.marker_at:   # an alert that began once the marker went out may be about it
+        at = _parse_ts(run.marker_at)
+        late = [a for a in alerts if _parse_ts(a.start) >= at]
+        alerts = [a for a in alerts if _parse_ts(a.start) < at]
+    else:
+        late = []
     used: set[int] = set()
     matches = []
     tied: dict[int, list[Alert]] = {}
@@ -507,10 +576,47 @@ def compare(run: Run, alerts: list[Alert],
     for tm in techniques.values():
         tm.alerts.sort()
     telemetry = load_telemetry(telemetry_rows or [], _parse_ts)
+    chains = chain_of(run.steps, tied, telemetry, _parse_ts)
+    # For each missed technique, from the same per-step telemetry as the chain: were there log
+    # rows around its steps? That tells a rule problem from a collection problem.
+    logged = {c.n for c in chains if c.logged_s is not None}
+    for tm in techniques.values():
+        if tm.verdict != "missed":
+            continue
+        if not telemetry:
+            tm.logs = "unknown"
+        elif any(s.n in logged for s in run.steps if tm.technique in s.techniques):
+            tm.logs = "rows"
+        else:
+            tm.logs = "no rows"
+    rows = telemetry_rows or []
+    markers = [{"table": str(r.get("Table") or "?"), "rows": _int(r.get("Rows")),
+                "first": str(r.get("FirstGeneratedUtc") or "")} for r in rows if is_marker(r)]
     return Comparison(run=run, alerts=alerts, steps=matches,
                       techniques=[techniques[k] for k in sorted(techniques)],
                       unmatched=[a for i, a in enumerate(alerts) if i not in used],
-                      chain=chain_of(run.steps, tied, telemetry, _parse_ts))
+                      chain=chains, after_marker=late, markers=markers,
+                      marker_searched=bool(markers) or _searched_marker(rows))
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _searched_marker(rows: list[dict[str, Any]]) -> bool:
+    """An export of the current query has a Kind column; with no marker rows in it, the marker
+    was searched for and not found. An older export (or another SIEM) says nothing."""
+    return any("Kind" in r for r in rows)
+
+
+LOGS = {
+    "rows": "log rows seen, no alert: check the rule",
+    "no rows": "no log rows seen: check log collection",
+    "unknown": "cannot tell: no telemetry in the export",
+}
 
 
 def add_advice(c: Comparison, rules: list[Rule],
@@ -550,6 +656,31 @@ def _cell(text: Any, limit: int = 120) -> str:
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
+def _marker_markdown(c: Comparison) -> list[str]:
+    run = c.run
+    if not run.marker:
+        return []
+    kinds = sorted({str(m.get("kind")) for m in run.marker_sent})
+    lines = ["## Log marker", "",
+             f"Dolos sent `{run.marker}` once, after the last step ({', '.join(kinds)}, to "
+             f"{', '.join(sorted({str(m.get('target')) for m in run.marker_sent}))}).", ""]
+    if c.markers:
+        lines += ["| Table | Rows | First seen (UTC) |", "|---|---|---|",
+                  *[f"| {_cell(m['table'], 60)} | {m['rows']} | {m['first'][:19] or '-'} |"
+                    for m in c.markers], "",
+                  "Each of these tables receives the log source that saw the marker: that "
+                  "source works. It says nothing about other sources: a web marker does not show "
+                  "that SMB, LDAP or Windows logs arrive."]
+    elif c.marker_searched:
+        lines += ["Not found in the export. A hint, not proof: the receiving server may not log "
+                  "these requests, or the log has not been ingested yet. Search again later with "
+                  "`marker_search.kql`."]
+    else:
+        lines += ["The export does not say: it is not from this run's `sentinel_query.kql`. "
+                  "Run `marker_search.kql` in Sentinel to look for it."]
+    return lines + [""]
+
+
 def to_markdown(c: Comparison) -> str:
     run = c.run
     lines = [
@@ -562,9 +693,12 @@ def to_markdown(c: Comparison) -> str:
     missed = [t for t in c.techniques if t.verdict == "missed"]
     if missed:
         lines += ["## Missed by your SIEM: what to do", "",
-                  "| Technique | Executed by | What to do |", "|---|---|---|",
-                  *[f"| {t.technique} | {', '.join(t.actions)} | {_cell(t.todo, 300) or '-'} |"
-                    for t in missed], ""]
+                  "*Logs* is read from the export's telemetry rows around the technique's steps: "
+                  "the same rows as the chain below.", "",
+                  "| Technique | Executed by | Logs | What to do |", "|---|---|---|---|",
+                  *[f"| {t.technique} | {', '.join(t.actions)} | {LOGS.get(t.logs, '-')} | "
+                    f"{_cell(t.todo, 300) or '-'} |" for t in missed], ""]
+    lines += _marker_markdown(c)
     lines += chain_markdown(c.chain)
     lines += [
         "## Per technique", "",
@@ -583,6 +717,13 @@ def to_markdown(c: Comparison) -> str:
         s = m.step
         lines.append(f"| {s.n} | {s.ts[11:19]} | {s.action} | {_cell(s.target, 40)} | "
                      f"{', '.join(s.techniques)} | {_cell(', '.join(m.alerts)) or '**none**'} |")
+    if c.after_marker:
+        lines += ["", "## Alerts that began after the log marker", "",
+                  "They began once the marker was sent, so they may be about the marker and "
+                  "count for no step. Check them by hand.", "",
+                  "| Start (UTC) | Alert | Product |", "|---|---|---|",
+                  *[f"| {a.start[:19]} | {_cell(a.name)} | {a.product} |"
+                    for a in c.after_marker]]
     if c.unmatched:
         lines += ["", "## Alerts on the Dolos host that fit no step", "",
                   "They name the Dolos IP in the run's window, but carry no technique of a "

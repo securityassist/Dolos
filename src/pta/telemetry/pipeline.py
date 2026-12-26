@@ -77,9 +77,12 @@ class Result:
 
 def normalize(
     log_dir: str | Path, sources: Iterable[Source] = LAB_SOURCES, since: str | None = None,
+    until: str | None = None,
 ) -> Result:
     """Normalize every source's log. `since` (ISO 8601 UTC, like TimeGenerated) drops older
-    rows: a sensor that runs for days keeps one growing log, and a report covers one run."""
+    rows: a sensor that runs for days keeps one growing log, and a report covers one run.
+    `until` drops rows from that moment on: the log marker's, sent after the last step, so it
+    never makes a rule fire or counts as a step's traffic."""
     log_dir = Path(log_dir)
     tables: dict[str, list[dict[str, Any]]] = {}
     counts: dict[str, int] = {}
@@ -90,7 +93,9 @@ def normalize(
             missing.append(source.name)
             continue
         with path.open(encoding="utf-8", errors="replace") as fh:
-            rows = [r for r in source.parse(fh) if since is None or r["TimeGenerated"] >= since]
+            rows = [r for r in source.parse(fh)
+                    if (since is None or r["TimeGenerated"] >= since)
+                    and (until is None or r["TimeGenerated"] < until)]
         counts[source.name] = len(rows)
         for row in rows:
             tables.setdefault(_table_of(row, source), []).append(row)

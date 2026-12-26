@@ -56,6 +56,14 @@ def is_telemetry(row: dict[str, Any]) -> bool:
     return str(row.get("Kind") or "").lower() == TELEMETRY
 
 
+# The log marker's rows (one per table that received it): neither telemetry nor alerts.
+MARKER = "marker"
+
+
+def is_marker(row: dict[str, Any]) -> bool:
+    return str(row.get("Kind") or "").lower() == MARKER
+
+
 def _pick(row: dict[str, Any], role: str) -> Any:
     for col in COLUMNS[role]:
         value = row.get(col)

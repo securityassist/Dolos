@@ -61,6 +61,11 @@ segments:
 # false leaves them out, for example when the report goes to a wider audience.
 attack_paths: true
 
+# At the end of a run that ended on its own, send one harmless, unique string (the log marker)
+# to at most 5 web and 2 DNS servers the run found, so your SOC can search its SIEM for it and
+# see which logs arrive. Never allowlist it. false sends nothing.
+log_marker: true
+
 # Fix the seed to replay the exact same run; leave empty for a fresh variation every time.
 seed: 42
 

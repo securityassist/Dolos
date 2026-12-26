@@ -9,6 +9,17 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- A log marker: at the end of a run that ended on its own, Dolos sends one harmless, unique
+  string (`dolos` plus the run's id) as one GET to at most 5 web servers and one non-recursive
+  A query to at most 2 DNS servers it found, so the SOC can search its SIEM for it and see which
+  logs arrive. A new registry action, `log_marker`, that the cage refuses from any planner and
+  for any other value. It is not counted as a technique, step or score, and the report's rule
+  pack runs on the telemetry from before it. `out/marker_search.kql` searches Sentinel for it,
+  `sentinel_query.kql` returns marker rows per table, and `compare.md` shows them. Config key
+  `log_marker` (default true).
+- `compare.md` says for each missed technique whether the export shows log rows around its
+  steps: check the rule, check log collection, or cannot tell.
+
 - The dashboard's report card is laid out for the SOC and for IT: summary tiles with next steps
   for each; a network map of what sits where (segments, Dolos's position, hosts grouped by what
   they most likely are, open ports by risk, the proposed decoys); the attacker's route; an

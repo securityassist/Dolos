@@ -168,6 +168,10 @@ class RunConfig(BaseModel):
     # List possible attack paths in the report: analysis of the findings, nothing is tested.
     # false leaves them out of the report, the results and the audit log.
     attack_paths: bool = True
+    # At the end of a run that ended on its own, send one harmless, unique string (the log
+    # marker) to at most 5 web servers and 2 DNS servers it found, so the SOC can search its
+    # SIEM for it and see which logs arrive. false sends nothing.
+    log_marker: bool = True
     audit_path: str = "out/audit.jsonl"
     sink: Literal["none", "kusto", "sentinel"] = "kusto"
 

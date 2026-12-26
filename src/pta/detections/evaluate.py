@@ -106,6 +106,7 @@ class RunTrace:
     cve_list: dict[str, Any] | None = None   # the KEV list the run checked against, if any
     source: list[str] = field(default_factory=list)   # the Dolos host's own addresses
     followups_at: str = ""      # when the follow-up phase began (the approval record)
+    marker: dict[str, Any] | None = None   # the log marker's result (planner/marker.py)
 
     @property
     def label(self) -> str:
@@ -322,7 +323,10 @@ def run_trace(
                     cve_list=(starts[-1].get("cve_list")
                               if isinstance(starts[-1].get("cve_list"), dict) else None),
                     source=[str(ip) for ip in starts[-1].get("source_ips") or []],
-                    followups_at=str(approval.get("ts") or ""))
+                    followups_at=str(approval.get("ts") or ""),
+                    marker=next(({k: v for k, v in r.items()
+                                  if k not in {"event", "ts", "run_id", "seq", "prev_hash"}}
+                                 for r in mine if r.get("event") == "marker_result"), None))
 
 
 def run_rule(
@@ -927,6 +931,41 @@ def _hunt_markdown(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _marker_markdown(report: Report) -> list[str]:
+    """Part 2: the log marker, what was sent where, or why nothing was."""
+    m = report.run.marker if report.run else None
+    if not m:
+        return []
+    lines = ["## Log marker", ""]
+    sent = [x for x in (m.get("web") or []) + (m.get("dns") or []) if x.get("allowed")]
+    if not sent:
+        return lines + [f"Nothing sent: {m.get('reason') or 'no reason recorded'}.", ""]
+    web = [f"{x['scheme']}://{x['target']}:{x['port']}/{m['marker']}"
+           for x in m.get("web") or [] if x.get("allowed")]
+    dns = [f"{x['target']} (A {m['marker']}.{x['domain']})"
+           for x in m.get("dns") or [] if x.get("allowed")]
+    lines += [f"After the last step Dolos sent one harmless, unique string, `{m['marker']}`, so "
+              "you can see which of your logs arrive: search for it in your SIEM "
+              "(`marker_search.kql` next to this report). It is not an attack technique: no "
+              "step, score or detection here counts it, and the rule pack above ran on the "
+              "telemetry from before it.", ""]
+    if web:
+        lines.append(f"- **Web (one GET each):** {', '.join(web)}")
+    if dns:
+        lines.append(f"- **DNS (one query each, no recursion):** {', '.join(dns)}")
+    refused = [x for x in (m.get("web") or []) + (m.get("dns") or []) if not x.get("allowed")]
+    if refused:
+        why = [_cell(f"{x['target']}: {x.get('reason')}", 120) for x in refused]
+        lines.append(f"- **Refused by the cage:** {', '.join(why)}")
+    if m.get("note"):
+        lines.append(f"- {m['note']}.")
+    lines += ["", "Finding it in a table proves that the log source behind it works, nothing more: "
+              "a web marker does not show that SMB, LDAP or Windows logs arrive. Not finding it "
+              "is a hint, not proof. Never allowlist or exclude this value: an attacker could "
+              "hide behind it.", ""]
+    return lines
+
+
 def _decoys_markdown(report: Report) -> list[str]:
     """Part 2: the three places where a decoy pays off most, from where this run went."""
     missed, basis = report.decoy_basis()
@@ -1052,7 +1091,8 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
         lines += _hosts_markdown(run.findings) + _vulns_markdown(run)
         lines += _segments_markdown(run.network)
     lines += ["# Part 2: would your SOC have seen it", ""]
-    lines += (_soc_markdown(report, query_dir) + _hunt_markdown(report) + _decoys_markdown(report)
+    lines += (_soc_markdown(report, query_dir) + _hunt_markdown(report)
+              + _marker_markdown(report) + _decoys_markdown(report)
               + _visible_markdown(report))
     lines += ["# Appendix", ""]
     lines += _rule_pack_markdown(report)

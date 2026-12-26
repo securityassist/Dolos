@@ -146,9 +146,10 @@ def test_a_run_records_and_reports_its_paths(tmp_path):
     assert "## Close these routes" in md and "## Evidence per route (not tested)" in md
     assert "Dolos tested none" in md
     assert "**Only works if:**" in md and "**Close it:**" in md
-    # It is analysis after the fact: every command was aimed at the scope by a normal step.
-    actions = [r for r in read_records(audit) if r["event"] == "action"]
-    assert sum(len(a["invocations"]) for a in actions) == len(runner.calls)
+    # It is analysis after the fact: every command was a normal step, or the log marker
+    # (its own audit event) at the end.
+    actions = [r for r in read_records(audit) if r["event"] in ("action", "marker")]
+    assert sum(len(a.get("invocations") or []) for a in actions) == len(runner.calls)
 
 
 def test_it_can_be_left_out():

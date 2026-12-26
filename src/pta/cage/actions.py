@@ -903,6 +903,64 @@ def build_ipv6_discovery(p: Ipv6Discovery) -> list[list[str]]:
              f"--script-args=newtargets=0,interface={p.interface}", "-oX", "-"]]
 
 
+# --- log_marker ---------------------------------------------------------------------
+#
+# Not reconnaissance: a harmless, unique string sent once at the end of a run, so a SOC can
+# search its SIEM for it and see which logs arrive. One GET for /<marker> on a web server, or
+# one A query for <marker>.<domain> to a DNS server that must not forward it (+norecurse).
+# The value is "dolos" plus the run's id; the cage refuses any other. No planner can choose
+# it: the cage only runs it through CageExecutor.send_marker, never from a proposal.
+
+MARKER_ACTION = "log_marker"
+MARKER_PATTERN = re.compile(r"^dolos[0-9a-f]{12}$")
+
+
+def run_marker(run_id: str) -> str:
+    """The marker of a run: one alphanumeric token, the same in every log that receives it."""
+    return f"dolos{run_id}"
+
+
+class LogMarker(_HostParams):
+    kind: Literal["web", "dns"]
+    marker: str
+    port: Port = 80
+    scheme: Literal["http", "https"] = "http"
+    domain: str | None = None
+
+    @field_validator("marker")
+    @classmethod
+    def _marker_shape(cls, v: str) -> str:
+        if not MARKER_PATTERN.fullmatch(v):
+            raise ValueError("marker must be 'dolos' and 12 hex characters")
+        return v
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_dns_name(cls, v: str | None) -> str | None:
+        if v is not None and not _DOMAIN.fullmatch(v):
+            raise ValueError("domain must be a lowercase DNS name such as corp.example")
+        return v
+
+    @model_validator(mode="after")
+    def _fields_fit_kind(self) -> LogMarker:
+        if self.kind == "dns" and self.domain is None:
+            raise ValueError("a DNS marker needs the domain it is asked under")
+        if self.kind == "web" and self.domain is not None:
+            raise ValueError("a web marker takes no domain")
+        return self
+
+
+def build_log_marker(p: LogMarker) -> list[list[str]]:
+    if p.kind == "web":
+        tls = ["-k"] if p.scheme == "https" else []
+        return [["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5",
+                 *tls, f"{p.scheme}://{p.target}:{p.port}/{p.marker}"]]
+    # +norecurse: the server answers from what it holds and does not forward the name outside
+    # the network; +tries=1 +time=3: one packet, no retries; +nocookie: nothing extra.
+    return [["dig", f"@{p.target}", "+norecurse", "+tries=1", "+time=3", "+nocookie",
+             "A", f"{p.marker}.{p.domain}"]]
+
+
 # --- registry -----------------------------------------------------------------------
 
 
@@ -917,6 +975,8 @@ class ActionSpec:
     pacing_s: float = 0.0
     # Sends nothing: the executor reads the sensor's own logs instead of running argv.
     reader: bool = False
+    # Not a planner action: the cage refuses it from a proposal (log_marker).
+    internal: bool = False
 
 
 REGISTRY: dict[str, ActionSpec] = {
@@ -1018,6 +1078,10 @@ REGISTRY: dict[str, ActionSpec] = {
         ActionSpec("ipv6_discovery", Ipv6Discovery, build_ipv6_discovery, ("T1018",),
                    "One ICMPv6 echo to all nodes on the link; lists the IPv6 addresses that "
                    "answer. Off unless the configuration turns it on; never scans them."),
+        ActionSpec(MARKER_ACTION, LogMarker, build_log_marker, (),
+                   "Not reconnaissance: one GET for /<marker> or one non-recursive A query for "
+                   "<marker>.<domain>, at the end of a run, so the SOC can see which logs "
+                   "arrive. Never offered to a planner.", internal=True),
     )
 }
 
@@ -1036,6 +1100,7 @@ def registry_fingerprint() -> str:
                 "builder": inspect.getsource(spec.build),
                 "pacing_s": spec.pacing_s,
                 "reader": spec.reader,
+                "internal": spec.internal,
             }
             for name, spec in sorted(REGISTRY.items())
         },
@@ -1053,6 +1118,7 @@ def tool_schemas() -> list[dict]:
             "parameters": spec.params.model_json_schema(),
         }
         for spec in REGISTRY.values()
+        if not spec.internal
     ]
 
 # Actions that leave nothing on the network for a sensor to see: passive_discovery sends

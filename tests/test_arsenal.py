@@ -49,6 +49,7 @@ SAMPLE_PARAMS: dict[str, dict] = {
     "rsync_module_list": {"target": "10.66.2.33"},
     "tftp_probe": {"target": "10.66.2.34"},
     "ipv6_discovery": {"interface": "eth0"},
+    "log_marker": {"kind": "web", "target": "10.66.2.10", "marker": "dolos0123456789ab"},
 }
 
 # Credential flags are per binary: `-p` is a port to nmap but a password to smbclient. For each

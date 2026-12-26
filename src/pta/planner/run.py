@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pta.cage.executor import CageExecutor
+from pta.planner import marker
 from pta.planner.subnet_recon import Proposal, SubnetReconPlanner
 
 
@@ -80,6 +81,7 @@ class RunSummary:
     duration_s: float = 0.0
     results: dict[str, Any] | None = None
     approval: Approval | None = None
+    marker: dict[str, Any] | None = None    # what the log marker did (planner/marker.py)
 
 
 def run_scenario(
@@ -98,6 +100,7 @@ def run_scenario(
     gate: Gate | None = None,
     meta: dict[str, Any] | None = None,
     attack_paths: bool = True,
+    log_marker: bool = True,
 ) -> RunSummary:
     summary = RunSummary(seed=seed)
     start = clock()
@@ -160,6 +163,16 @@ def run_scenario(
             if on_step:
                 on_step(step)
             sleep(pause)
+        # The log marker: after the last step, outside the run's time (it is not recon), and
+        # only when the run ended on its own.
+        _flush_events(executor, planner)
+        if marker.may_send(summary.stopped):
+            summary.marker = marker.send(executor, planner, enabled=log_marker,
+                                         stopped=summary.stopped)
+        else:
+            executor.audit.record("marker_result", marker=None, stopped=summary.stopped,
+                                  web=[], dns=[], reason="the run did not end on its own: "
+                                  "no marker after a stop, a closed window or no approval")
         if attack_paths:
             _rank_paths(executor, planner, summary)
     except (StopRequested, KeyboardInterrupt):

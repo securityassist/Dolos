@@ -22,7 +22,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from pta.cage.actions import ALLOWED_BINARIES, REGISTRY, registry_fingerprint
+from pta.cage.actions import (
+    ALLOWED_BINARIES,
+    MARKER_ACTION,
+    REGISTRY,
+    registry_fingerprint,
+    run_marker,
+)
 from pta.cage.audit import AuditLog
 from pta.cage.passive import read_names
 from pta.cage.policy import Policy
@@ -186,6 +192,10 @@ class CageExecutor:
         self._explain: dict[str, Any] = {}
         # Seconds the run has left (set by the scenario loop): no action outlives the run.
         self.time_left: Callable[[], float] | None = None
+        self._marker = False   # set only inside send_marker
+
+    # One marker request may take this long: curl gives up after 5 s, dig after 3 s.
+    MARKER_TIMEOUT_S = 10.0
 
     def _timeout(self) -> float:
         """How long one tool may run: the pace's limit, but never past the end of the scan
@@ -194,7 +204,9 @@ class CageExecutor:
         window = self.policy.seconds_left()
         if window is not None:
             limits.append(window)
-        if self.time_left is not None:
+        if self._marker:   # sent after the run's own time: only the window still binds
+            limits = [self.MARKER_TIMEOUT_S] + ([window] if window is not None else [])
+        elif self.time_left is not None:
             limits.append(self.time_left())
         return max(1.0, min(limits))
 
@@ -238,9 +250,30 @@ class CageExecutor:
     def end_run(self, **meta: Any) -> None:
         self.audit.record("run_end", **meta)
 
+    def _event(self, action: str) -> str:
+        """The audit event of an action. The marker has its own, so nothing that counts steps
+        (coverage, the pace analysis, the scorecard, the SIEM comparison) ever counts it."""
+        return "marker" if action == MARKER_ACTION else "action"
+
+    def send_marker(self, kind: str, target: str, *, port: int | None = None,
+                    scheme: str | None = None, domain: str | None = None) -> Outcome:
+        """The run's log marker, through every check execute() makes. The value is not a
+        parameter: the cage derives it from this run's id."""
+        params: dict[str, Any] = {"kind": kind, "target": target,
+                                  "marker": run_marker(self.audit.run_id)}
+        for key, value in (("port", port), ("scheme", scheme), ("domain", domain)):
+            if value is not None:
+                params[key] = value
+        self._marker = True
+        try:
+            return self.execute(MARKER_ACTION, params)
+        finally:
+            self._marker = False
+
     def _deny(self, action: str, params: Any, reason: str, note: str | None,
               thought: str | None = None) -> Outcome:
-        self.audit.record("action", action=action, params=params, allowed=False, reason=reason,
+        self.audit.record(self._event(action), action=action, params=params, allowed=False,
+                          reason=reason,
                           **({"planner_note": note} if note else {}),
                           **({"thought": thought} if thought else {}),
                           **({"explain": self._explain} if self._explain else {}))
@@ -288,11 +321,17 @@ class CageExecutor:
         if spec is None:
             return self._deny(str(action), raw_params, "unknown action", note, thought)
 
+        if spec.internal and not self._marker:
+            return self._deny(action, raw_params, "not a planner action", note, thought)
+
         try:
             model = spec.params.model_validate(raw_params)
         except ValidationError as exc:
             errors = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
             return self._deny(action, raw_params, f"invalid parameters: {errors}", note, thought)
+
+        if action == MARKER_ACTION and model.marker != run_marker(self.audit.run_id):
+            return self._deny(action, raw_params, "not this run's marker", note, thought)
 
         blocked = self.policy.blocked()
         if blocked:
@@ -375,7 +414,7 @@ class CageExecutor:
             raise
         finally:
             self.audit.record(
-                "action",
+                self._event(action),
                 action=action,
                 params=model.model_dump(),
                 allowed=True,

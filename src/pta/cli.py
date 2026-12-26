@@ -242,6 +242,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
     from pta.detections import load_rules
     from pta.detections.siem import (
+        LOGS,
         SiemError,
         add_advice,
         compare,
@@ -279,6 +280,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
     for t in result.techniques:
         print(f"  {t.technique:<11} {t.verdict.upper():<9} {', '.join(t.alerts) or '-'}"
               f"  (executed by {', '.join(t.actions)})")
+        if t.logs:
+            print(f"              logs: {LOGS[t.logs]}")
         if t.todo:
             print(f"              to do: {t.todo}")
     if result.unmatched:
@@ -319,13 +322,16 @@ def _write_siem_queries(audit_path: str) -> None:
     """After a run: leave the query for each built-in SIEM next to the audit log."""
     from pathlib import Path
 
-    from pta.detections.siem import SIEMS, SiemError, correlation_query, load_run
+    from pta.detections.siem import SIEMS, SiemError, correlation_query, load_run, marker_query
 
     try:
         run = load_run(audit_path)
         for siem, name in SIEMS.items():
             Path(audit_path).with_name(name).write_text(correlation_query(run, siem=siem),
                                                         encoding="utf-8")
+        marker = marker_query(run)
+        if marker:
+            Path(audit_path).with_name("marker_search.kql").write_text(marker, encoding="utf-8")
     except (SiemError, OSError) as exc:
         print(f"no SIEM queries written: {exc}", file=sys.stderr)
         return
@@ -463,6 +469,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         max_duration_s=cfg.max_duration_s, approval_wait_s=cfg.approval_wait_s,
         max_steps=args.max_steps, on_step=show,
         on_results=on_results, gate=gate, meta=meta, attack_paths=cfg.attack_paths,
+        log_marker=cfg.log_marker,
     )
     print(f"done: {len(summary.steps)} steps in {summary.duration_s:.0f}s ({summary.stopped}); "
           f"hosts found: {', '.join(sorted(planner.hosts)) or 'none'}", flush=True)
@@ -488,7 +495,9 @@ def cmd_run(args: argparse.Namespace) -> int:
               flush=True)
         time.sleep(args.report_delay)
         since = (started - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-        _load(args.log_dir or f"out/{report}", report, KUSTO_URL, since=since)
+        # The report's telemetry ends where the log marker began: it is not part of the run.
+        until = (summary.marker or {}).get("started")
+        _load(args.log_dir or f"out/{report}", report, KUSTO_URL, since=since, until=until)
         _write_report(KUSTO_URL, args.detections, cfg.audit_path, "out")
         if run_dir:
             run_dir.update_state(status="finished", report="out/report.md")
@@ -503,11 +512,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _load(log_dir: str, sources: str, url: str, since: str | None = None) -> None:
+def _load(log_dir: str, sources: str, url: str, since: str | None = None,
+          until: str | None = None) -> None:
     from pta.telemetry import SOURCE_SETS, normalize
     from pta.telemetry.kusto import Kusto, load
 
-    result = normalize(log_dir, SOURCE_SETS[sources], since=since)
+    result = normalize(log_dir, SOURCE_SETS[sources], since=since, until=until)
     kusto = Kusto(url)
     kusto.wait_ready()
     for table, n in load(kusto, result.tables, replace=True).items():
