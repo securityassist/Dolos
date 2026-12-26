@@ -198,7 +198,8 @@ def test_a_printer_gets_nothing_after_the_scan_that_found_it(tmp_path):
                  sleep=clock.sleep, clock=clock)
     on_printer = [c for c in runner.calls if c[-1] == "10.66.2.12"
                   or any("10.66.2.12/" in a or "//10.66.2.12" in a for a in c)]
-    assert len(on_printer) == 1 and "--top-ports" in on_printer[0]   # only the port scan
+    # only the port scan, and its check of the fragile ports
+    assert len(on_printer) == 2 and "--top-ports" in on_printer[0]
     records = read_records(tmp_path / "audit.jsonl")
     fragile = [r for r in records if r["event"] == "fragile_host"]
     assert fragile == [{**fragile[0], "ip": "10.66.2.12", "ports": [9100],

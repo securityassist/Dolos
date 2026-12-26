@@ -550,12 +550,18 @@ class SubnetReconPlanner:
 
     def _after_port_scan(self, p: Proposal, outcome: Outcome) -> bool:
         asked = scan_targets(p.params)
-        out = outcome.results[0].stdout if outcome.results else ""
-        by_ip = {scan.ip: scan for scan in parse_nmap_xml(out)}
+        # The scan, then the cage's check of the fragile ports: what either found counts.
+        by_ip: dict[str, HostScan] = {}
+        for result in outcome.results:
+            for scan in parse_nmap_xml(result.stdout):
+                if scan.ip in by_ip:
+                    by_ip[scan.ip].open_ports.update(scan.open_ports)
+                else:
+                    by_ip[scan.ip] = scan
         # A scan stopped at its time limit (or that failed) covered only the hosts it
         # finished: the others are not "no open ports", they are not scanned yet.
-        complete = bool(outcome.results) and outcome.results[0].returncode == 0 \
-            and nmap_finished(out)
+        complete = bool(outcome.results) and all(
+            r.returncode == 0 and nmap_finished(r.stdout) for r in outcome.results)
         found = False
         for ip in asked:     # only the hosts the step asked for, whatever the output says
             if not complete and ip not in by_ip:

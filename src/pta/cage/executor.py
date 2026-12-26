@@ -26,6 +26,7 @@ from pta.cage.actions import (
     ALLOWED_BINARIES,
     MARKER_ACTION,
     REGISTRY,
+    ActionSpec,
     registry_fingerprint,
     run_marker,
 )
@@ -384,6 +385,8 @@ class CageExecutor:
                 capped["top_ports"] = [top, most]
 
         argvs = spec.build(model)
+        if action == "port_scan":
+            argvs += self._fragile_check(spec, model)
         for argv in argvs:
             if spec.reader:
                 break   # reads the sensor's logs; no process is started
@@ -435,6 +438,15 @@ class CageExecutor:
             )
         self._guard_fragile(outcome)
         return outcome
+
+    def _fragile_check(self, spec: ActionSpec, model: Any) -> list[list[str]]:
+        """A TCP port scan also looks at the fragile ports it would not cover: Modbus (502),
+        S7 (102) and EtherNet/IP (44818) are not in nmap's top ports. Without this, a PLC that
+        answers on nothing else gets follow-ups. Same targets, timing and delay as the scan."""
+        missing = sorted(set(self.policy.fragile_ports) - set(getattr(model, "ports", None) or []))
+        if not missing:
+            return []
+        return spec.build(model.model_copy(update={"ports": missing, "top_ports": None}))
 
     def _match_vulns(self, target: str, outcome: Outcome) -> None:
         """vuln_scan: each service the scan saw against the local list. Sends nothing."""

@@ -34,6 +34,10 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- The fragile-device guard now recognizes a PLC that answers only on Modbus (502), S7 (102) or
+  EtherNet/IP (44818). These ports are not in nmap's top ports, so such a device got follow-
+  ups. Every TCP port scan now also checks the fragile ports it would not cover, with the same
+  targets, timing and delay.
 - A port scan stopped at its time limit no longer counts as "no open ports". nmap writes each
   host when it is done, so the hosts it finished are kept, and the fragile-device guard reads
   them too. The other targets stay not port-scanned, and the report lists them as such instead

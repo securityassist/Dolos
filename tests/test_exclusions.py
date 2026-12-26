@@ -127,4 +127,4 @@ def test_hosts_skipped_at_approval_are_refused_by_the_cage(cage):
     ex.exclude_hosts(["10.66.2.11"])
     out = ex.execute("port_scan", {"target": "10.66.2.11", "top_ports": 10})
     assert not out.allowed and "excluded" in out.reason
-    assert len(runner.calls) == 1
+    assert len(runner.calls) == 2   # the scan and its fragile-port check

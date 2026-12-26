@@ -66,3 +66,21 @@ def test_the_report_does_not_call_an_unscanned_host_quiet():
     text = "\n".join(_hosts_markdown(planner.findings()))
     assert "**Not port-scanned**" in text and "10.66.2.12, 10.66.2.13" in text
     assert "No open ports found on: 10.66.2.12" not in text
+
+
+def test_a_plc_outside_the_top_ports_is_recognized(tmp_path):
+    from pta.cage import AuditLog, CageExecutor, Scope
+
+    def runner(argv, timeout_s):
+        # The top-100 scan finds nothing; the cage's fragile-port check finds Modbus.
+        plc = "-p" in argv and "502" in argv[argv.index("-p") + 1].split(",")
+        out = HEAD + (host("10.66.2.20", 502) if plc else host("10.66.2.20")) + "</nmaprun>"
+        return ProcResult(argv, 0, out, "", 0.1)
+
+    ex = CageExecutor(Scope(["10.66.2.0/24"]), AuditLog(tmp_path / "a.jsonl"), runner=runner,
+                      sleep=lambda s: None)
+    ex.start_run(mode="test")
+    out = ex.execute("port_scan", {"target": "10.66.2.20"})
+    assert out.fragile_hosts == ["10.66.2.20"]
+    follow = ex.execute("service_detect", {"target": "10.66.2.20", "ports": [502]})
+    assert not follow.allowed and "excluded" in follow.reason

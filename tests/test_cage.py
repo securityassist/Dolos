@@ -8,6 +8,9 @@ from pta.cage import REGISTRY, AuditLog, CageExecutor, Scope, verify_chain
 from pta.cage.audit import read_records
 from pta.cage.executor import ProcResult
 
+# The fragile ports: the cage checks the ones a port scan would not cover.
+FRAGILE = "102,502,515,631,1911,2404,4840,9100,20000,44818,47808"
+
 
 class RecordingRunner:
     def __init__(self):
@@ -42,8 +45,17 @@ def test_port_scan_argv(env):
     out = ex.execute("port_scan", {"target": "10.66.2.10", "ports": [80, 22, 22]})
     assert out.allowed
     assert runner.calls == [
-        ["nmap", "-sT", "-Pn", "-T3", "-p", "22,80", "-oX", "-", "10.66.2.10"]
+        ["nmap", "-sT", "-Pn", "-T3", "-p", "22,80", "-oX", "-", "10.66.2.10"],
+        # the fragile ports the scan did not cover: a PLC on 502 only is still recognized
+        ["nmap", "-sT", "-Pn", "-T3", "-p", FRAGILE, "-oX", "-", "10.66.2.10"],
     ]
+
+
+def test_a_port_list_with_every_fragile_port_needs_no_extra_check(env):
+    ex, runner, _ = env
+    ports = [102,502,515,631,1911,2404,4840,9100,20000,44818,47808]
+    assert ex.execute("port_scan", {"target": "10.66.2.10", "ports": ports}).allowed
+    assert len(runner.calls) == 1
 
 
 def test_one_port_scan_for_several_hosts(env):
@@ -51,6 +63,8 @@ def test_one_port_scan_for_several_hosts(env):
     out = ex.execute("port_scan", {"targets": ["10.66.2.10", "10.66.2.11", "10.66.2.10"]})
     assert out.allowed
     assert runner.calls == [["nmap", "-sT", "-Pn", "-T3", "--top-ports", "100", "-oX", "-",
+                             "10.66.2.10", "10.66.2.11"],
+                            ["nmap", "-sT", "-Pn", "-T3", "-p", FRAGILE, "-oX", "-",
                              "10.66.2.10", "10.66.2.11"]]
     assert last_record(path)["targets"] == ["10.66.2.10", "10.66.2.11"]
 
