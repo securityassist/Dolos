@@ -405,3 +405,13 @@ def test_compare_leaves_another_runs_report_alone(tmp_path):
         '2026-12-18T10:00:30Z,2026-12-18T10:02:00Z,Port scan,Medium,X,X,,"[""T1046""]",,,,a1'])
     assert main(["compare", str(export), "--audit", str(audit), "--out", str(tmp_path)]) == 0
     assert (tmp_path / "report.md").read_text() == "untouched\n"
+
+
+def test_a_sibling_technique_is_no_detection():
+    from pta.detections.siem import _related
+    assert _related("T1595.002", "T1595.002")
+    assert _related("T1595.002", "T1595")       # the alert carries only the parent
+    assert _related("T1595", "T1595.002")
+    assert not _related("T1595.002", "T1595.003")   # wordlist scanning is not vuln scanning
+    assert not _related("T1087.002", "T1087.001")
+    assert not _related("T1046", "T1018")

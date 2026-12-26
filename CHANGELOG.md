@@ -34,6 +34,10 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- compare no longer counts an alert for a sibling technique as a detection. An alert for
+  T1595.003 (wordlist scanning) counted for a T1595.002 step (vulnerability scanning) when the
+  times overlapped, which could hide a blind spot. Only the same technique or its parent or
+  child counts now.
 - Internal addresses no longer leak through DNS. No nmap command used -n, so nmap looked up
   the name of every host it found through this host's resolver, which may be a public one; the
   lookups also added DNS noise to the measurement. The cage now adds -n to every nmap command.

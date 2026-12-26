@@ -462,9 +462,13 @@ def load_alerts(path: str | Path | list[str | Path], rules: list[Rule] | None = 
 
 
 def _related(step_technique: str, alert_technique: str) -> bool:
-    """An alert for T1595 counts for a step of T1595.002, and the other way round: Sentinel
-    alerts often carry only the parent technique."""
-    return step_technique.split(".")[0] == alert_technique.split(".")[0]
+    """The same technique, or one is the parent of the other: an alert for T1595 counts for a
+    step of T1595.002 (Sentinel alerts often carry only the parent), and the other way round.
+    Two siblings do not: an alert for T1595.003 (wordlist scanning) says nothing about a
+    T1595.002 step (vulnerability scanning), and counting it would hide a blind spot."""
+    step_parent, alert_parent = step_technique.split(".")[0], alert_technique.split(".")[0]
+    return step_technique == alert_technique or step_parent == alert_technique \
+        or alert_parent == step_technique
 
 
 @dataclass

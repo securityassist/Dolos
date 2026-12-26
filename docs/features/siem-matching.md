@@ -39,7 +39,11 @@ pta compare offenses.csv --map start=StartTime name=Offense techniques=Tags
 ```
 
 An alert belongs to a step when it names that step's ATT&CK technique (or its parent: many
-alerts carry only `T1087` for a `T1087.002` step) and its time window covers the step. Imported
+alerts carry only `T1087` for a `T1087.002` step) and its time window covers the step. A
+sibling does not count: an alert for `T1595.003` is no detection of a `T1595.002` step. The
+query already keeps only alerts that name the Dolos host. Exports rarely say which target an
+alert was about, so the target is not compared: two steps of the same technique at the same
+time can share one alert. Imported
 Dolos rules are recognized by name, so their techniques are known even when the alert omits
 them, and so are Defender for Identity's reconnaissance alerts (such as "Account enumeration
 reconnaissance" or "Network-mapping reconnaissance (DNS)"): they count as detections for the
