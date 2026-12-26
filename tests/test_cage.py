@@ -45,9 +45,9 @@ def test_port_scan_argv(env):
     out = ex.execute("port_scan", {"target": "10.66.2.10", "ports": [80, 22, 22]})
     assert out.allowed
     assert runner.calls == [
-        ["nmap", "-sT", "-Pn", "-T3", "-p", "22,80", "-oX", "-", "10.66.2.10"],
+        ["nmap", "-n", "-sT", "-Pn", "-T3", "-p", "22,80", "-oX", "-", "10.66.2.10"],
         # the fragile ports the scan did not cover: a PLC on 502 only is still recognized
-        ["nmap", "-sT", "-Pn", "-T3", "-p", FRAGILE, "-oX", "-", "10.66.2.10"],
+        ["nmap", "-n", "-sT", "-Pn", "-T3", "-p", FRAGILE, "-oX", "-", "10.66.2.10"],
     ]
 
 
@@ -62,9 +62,9 @@ def test_one_port_scan_for_several_hosts(env):
     ex, runner, path = env
     out = ex.execute("port_scan", {"targets": ["10.66.2.10", "10.66.2.11", "10.66.2.10"]})
     assert out.allowed
-    assert runner.calls == [["nmap", "-sT", "-Pn", "-T3", "--top-ports", "100", "-oX", "-",
+    assert runner.calls == [["nmap", "-n", "-sT", "-Pn", "-T3", "--top-ports", "100", "-oX", "-",
                              "10.66.2.10", "10.66.2.11"],
-                            ["nmap", "-sT", "-Pn", "-T3", "-p", FRAGILE, "-oX", "-",
+                            ["nmap", "-n", "-sT", "-Pn", "-T3", "-p", FRAGILE, "-oX", "-",
                              "10.66.2.10", "10.66.2.11"]]
     assert last_record(path)["targets"] == ["10.66.2.10", "10.66.2.11"]
 
@@ -79,7 +79,7 @@ def test_a_skipped_host_in_a_list_refuses_the_whole_scan(env):
 def test_ping_sweep_on_subnet_of_scope(env):
     ex, runner, _ = env
     assert ex.execute("ping_sweep", {"network": "10.66.2.0/25", "timing": 4}).allowed
-    assert runner.calls[0] == ["nmap", "-sn", "--send-ip", "-T4", "-oX", "-", "10.66.2.0/25"]
+    assert runner.calls[0] == ["nmap", "-n", "-sn", "--send-ip", "-T4", "-oX", "-", "10.66.2.0/25"]
 
 
 def test_http_probe_one_call_per_path_bodies_discarded(env):
@@ -273,4 +273,5 @@ def test_ipv6_discovery_only_when_on_and_only_on_its_interface(tmp_path):
     ex.start_run(mode="test")
     assert not ex.execute("ipv6_discovery", {"interface": "eth1"}).allowed
     assert ex.execute("ipv6_discovery", {"interface": "ens33"}).allowed
-    assert runner.calls[-1][:5] == ["nmap", "-6", "-sn", "-e", "ens33"]
+    assert runner.calls[-1][:6] == ["nmap", "-n", "-6", "-sn", "-e", "ens33"]
+

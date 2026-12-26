@@ -60,7 +60,7 @@ def test_sweep_passes_exclusions_to_nmap(cage):
     out = ex.execute("ping_sweep", {"network": "10.66.2.0/24",
                                     "exclude": ["10.66.2.1", "10.66.2.64/28"]})
     assert out.allowed
-    assert runner.calls == [["nmap", "-sn", "--send-ip", "-T3", "--exclude",
+    assert runner.calls == [["nmap", "-n", "-sn", "--send-ip", "-T3", "--exclude",
                              "10.66.2.1,10.66.2.64/28", "-oX", "-", "10.66.2.0/24"]]
 
 

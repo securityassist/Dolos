@@ -34,6 +34,10 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- Internal addresses no longer leak through DNS. No nmap command used -n, so nmap looked up
+  the name of every host it found through this host's resolver, which may be a public one; the
+  lookups also added DNS noise to the measurement. The cage now adds -n to every nmap command.
+  Only reverse_dns_sweep resolves, and only at the DNS server it names.
 - The fragile-device guard now recognizes a PLC that answers only on Modbus (502), S7 (102) or
   EtherNet/IP (44818). These ports are not in nmap's top ports, so such a device got follow-
   ups. Every TCP port scan now also checks the fragile ports it would not cover, with the same

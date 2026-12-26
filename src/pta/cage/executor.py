@@ -57,6 +57,16 @@ class Outcome:
 
 
 Runner = Callable[[list[str], float], ProcResult]
+
+
+def _no_dns(argv: list[str]) -> list[str]:
+    """nmap resolves the name of every host it finds through this host's resolver. That can
+    be a public resolver: internal addresses would leave the network, and the lookups add DNS
+    noise to the measurement. -n turns it off. Only -R (reverse_dns_sweep) asks, and only the
+    DNS server it names (--dns-servers)."""
+    if argv[:1] == ["nmap"] and "-R" not in argv and "-n" not in argv:
+        return ["nmap", "-n", *argv[1:]]
+    return argv
 PASSIVE_LOOKBACK_S = 3600   # passive_discovery: how long before the run the sensor counts
 
 
@@ -387,6 +397,7 @@ class CageExecutor:
         argvs = spec.build(model)
         if action == "port_scan":
             argvs += self._fragile_check(spec, model)
+        argvs = [_no_dns(argv) for argv in argvs]
         for argv in argvs:
             if spec.reader:
                 break   # reads the sensor's logs; no process is started

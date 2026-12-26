@@ -214,3 +214,17 @@ def test_kerbrute_is_always_userenum_with_a_bundled_list():
 def test_kerbrute_refuses_an_unknown_userlist(userlist):
     with pytest.raises(ValidationError):
         KerbruteUserenum(target="10.66.2.13", domain="dolos.lab", userlist=userlist)
+
+
+@pytest.mark.parametrize("action", sorted(REGISTRY))
+def test_nmap_never_asks_this_hosts_resolver(action):
+    # nmap resolves the hosts it finds through this host's resolver, which may be public:
+    # the cage adds -n. Only reverse_dns_sweep resolves, and only at the server it names.
+    from pta.cage.executor import _no_dns
+    for argv in map(_no_dns, _argvs(action)):
+        if argv[:1] != ["nmap"]:
+            continue
+        if action == "reverse_dns_sweep":
+            assert "-R" in argv and "--dns-servers" in argv and "-n" not in argv
+        else:
+            assert argv[1] == "-n", (action, argv)

@@ -17,6 +17,9 @@ Dolos runs entirely on your own machine. By default, nothing about your network 
   refuses any model endpoint that is not this host, a private address or a container name. No
   prompt, scan result or log line is ever sent to an AI provider.
 - **No cloud analytics.** Telemetry is normalized and queried in a local Kusto emulator.
+- **No lookups through your resolver.** Every nmap command runs with `-n`, so nmap never asks
+  this host's resolver (which may be a public one) for the names of internal addresses. Only
+  `reverse_dns_sweep` resolves names, and only at the DNS server in scope that it names.
 - **Isolated lab.** The practice lab runs on a Docker `internal` network with no route to your
   LAN or the internet.
 - **You decide what leaves.** Today nothing about your network leaves the host. The only
