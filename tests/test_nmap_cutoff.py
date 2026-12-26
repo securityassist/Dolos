@@ -1,0 +1,68 @@
+"""A port scan stopped at its time limit: what nmap finished counts, the rest is not scanned."""
+
+import ipaddress
+import random
+
+from pta.cage.executor import Outcome, ProcResult
+from pta.cage.nmapxml import finished, salvage
+from pta.cage.policy import Policy
+from pta.detections.evaluate import _hosts_markdown
+from pta.planner.observe import parse_nmap_xml
+from pta.planner.subnet_recon import HostState, Proposal, SubnetReconPlanner
+
+NET = ipaddress.ip_network("10.66.2.0/24")
+HEAD = '<?xml version="1.0"?>\n<nmaprun scanner="nmap" args="nmap">\n'
+
+
+def host(ip: str, *ports: int) -> str:
+    rows = "".join(f'<port protocol="tcp" portid="{p}"><state state="open"/>'
+                   f'<service name="x"/></port>' for p in ports)
+    return (f'<host><status state="up" reason="user-set"/><address addr="{ip}" '
+            f'addrtype="ipv4"/><ports>{rows}</ports></host>\n')
+
+
+# .10 and .11 finished; nmap was killed while it was on .12 and .13.
+CUT = HEAD + host("10.66.2.10", 80) + host("10.66.2.11", 502) + "<host><status state="
+FULL = HEAD + host("10.66.2.10", 80) + host("10.66.2.11") + "</nmaprun>\n"
+
+
+def scan(out: str, returncode: int) -> tuple[SubnetReconPlanner, Outcome]:
+    planner = SubnetReconPlanner([NET], random.Random(1))
+    targets = ["10.66.2.10", "10.66.2.11", "10.66.2.12", "10.66.2.13"]
+    p = Proposal("port_scan", {"targets": targets}, "scan", "ports", stage="scan")
+    outcome = Outcome("port_scan", True, results=[
+        ProcResult(["nmap"], returncode, out, "timeout after 300s" if returncode else "", 1.0)])
+    planner.observe(p, outcome)
+    return planner, outcome
+
+
+def test_salvage_keeps_the_finished_hosts():
+    assert not finished(CUT) and finished(FULL)
+    assert [h.ip for h in parse_nmap_xml(CUT)] == ["10.66.2.10", "10.66.2.11"]
+    assert salvage(FULL) == FULL
+    assert salvage(HEAD + "<host><status") == ""
+    assert parse_nmap_xml("") == []
+
+
+def test_a_cut_off_scan_marks_only_the_finished_hosts_as_scanned():
+    planner, _ = scan(CUT, -1)
+    assert planner.port_scanned == {"10.66.2.10", "10.66.2.11"}
+    assert 80 in planner.hosts["10.66.2.10"].services
+
+
+def test_a_finished_scan_marks_every_target_as_scanned():
+    planner, _ = scan(FULL, 0)
+    assert planner.port_scanned == {"10.66.2.10", "10.66.2.11", "10.66.2.12", "10.66.2.13"}
+
+
+def test_the_fragile_guard_reads_a_cut_off_scan():
+    assert Policy().fragile_in(CUT) == {"10.66.2.11": [502]}
+
+
+def test_the_report_does_not_call_an_unscanned_host_quiet():
+    planner, _ = scan(CUT, -1)
+    for ip in ("10.66.2.12", "10.66.2.13"):    # live from the sweep, never port-scanned
+        planner.hosts.setdefault(ip, HostState(ip))
+    text = "\n".join(_hosts_markdown(planner.findings()))
+    assert "**Not port-scanned**" in text and "10.66.2.12, 10.66.2.13" in text
+    assert "No open ports found on: 10.66.2.12" not in text

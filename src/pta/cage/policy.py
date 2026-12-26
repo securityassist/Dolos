@@ -29,6 +29,8 @@ from zoneinfo import ZoneInfo
 
 import defusedxml.ElementTree as ET  # noqa: N817 - the stdlib's own alias
 
+from pta.cage.nmapxml import salvage
+
 # Open ports that mark a host as fragile. Probing these devices further (service detection,
 # NSE scripts, UDP) is what knocks them over; a TCP connect scan that found the port is not.
 FRAGILE_PORTS: dict[int, str] = {
@@ -159,7 +161,9 @@ class Policy:
         return self.window.seconds_left(self.clock()) if self.window else None
 
     def fragile_in(self, nmap_xml: str) -> dict[str, list[int]]:
-        """Hosts in an nmap XML report with a fragile port open: {ip: [ports]}."""
+        """Hosts in an nmap XML report with a fragile port open: {ip: [ports]}. A report cut
+        off at a time limit still counts for the hosts nmap finished."""
+        nmap_xml = salvage(nmap_xml)
         if "<nmaprun" not in nmap_xml:
             return {}
         try:

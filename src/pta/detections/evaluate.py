@@ -785,9 +785,15 @@ def _hosts_markdown(findings: list[dict[str, Any]]) -> list[str]:
                 notes.append(f"{v['outcome']} on {v.get('port')}: {v['cves'][0].get('id')}")
         lines.append(f"| {f.get('ip')} | {_cell(f.get('vendor'), 40) or '-'} | "
                      f"{_cell('; '.join(ports), 400)} | {_cell('; '.join(notes), 200) or '-'} |")
-    quiet = [str(f.get("ip")) for f in findings if f not in shown]
+    rest = [f for f in findings if f not in shown]
+    quiet = [str(f.get("ip")) for f in rest if not f.get("not_port_scanned")]
+    unscanned = [str(f.get("ip")) for f in rest if f.get("not_port_scanned")]
     if quiet:
         lines += ["", f"No open ports found on: {', '.join(quiet)}."]
+    if unscanned:
+        lines += ["", f"**Not port-scanned** (never reached, or the scan stopped at its time "
+                      f"limit before it finished them): {', '.join(unscanned)}. Nothing is known "
+                      "about their ports."]
     return lines + [""]
 
 

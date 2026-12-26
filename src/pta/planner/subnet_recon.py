@@ -37,6 +37,7 @@ from typing import Any, Literal, get_args
 
 from pta.cage.actions import HTTP_PATHS
 from pta.cage.executor import Outcome
+from pta.cage.nmapxml import finished as nmap_finished
 from pta.planner.netmap import network_map
 from pta.planner.observe import (
     HostScan,
@@ -415,6 +416,8 @@ class SubnetReconPlanner:
         out = []
         for ip, h in sorted(self.hosts.items(), key=lambda kv: ipaddress.ip_address(kv[0])):
             entry: dict[str, Any] = {"ip": ip, "ports": sorted(h.services)}
+            if ip not in self.port_scanned:
+                entry["not_port_scanned"] = True   # never scanned, or its scan was cut off
             # What runs on each port, for the report's host table: nmap's name, product and
             # version, a guessed name marked with "?".
             named = {str(port): _service_text(svc) for port, svc in sorted(h.services.items())}
@@ -547,10 +550,16 @@ class SubnetReconPlanner:
 
     def _after_port_scan(self, p: Proposal, outcome: Outcome) -> bool:
         asked = scan_targets(p.params)
-        by_ip = {scan.ip: scan
-                 for scan in parse_nmap_xml(outcome.results[0].stdout if outcome.results else "")}
+        out = outcome.results[0].stdout if outcome.results else ""
+        by_ip = {scan.ip: scan for scan in parse_nmap_xml(out)}
+        # A scan stopped at its time limit (or that failed) covered only the hosts it
+        # finished: the others are not "no open ports", they are not scanned yet.
+        complete = bool(outcome.results) and outcome.results[0].returncode == 0 \
+            and nmap_finished(out)
         found = False
         for ip in asked:     # only the hosts the step asked for, whatever the output says
+            if not complete and ip not in by_ip:
+                continue
             self.port_scanned.add(ip)
             if ip in by_ip:
                 found = self._ports_found(ip, by_ip[ip]) or found

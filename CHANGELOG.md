@@ -34,6 +34,10 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- A port scan stopped at its time limit no longer counts as "no open ports". nmap writes each
+  host when it is done, so the hosts it finished are kept, and the fragile-device guard reads
+  them too. The other targets stay not port-scanned, and the report lists them as such instead
+  of under "No open ports found on".
 - Makers with non-ASCII names ("BSH Hausgeräte", full-width punctuation) are no longer mangled:
   nmap writes them byte by byte.
 - The decoy section no longer says "three places" when the run gave fewer.

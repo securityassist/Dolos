@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 
 from defusedxml import DefusedXmlException, ElementTree
 
+from pta.cage.nmapxml import salvage
+
 
 @dataclass
 class Service:
@@ -56,7 +58,9 @@ class HostScan:
 
 
 def parse_nmap_xml(text: str) -> list[HostScan]:
-    """Hosts from `nmap -oX -` output. Empty or truncated output gives an empty list."""
+    """Hosts from `nmap -oX -` output. Output cut off at a time limit gives the hosts nmap
+    finished; empty or broken output gives an empty list."""
+    text = salvage(text)
     if not text.strip():
         return []
     try:
