@@ -10,19 +10,16 @@ same parts:
   action per host; *Hosts and services*: every live host, its maker and what runs on each
   open port, with notes such as a fragile device that was left alone; *[Known exploited
   vulnerabilities](known-exploited.md)*; and the *network segments*.
-- **Part 2: would your SOC have seen it.** *Your SIEM*: the result of
-  [`dolos compare`](siem-matching.md), per technique seen or missed and what to
-  do. Until you have run it, this part gives the three steps. *Find each step in your SIEM*:
-  per step the UTC time, how long it took, the technique, the exact command, the target and
-  what Dolos's sensor logged, to look it up in your own logs. *Where to place a decoy*: the
-  [three places](decoys.md) where a decoy pays off most. *Visible on the
-  network*: what Dolos's own sensor recorded of each technique. That is a witness, not a
-  verdict: if your SIEM missed something that was visible here, the data existed, and the
-  gap is in what your SOC collects or in its rules.
-- **Appendix:** A. the [Dolos rule pack](detections.md#where-the-rule-pack-falls-short) run on Dolos's own
-  sensor (which of the shipped rules caught what, what would make them catch the rest, and
-  [at what pace they go blind](detections.md#at-what-pace-the-rules-go-blind)); B. when each step showed up in
-  the logs; C. the evidence per route; and who drove the run, with the agent's trace.
+- **Part 2: would your SOC have seen it.** *What your SOC should have seen*: one row per
+  technique the run executed, in plain words, with whether it was on the network, whether your
+  SIEM saw it (from [`dolos compare`](siem-matching.md)) and what to do. What was missed is on
+  top. Until you have run `compare`, the report says that your SOC's detection has not been
+  checked yet and gives the three steps. *Find each step in your SIEM*: per step the UTC time,
+  how long it took, the technique, the exact command, the target and what Dolos's sensor
+  logged, to look it up in your own logs. *Where to place a decoy*: the
+  [three places](decoys.md) where a decoy pays off most.
+- **Appendix:** when each step showed up in the logs, the evidence per route, and who drove the
+  run, with the agent's trace.
 
 ```text
 planner: local LLM agent (qwen3.5:4b): it chose every step
@@ -30,26 +27,29 @@ found: 18 live hosts, 7 with open ports
 to close: 2 route(s)
 your SOC: not checked yet; run out/sentinel_query.kql (or the .spl / .esql) in your SIEM,
 export it, then `dolos compare export.csv`
-
-Dolos rule pack on Dolos's own sensor (appendix A; not a verdict on your SOC):
-  FIRES   tcp_port_scan                  18 rows  Dolos - TCP port scan against a single host
-  ...
 ```
 
-When a run ends, Dolos loads its own sensor's telemetry from that run into Kusto and
-writes `out/report.md`. In your own network Dolos only has its own sensor: the servers' logs
-(sshd, web server, Samba) are in your SIEM, not in Dolos. Rules that need those logs report
-**no telemetry** instead of a blind spot; check them in your SIEM. To get the network-side
-picture from more than this one host, point the sensor at a SPAN or mirror port
-(`ZEEK_INTERFACE` in `config/sensor.env`). Either way the sensor only records traffic to or
-from the Dolos host (`ZEEK_FILTER`, written by `dolos init`): it sees Dolos's own scans and
-never logs other users' connections. `./dolos up` and `./dolos start` warn when the sensor
-cannot record: when it cannot write its logs, or when the host's address no longer matches
-the filter (after a change of network, run `./dolos init` again). A report without any
-telemetry says so at the top, instead of a silent "no telemetry" on every rule. Import the rules in
-[`detections/`](../../detections) into your own Sentinel to see what fires there, and
-[match the run with your SIEM](siem-matching.md) to see what your SOC
-saw of it.
+**What the sensor proves, and what it does not.** Dolos's own sensor (Zeek) runs on the Dolos
+host and records Dolos's own traffic. When a run ends, Dolos reads those logs directly and looks
+per step for rows from its own address to that step's targets while the step ran. That makes it a
+witness:
+
+- **It proves** that a step really was on the network. If your SIEM shows nothing for it, the gap
+  is in what your SOC collects or in its rules, not in Dolos.
+- **It does not prove** that your SOC could see it. The sensor sits on the Dolos host; your
+  sensors may be elsewhere. It is no network monitoring either: it never logs other users'
+  connections.
+
+The report does not run the detection rules Dolos ships: whether those would fire says nothing
+about your SOC. When `compare` finds a technique your SIEM missed, it names the shipped rule you
+can import. Checking the rules themselves is [for whoever builds them](detections.md#checking-the-rules-yourself).
+
+To get the network-side picture from more than this one host, point the sensor at a SPAN or
+mirror port (`ZEEK_INTERFACE` in `config/sensor.env`). The filter stays the Dolos host's own
+traffic (`ZEEK_FILTER`, written by `dolos init`). `./dolos up` and `./dolos start` warn when the
+sensor cannot record: when it cannot write its logs, or when the host's address no longer matches
+the filter (after a change of network, run `./dolos init` again). A report without any telemetry
+says so.
 
 ## Network segments
 

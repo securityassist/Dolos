@@ -374,22 +374,23 @@ def test_the_splunk_and_elastic_queries_ask_for_the_chain(tmp_path):
 
 
 def test_compare_fills_in_part_2_of_the_same_runs_report(tmp_path, capsys):
-    from pta.detections.evaluate import Report, RunTrace
+    from pta.detections.evaluate import Report, RunTrace, TechniqueCoverage
     from pta.detections.evaluate import to_markdown as report_markdown
 
     audit = _audit(tmp_path)
-    report = Report(window=None, rules=[], coverage=[],
+    cov = [TechniqueCoverage("T1046", ["port_scan"], [], [], tested=False, visible=True)]
+    report = Report(window=("a", "b"), rules=[], coverage=cov,
                     run=RunTrace("r42", {"kind": "scripted"}, [], [], paths=[]))
     (tmp_path / "report.json").write_text(report.to_json())
     (tmp_path / "report.md").write_text(report_markdown(report))
-    assert "Not checked yet" in (tmp_path / "report.md").read_text()
+    assert "has not been checked yet" in (tmp_path / "report.md").read_text()
     export = _export(tmp_path, [
         '2026-12-18T10:00:30Z,2026-12-18T10:02:00Z,Port scan,Medium,X,X,,"[""T1046""]",,,,a1'])
     assert main(["compare", str(export), "--audit", str(audit), "--out", str(tmp_path)]) == 0
     assert "part 2 now shows what your SIEM saw" in capsys.readouterr().out
     md = (tmp_path / "report.md").read_text()
-    assert "Not checked yet" not in md and "Your SIEM saw **1 of" in md
-    assert "| T1046 | port_scan | seen: Port scan |" in md
+    assert "has not been checked yet" not in md and "Your SIEM saw **1 of" in md
+    assert "(T1046) | seen | seen: Port scan | Nothing: your SIEM saw it. |" in md
     assert json.loads((tmp_path / "report.json").read_text())["soc"]["run"]["run_id"] == "r42"
 
 

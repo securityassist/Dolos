@@ -1,6 +1,11 @@
-"""Run every detection rule against the loaded telemetry and report what fired.
+"""The report of a run, and the check of Dolos's own detection rules.
 
-Two views:
+A run's report (`field_report`) needs only the audit log and the sensor's logs: what was found,
+and per technique whether the step was on the network. Whether the SOC saw it comes from the
+user's own SIEM (`dolos compare`), never from Dolos's rules.
+
+`evaluate` is for whoever builds or changes the rules (the lab, the tests, `pta evaluate`): it
+runs every rule in a Kusto engine against the loaded telemetry. Two views:
   * per rule: did it fire, and on how many result rows; and did its data source deliver
     anything at all;
   * per ATT&CK technique the run actually executed (taken from the cage's audit log): did at
@@ -69,6 +74,7 @@ class TechniqueCoverage:
     seen_by: list[str] = field(default_factory=list)   # log sources that recorded its steps
     gap: str | None = None      # not visible / no rule / rule did not fire
     todo: str | None = None     # what closes the gap
+    tested: bool = True         # False: no rule ran on this telemetry (a run's own report)
 
     @property
     def detected(self) -> bool:
@@ -82,7 +88,7 @@ class TechniqueCoverage:
             return "no telemetry"
         if self.no_trace:
             return "no network trace"
-        return "blind spot"
+        return "blind spot" if self.tested else "not tested"
 
 
 @dataclass
@@ -144,13 +150,10 @@ class Report:
     def blind_spots(self) -> list[str]:
         return [c.technique for c in self.coverage if c.verdict == "blind spot"]
 
-    def decoy_basis(self) -> tuple[set[str], str]:
-        """What the SOC missed, for ranking decoys, and where that verdict comes from."""
-        if self.soc:
-            return set(self.soc.get("missed") or []), "your SIEM"
-        return ({c.technique for c in self.coverage
-                 if c.verdict not in ("detected", "no network trace")},
-                "the Dolos rule pack; run `./dolos compare` to rank by what your SIEM missed")
+    @property
+    def missed(self) -> set[str]:
+        """What the user's own SIEM missed, for ranking decoys; empty before `dolos compare`."""
+        return set((self.soc or {}).get("missed") or [])
 
     @property
     def no_telemetry(self) -> list[str]:
@@ -172,8 +175,8 @@ class Report:
             "soc": self.soc,
             "graph": (attack_graph(self.run.paths, self.run.findings)
                       if self.run and self.run.paths is not None else None),
-            "decoys": decoys.place(self.run, self.decoy_basis()[0]),
-            "view": runview.build(self, self.decoy_basis()[0]),
+            "decoys": decoys.place(self.run, self.missed),
+            "view": runview.build(self, self.missed),
         }
         return json.dumps(data, indent=2, default=str)
 
@@ -387,17 +390,23 @@ def _canary(technique: str, claiming: list[Rule]) -> str:
     return f"; or place a canary: {advice}"
 
 
+def add_visibility(cov: list[TechniqueCoverage], steps: list[StepVisibility]) -> None:
+    """Per technique: did the sensor record any of its steps, and in which log."""
+    for c in cov:
+        mine = [s for s in steps if c.technique in s.techniques]
+        if mine:
+            c.visible = any(s.visible for s in mine)
+            c.seen_by = sorted({src for s in mine for src in s.seen_by})
+
+
 def add_gaps(cov: list[TechniqueCoverage], rules: list[Rule],
              steps: list[StepVisibility]) -> None:
     """The negative list: per technique no rule caught, why not and what closes it.
 
     Not visible: no log source recorded any of its steps, so collect one. Visible but no
     rule names it: write one. Visible and a rule names it but stayed silent: tune it."""
+    add_visibility(cov, steps)
     for c in cov:
-        mine = [s for s in steps if c.technique in s.techniques]
-        if mine:
-            c.visible = any(s.visible for s in mine)
-            c.seen_by = sorted({src for s in mine for src in s.seen_by})
         if c.verdict in ("detected", "no network trace"):
             continue
         claiming = [r for r in rules if r.covers(c.technique)]
@@ -434,6 +443,21 @@ def evaluate(kusto: Kusto, rules: list[Rule], audit_path: str | Path) -> Report:
     add_gaps(cov, rules, steps)
     return Report(window=window, rules=results, coverage=cov, run=trace, steps=steps,
                   paces=blind_pace(rules, steps) if steps else [])
+
+
+def field_report(tables: dict[str, list[dict[str, Any]]], audit_path: str | Path) -> Report:
+    """The report of the last run, from its audit log and the sensor's rows. Runs no rules."""
+    stamps = [row["TimeGenerated"] for rows in tables.values() for row in rows]
+    trace = run_trace(audit_path, None)
+    actions = executed_actions(audit_path, None, trace.run_id) if trace else []
+    cov = coverage([], [], actions)
+    for c in cov:
+        c.tested = False
+    # No rows at all is a sensor that did not record, not a run nobody could see.
+    steps = step_visibility(tables, audit_path, trace.run_id) if trace and stamps else []
+    add_visibility(cov, steps)
+    return Report(window=(min(stamps), max(stamps)) if stamps else None, rules=[], coverage=cov,
+                  run=trace, steps=steps)
 
 
 def _cell(text: Any, limit: int = 220) -> str:
@@ -673,9 +697,9 @@ def _run_markdown(run: RunTrace) -> list[str]:
 
 NO_TELEMETRY = (
     "No telemetry at all reached this report: Dolos's own sensor recorded nothing during the "
-    "run. Every rule below therefore says \"no telemetry\", which says nothing about the "
-    "rules. Check the sensor with `docker compose logs zeek` in deploy/ (or `./dolos up`, "
-    "which checks it), then run again.")
+    "run, so it cannot say what was visible on the network. That says nothing about your SOC. "
+    "Check the sensor with `docker compose logs zeek` in deploy/ (or `./dolos up`, which checks "
+    "it), then run again.")
 
 
 QUERY_FILES = ("sentinel_query.kql", "splunk_query.spl", "elastic_query.esql")
@@ -866,38 +890,58 @@ def _no_match_markdown(run: RunTrace) -> list[str]:
     rows = _vuln_rows(run.findings, "no match")
     if not rows:
         return []
-    return ["## D. Checked, no known exploited vulnerability", "",
+    return ["## Checked, no known exploited vulnerability", "",
             "| Host:port | Software (nmap) |", "|---|---|",
             *[f"| {v['ip']}:{v.get('port')} | {_cell(v.get('banner'), 80) or '-'} |"
               for v in rows], ""]
 
 
+NETWORK_TEXT = {"seen": "seen", "not seen": "**not seen**", "silent": "nothing to detect",
+                "not measured": "not measured"}
+SIEM_TEXT = {"seen": "seen", "missed": "**missed**", "unchecked": "not checked yet",
+             "silent": "nothing to detect"}
+
+
 def _soc_markdown(report: Report, query_dir: str = "out") -> list[str]:
-    """Part 2: what the user's own SIEM saw, from `pta compare`; else how to find out."""
-    lines = ["## Your SIEM", ""]
+    """Part 2: per technique, was it on the network, did the user's SIEM see it, what to do."""
+    lines = ["## What your SOC should have seen", ""]
     soc = report.soc
     if not soc:
         files = ", ".join(f"`{query_dir}/{q}`" for q in QUERY_FILES)
-        return lines + [
-            "Not checked yet. This is the question that matters: did your SOC see what the "
-            "agent did? Three steps, nothing leaves this host:", "",
+        lines += [
+            "**Your SOC's detection has not been checked yet.** That is the question that "
+            "matters: did your SOC see what the agent did? Three steps, nothing leaves this "
+            "host:", "",
             f"1. Run the query for your SIEM in your SIEM: {files}. It finds every alert "
             "(and log row) in the run's time window that names the Dolos host.",
             "2. Export the result as CSV or JSON.",
-            "3. Run `./dolos compare export.csv`. This section then shows, per technique, "
+            "3. Run `./dolos compare export.csv`. The table below then shows, per technique, "
             "whether your SIEM saw it and what to do if not.", ""]
-    seen, total = _soc_counts(soc)
-    alerts = len(soc.get("alerts") or [])
-    lines += [f"Your SIEM saw **{seen} of {total}** techniques this run executed "
-              f"({alerts} alerts on the Dolos host). *Missed*: the run did it and no alert on "
-              "the Dolos host covers it around that time.", "",
-              "| Technique | Executed by | Your SIEM | What to do |", "|---|---|---|---|"]
-    for t in soc.get("techniques") or []:
-        verdict = t.get("verdict")
-        shown = {"detected": "seen: " + _cell(", ".join(t.get("alerts") or []), 160),
-                 "missed": "**missed**"}.get(verdict, verdict)
-        lines.append(f"| {t.get('technique')} | {', '.join(t.get('actions') or [])} | "
-                     f"{shown} | {_cell(t.get('todo'), 300) or '-'} |")
+    else:
+        seen, total = _soc_counts(soc)
+        lines += [f"Your SIEM saw **{seen} of {total}** techniques this run executed "
+                  f"({len(soc.get('alerts') or [])} alerts on the Dolos host). *Missed*: the run "
+                  "did it and no alert on the Dolos host covers it around that time.", ""]
+    if report.window is None:
+        lines += [f"**{NO_TELEMETRY}**", ""]
+    rows = runview.soc_rows(report)
+    if rows:
+        lines += ["*On the network* is what Dolos's own sensor (Zeek, on this host) recorded: a "
+                  "witness, not a verdict. If your SIEM missed a technique that was seen there, "
+                  "the data existed, and the gap is in what your SOC collects or in its rules.",
+                  "", "| What Dolos did | On the network | Your SIEM | What to do |",
+                  "|---|---|---|---|"]
+    for row in rows:
+        network = NETWORK_TEXT[row["network"]]
+        if row["seen_by"]:
+            network += f": {', '.join(row['seen_by'])}"
+        siem = SIEM_TEXT[row["siem"]]
+        if row["alerts"]:
+            siem += f": {', '.join(row['alerts'])}"
+        lines.append(f"| {_cell(row['did'], 120)} ({row['id']}) | {_cell(network, 120)} | "
+                     f"{_cell(siem, 160)} | {_cell(row['todo'], 300)} |")
+    if not soc:
+        return lines + [""]
     if soc.get("unmatched_alerts"):
         lines += ["", f"{len(soc['unmatched_alerts'])} alert(s) on the Dolos host fit no step: "
                   "see `compare.md`."]
@@ -1055,8 +1099,7 @@ def _breach_markdown(report: Report) -> list[str]:
 
 def _decoys_markdown(report: Report) -> list[str]:
     """Part 2: the three places where a decoy pays off most, from where this run went."""
-    missed, basis = report.decoy_basis()
-    top = decoys.place(report.run, missed)
+    top = decoys.place(report.run, report.missed)
     if not top:
         return []
     places = ("the place" if len(top) == 1
@@ -1064,9 +1107,12 @@ def _decoys_markdown(report: Report) -> list[str]:
               else f"the {len(top)} places")
     lines = ["## Where to place a decoy", "",
              "A decoy is something new that no legitimate user touches, so any touch is an "
-             f"alert you can trust. These are {places} where this run's intruder came first "
-             "and where a decoy most closes a gap in detection. The gaps are from "
-             f"{basis}. Advice only: Dolos placed nothing.", "",
+             f"alert you can trust. These are {places} "
+             + ("where this run's intruder came and a decoy most closes a gap in your SIEM's "
+                "detection." if report.soc else
+                "where this run's intruder came early and a decoy catches most. Run `./dolos "
+                "compare` to rank them by what your SIEM missed.")
+             + " Advice only: Dolos placed nothing.", "",
              "| # | Where | Decoy | Why here | Alerts on |", "|---|---|---|---|---|"]
     for d in top:
         why = f"step {d['step']}"
@@ -1082,33 +1128,12 @@ def _decoys_markdown(report: Report) -> list[str]:
     return lines + [""]
 
 
-def _visible_markdown(report: Report) -> list[str]:
-    """Dolos's sensor as a witness: which techniques left a trace on the network."""
-    if not report.coverage:
-        return []
-    lines = ["## Visible on the network", "",
-             "What Dolos's own sensor (Zeek, on this host) recorded of each technique. It is a "
-             "witness, not a verdict: if your SIEM missed a technique that was visible here, "
-             "the data existed on the network, and the gap is in what your SOC collects or in "
-             "its rules.", ""]
-    if report.window is None:
-        return lines + [f"**{NO_TELEMETRY}**", ""]
-    lines += ["| Technique | Executed by | Recorded by Dolos's sensor |", "|---|---|---|"]
-    for c in report.coverage:
-        if c.no_trace:
-            seen = "sends nothing on the network"
-        elif c.seen_by:
-            seen = "yes: " + ", ".join(c.seen_by)
-        else:
-            seen = "no" if c.visible is False else "not measured"
-        lines.append(f"| {c.technique} | {', '.join(c.actions)} | {_cell(seen, 120)} |")
-    return lines + [""]
-
-
 def _rule_pack_markdown(report: Report) -> list[str]:
     """Appendix A: the shipped rules on Dolos's own sensor."""
-    lines = ["## A. The Dolos rule pack on Dolos's sensor", "", RULE_PACK_INTRO, ""]
-    if report.window is None and report.rules:
+    if not report.rules:      # a run's own report runs none
+        return []
+    lines = ["## The Dolos rule pack on Dolos's sensor", "", RULE_PACK_INTRO, ""]
+    if report.window is None:
         lines += [f"**{NO_TELEMETRY}**", ""]
     if report.coverage:
         caught = sum(1 for c in report.coverage if c.verdict == "detected")
@@ -1119,7 +1144,8 @@ def _rule_pack_markdown(report: Report) -> list[str]:
         for c in report.coverage:
             verdict = {"detected": "caught", "blind spot": "**not caught**",
                        "no telemetry": "no telemetry",
-                       "no network trace": "no network trace"}[c.verdict]
+                       "no network trace": "no network trace",
+                       "not tested": "not tested"}[c.verdict]
             seen = ", ".join(c.seen_by) or {False: "nothing", None: "-"}.get(c.visible, "-")
             lines.append(f"| {c.technique} | {', '.join(c.actions)} | {_cell(seen, 80)} | "
                          f"{', '.join(c.rules_fired) or '-'} | {verdict} |")
@@ -1179,17 +1205,13 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
         lines += _segments_markdown(run.network) + _breach_markdown(report)
     lines += ["# Part 2: would your SOC have seen it", ""]
     lines += (_soc_markdown(report, query_dir) + _hunt_markdown(report)
-              + _marker_markdown(report) + _decoys_markdown(report)
-              + _visible_markdown(report))
+              + _marker_markdown(report) + _decoys_markdown(report))
     lines += ["# Appendix", ""]
-    lines += _rule_pack_markdown(report)
-    timeline = _logged_markdown(report.steps)
-    if timeline:
-        lines += ["## B. " + timeline[0].removeprefix("## "), *timeline[1:]]
+    appendix = [_rule_pack_markdown(report), _logged_markdown(report.steps)]
     if run:
-        evidence = _paths_markdown(run.paths)
-        if evidence:
-            lines += ["## C. " + evidence[0].removeprefix("## "), *evidence[1:]]
+        appendix += [_paths_markdown(run.paths), _no_match_markdown(run)]
+    for letter, block in zip("ABCD", [b for b in appendix if b], strict=False):
+        lines += [f"## {letter}. " + block[0].removeprefix("## "), *block[1:]]
+    if run:
         lines += _drive_markdown(run)
-        lines += _no_match_markdown(run)
     return "\n".join(lines) + "\n"

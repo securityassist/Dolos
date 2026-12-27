@@ -48,13 +48,17 @@
     timeout: ["warn", "◷", "timed out"],
     "not logged": ["crit", "!", "not logged"],
   };
-  const VERDICT = {
-    detected: ["good", "✓", "caught by the Dolos rule pack"],
-    "blind spot": ["crit", "!", "blind spot: visible, no rule fired"],
-    "no network trace": ["neutral", "○", "leaves no network trace"],
-    "no telemetry": ["warn", "▲", "no telemetry for its rules"],
-    "not run": ["neutral", "–", "not run this time"],
-    "not checked": ["neutral", "?", "not checked"],
+  const NETWORK = {
+    seen: ["good", "✓", "seen"],
+    "not seen": ["warn", "!", "not seen"],
+    silent: ["neutral", "○", "nothing to detect"],
+    "not measured": ["neutral", "?", "not measured"],
+  };
+  const SIEM = {
+    seen: ["good", "✓", "seen"],
+    missed: ["crit", "✕", "missed"],
+    unchecked: ["warn", "?", "not checked yet"],
+    silent: ["neutral", "○", "nothing to detect"],
   };
   const LEVEL = {
     critical: ["crit", "!", "fix now"],
@@ -81,9 +85,11 @@
     5900: "VNC", 5985: "WinRM", 8008: "Cast", 8009: "Cast", 8080: "HTTP", 8443: "HTTPS",
     9100: "Print", 49152: "UPnP",
   };
-  const PORT_CLASS = (p) => ([22, 23, 3389, 5900, 5985, 5986].includes(p) ? "admin"
+  // 49152 next to the Windows RPC mapper (135) is RPC, not UPnP.
+  const isRpc = (p, all) => p === 49152 && all.includes(135);
+  const PORT_CLASS = (p, all) => ([22, 23, 3389, 5900, 5985, 5986].includes(p) ? "admin"
     : [111, 139, 445, 2049].includes(p) ? "share"
-      : [1900, 5000, 49152].includes(p) ? "upnp" : p === 554 ? "video" : "other");
+      : [1900, 5000, 49152].includes(p) && !isRpc(p, all) ? "upnp" : p === 554 ? "video" : "other");
 
   const add = (node, ...kids) => node.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
   const badge = ([level, icon, label]) => h("span", { cls: `rv-badge rv-st-${level}` }, `${icon} ${label}`);
@@ -165,23 +171,21 @@
     // ---- tiles ----------------------------------------------------------------------
     const exposed = hosts.filter((x) => x.ports.length).length;
     const ran = V.techniques.filter((t) => t.steps.length);
-    const traced = ran.filter((t) => t.verdict !== "no network trace");
-    const caught = traced.filter((t) => t.verdict === "detected").length;
-    const blind = ran.filter((t) => t.verdict === "blind spot");
+    const rows = V.soc_rows || [];
+    const count = (state) => rows.filter((r) => r.siem === state).length;
+    const onNet = rows.filter((r) => r.network === "seen").length;
     const kev = hosts.reduce((a, x) => a + x.vulns.length, 0);
     const refused = steps.filter((s) => s.status === "refused").length;
     const timeouts = steps.filter((s) => s.status === "timeout").length;
     const paths = run.paths || null;
-    const siemT = soc ? (soc.techniques || []).filter((t) => t.verdict !== "no network trace") : [];
-    const siemSeen = siemT.filter((t) => t.verdict === "detected").length;
+    const checkable = rows.length - count("silent");
     const segs = V.segments.length || 1;
     const tiles = [
       ["Live hosts", hosts.length, `${exposed} with open ports, in ${plural(segs, "segment")}`, null],
-      ["Routes to close", paths ? paths.length : "–", paths ? (paths.length ? "see part 1" : "none follows from this run") : "not worked out", paths && paths.length ? "serious" : null],
+      ["Routes to close", paths ? paths.length : "–", paths ? (paths.length ? "see Fix" : "none follows from this run") : "not worked out", paths && paths.length ? "serious" : null],
       ["Known exploited", kev, kev ? "update these first: see the fix list" : "no version matched the KEV list", kev ? "crit" : null],
-      ["Your SIEM", soc ? `${siemSeen} / ${siemT.length}` : "–", soc ? "techniques with a trace it saw" : "not checked yet: run the query", soc ? (siemSeen < siemT.length ? "crit" : "good") : "warn"],
-      ["Blind spots", blind.length, blind.map((t) => t.id).join(", ") || "none in the Dolos rule pack", blind.length ? "crit" : null],
-      ["Techniques run", ran.length, `${caught} of ${traced.length} with a network trace caught by Dolos's rules`, null],
+      ["Your SOC", soc ? `${count("seen")} / ${checkable}` : "–", soc ? "techniques your SIEM saw" : "not checked yet: run the query", soc ? (count("missed") ? "crit" : "good") : "warn"],
+      ["Techniques run", ran.length, `${onNet} seen on the network by Dolos's sensor`, null],
       ["Decoy places", V.decoys.length, "where this intruder came", null],
       ["Run time", mins(T.run_s), `tools ${mins(T.tools_s + T.timeout_s)}, quiet ${mins(T.idle_s)}`, null],
       ["Steps", steps.length, `${timeouts} timed out, ${refused} refused`, timeouts + refused ? "warn" : null],
@@ -194,28 +198,27 @@
     // ---- next steps ------------------------------------------------------------------
     const missed = soc ? (soc.techniques || []).filter((t) => t.verdict === "missed") : [];
     const socTodo = [
-      soc ? null : ["Check what your SIEM saw: run the query from ", h("a", { href: "#rv-hunt-sec" }, "SOC hunt"),
+      soc ? null : ["Check what your SIEM saw: run the query from ", h("a", { href: "#rv-soc-sec" }, "SOC"),
         ", export the result, then ", h("span", { cls: "mono" }, "./dolos compare export.csv"), "."],
-      missed.length ? [`Your SIEM missed ${missed.map((t) => t.technique).join(", ")}. Each row in `,
-        h("a", { href: "#rv-hunt-sec" }, "SOC hunt"), " gives the time and command to look for."] : null,
-      blind.length ? [`Blind spot: ${blind.map((t) => `${t.id} ${t.name}`).join("; ")}. It was on the network (${blind[0].seen_by.join(", ") || "logged"}), but no Dolos rule fired: write or tune a rule.`] : null,
-      V.false_alarms.length ? [`Check rule ${V.false_alarms.map((r) => r.rule).join(", ")}: it fired on a technique this run did not execute (${V.false_alarms.map((r) => r.techniques.join("/")).join(", ")}).`] : null,
+      missed.length ? [`Your SIEM missed ${missed.map((t) => t.technique).join(", ")}. Open its row under `,
+        h("a", { href: "#rv-soc-sec" }, "SOC"), " for what to do, and the time and command to look for."] : null,
       steps.length ? [`Look for the rhythm: short bursts of scanning from `, h("span", { cls: "mono" }, source),
         ` with about ${mins(T.idle_s / Math.max(1, steps.length))} of silence between them. That is what an AI-driven intruder looks like.`] : null,
     ];
     byId("rv-todo-soc").replaceChildren(...socTodo.filter(Boolean).map((row) => h("li", {}, ...row)));
     byId("rv-todo-it").replaceChildren(
       ...V.fixes.slice(0, 3).map((f) => h("li", {}, badge(LEVEL[f.level] || LEVEL.note), " ", f.title)),
-      h("li", {}, "See the full ", h("a", { href: "#rv-fix-sec" }, "fix list"), " and the ",
+      h("li", {}, "See the full ", h("a", { href: "#rv-fixlist-sec" }, "fix list"), " and the ",
         h("a", { href: "#rv-decoys-sec" }, "decoy places"), "."));
 
     drawMap(V, run, hosts, byIp, steps, hostHits);
     drawRoute(steps, tacticOf, stepHits);
     drawTime(V, T, steps, tacticOf);
     drawGantt(V, steps, start, end, TECH, tacticOf, stepHits);
-    drawMatrix(V, soc);
+    drawSoc(rep, rows, count, checkable, soc, steps);
+    drawNav(count("missed"), rows.length - count("silent"), soc, paths ? paths.length : 0);
     drawHunt(rep, V, steps, TECH, source, tacticOf, stepHits);
-    drawDecoys(V, TECH, soc);
+    drawDecoys(V, TECH);
     byId("rv-fix").replaceChildren(...(V.fixes.length ? V.fixes.map((f) => h("li", {},
       badge(LEVEL[f.level] || LEVEL.note), " ", h("b", {}, f.title), h("div", { cls: "rv-why" }, f.why)))
       : [h("li", { cls: "muted" }, "Nothing from this run's results.")]));
@@ -289,7 +292,7 @@
         svg.append(sv("text", { x, y: TOP + 6, class: "rv-t-group" }, `${group} (${list.length})`));
         let cy = TOP + 16;
         for (const hst of list.filter((v) => v.ports.length)) {
-          const chips = hst.ports.map((p) => ({ p, cls: PORT_CLASS(p), name: PORT_NAME[p] || "" }));
+          const chips = hst.ports.map((p) => ({ p, cls: PORT_CLASS(p, hst.ports), name: isRpc(p, hst.ports) ? "RPC" : PORT_NAME[p] || "" }));
           const extra = onHost(hst);
           const hgt = 56 + Math.ceil(chips.length / 2) * 20 + extra.length * 22;
           const g = sv("g", { class: "rv-card" });
@@ -468,47 +471,122 @@
     listeners.push((sel) => rows.forEach(([s, g]) => g.classList.toggle("rv-dim", !!sel && !stepHits(s, sel))));
   }
 
-  // ---- MITRE ATT&CK ------------------------------------------------------------------
-  function drawMatrix(V, soc) {
-    byId("rv-matrix").replaceChildren(...Object.entries(V.tactics).map(([ta, name]) => {
-      const col = h("div", { cls: "rv-tac" }, h("h5", {}, h("i", { cls: `rv-key rv-key-${ta}` }), `${name} `, h("span", { cls: "muted mono" }, ta)));
-      for (const t of V.techniques.filter((x) => x.tactic === ta).sort((a, b) => b.steps.length - a.steps.length)) {
-        const on = t.steps.length > 0;
-        const card = h("div", { cls: `rv-tech rv-ta-${ta}${on ? "" : " rv-off"}` },
-          h("div", { cls: "rv-tech-id mono" }, t.id), h("div", { cls: "rv-tech-nm" }, t.name));
-        if (on) {
-          const siem = !soc ? ["neutral", "?", "your SIEM: not checked"]
-            : t.siem === "detected" ? ["good", "✓", `your SIEM: seen${t.siem_alerts.length ? ` (${cut(t.siem_alerts.join(", "), 40)})` : ""}`]
-              : t.siem === "missed" ? ["crit", "!", "your SIEM: missed"] : ["neutral", "–", `your SIEM: ${t.siem || "no verdict"}`];
-          add(card, h("div", { cls: "rv-badges" }, badge(VERDICT[t.verdict] || VERDICT["not checked"]), badge(siem)),
-            h("div", { cls: "rv-ln" }, `Steps ${t.steps.map((n) => `#${n}`).join(" ")} · ${t.actions.join(", ")}`),
-            t.seen_by.length ? h("div", { cls: "rv-ln" }, `Recorded by ${t.seen_by.join(", ")}`) : null,
-            t.rules.length ? h("div", { cls: "rv-ln" }, `Rules fired: ${t.rules.join(", ")}`) : null,
-            t.todo ? h("div", { cls: "rv-ln" }, `To do: ${t.todo}`) : null);
-        } else {
-          add(card, h("div", { cls: "rv-ln" }, `Not run this time · Dolos: ${t.tools}`));
-        }
-        col.append(card);
-      }
-      return col;
+  // ---- what your SOC should have seen ----------------------------------------------------
+  function drawSoc(rep, rows, count, checkable, soc, steps) {
+    const box = byId("rv-soc-result");
+    const parts = [["seen", "seen by your SOC"], ["missed", "missed"], ["unchecked", "not checked yet"],
+      ["silent", "nothing to detect"]].filter(([state]) => count(state));
+    const bar = h("div", { cls: "rv-meter", title: parts.map(([st, label]) => `${count(st)} ${label}`).join(", ") },
+      ...parts.map(([state]) => {
+        const seg = h("span", { cls: `rv-m-${state}` });
+        seg.style.flexGrow = String(count(state));
+        return seg;
+      }));
+    const legend = h("div", { cls: "rv-legend" }, ...parts.map(([state, label]) => h("span", {},
+      h("i", { cls: `rv-key rv-m-${state}` }), h("b", {}, String(count(state))), ` ${label}`)));
+    const dir = rep.query_dir || "out";
+    const missed = count("missed");
+    const head = soc
+      ? [h("div", { cls: "rv-result-n" }, String(count("seen")), h("small", {}, ` / ${checkable}`)),
+        h("div", {}, h("b", {}, missed ? `Your SOC missed ${plural(missed, "technique")}`
+          : count("unchecked") ? "Your SOC missed nothing that was checked" : "Your SOC saw everything this run did"),
+        h("p", { cls: "muted" }, missed ? "The missed ones are on top, each with what to do."
+          : `${plural((soc.alerts || []).length, "alert")} on the Dolos host.`))]
+      : [h("div", { cls: "rv-result-n" }, "?"),
+        h("div", {}, h("b", {}, "Your SOC's detection has not been checked yet"),
+          h("ol", { cls: "rv-steps" },
+            h("li", {}, "Run the query of this run in your SIEM. ", rep.kql ? copyButton(rep.kql, "Copy Sentinel query") : null,
+              h("div", { cls: "muted" }, "Splunk and Elastic: ", h("span", { cls: "mono" }, `${dir}/splunk_query.spl`), ", ",
+                h("span", { cls: "mono" }, `${dir}/elastic_query.esql`))),
+            h("li", {}, "Export the result as CSV or JSON."),
+            h("li", {}, "Run ", h("span", { cls: "mono" }, "./dolos compare export.csv"), ". This list then shows what was missed.")))];
+    box.className = `rv-result rv-result-${soc ? (missed ? "crit" : "good") : "warn"}`;
+    box.replaceChildren(h("div", { cls: "rv-result-head" }, ...head), rows.length ? bar : "", rows.length ? legend : "");
+
+    const warn = byId("rv-soc-warn");
+    warn.hidden = !!rep.window;
+    warn.textContent = "Dolos's own sensor recorded nothing during this run, so this list cannot say what was "
+      + "visible on the network. Run ./dolos up, which checks the sensor.";
+
+    const node = (label, [level, icon, text], detail) => h("span", { cls: `rv-node rv-node-${level}` },
+      h("span", { cls: "rv-node-i" }, icon), h("span", {}, h("small", {}, label), h("b", {}, text),
+        detail ? h("small", { cls: "rv-node-d", title: detail }, cut(detail, 44)) : null));
+    byId("rv-soc").replaceChildren(...rows.map((r) => {
+      const [level, icon] = SIEM[r.siem] || SIEM.unchecked;
+      const one = r.targets.length === 1;
+      const where = r.targets.length ? ` · ${one ? r.targets[0] : `${r.targets.length} targets`}` : "";
+      const mine = steps.filter((s) => r.steps.includes(s.n));
+      return h("details", { cls: `rv-sr rv-sr-${r.siem}` },
+        h("summary", {},
+          h("span", { cls: `rv-sr-i rv-st-${level}` }, icon),
+          h("span", { cls: "rv-sr-what" }, h("b", {}, r.did),
+            h("small", {}, h("span", { cls: "rv-tag mono", title: r.name }, r.id), ` ${plural(r.steps.length, "step")}${where}`)),
+          h("span", { cls: "rv-flow" },
+            node("On the network", NETWORK[r.network] || NETWORK["not measured"], r.seen_by.join(", ")),
+            h("span", { cls: "rv-flow-a" }, "→"),
+            node("Your SOC", SIEM[r.siem] || SIEM.unchecked, r.alerts.join(", "))),
+          h("span", { cls: "rv-sr-todo" }, r.todo)),
+        h("div", { cls: "rv-sr-body" }, ...mine.map((s) => h("div", { cls: "rv-sr-step" },
+          h("span", { cls: "mono" }, `#${s.n}`),
+          h("span", { cls: "mono rv-nowrap" }, s.start ? `${hhmmss(date(s.start))} UTC` : "–"),
+          h("span", {}, h("div", { cls: "rv-cmd" }, s.argv.join("\n") || s.action),
+            h("div", { cls: "muted small" }, `${s.targets.join(", ") || "no target"} · ${s.seen_by.length
+              ? `${s.seen_by.join(", ")}: ${plural(s.rows, "log row")}` : (STATUS[s.status] || STATUS["not logged"])[2]}`)),
+          s.argv.length ? copyButton(s.argv.join("\n")) : null))));
     }));
-    byId("rv-falsealarms").replaceChildren(...(V.false_alarms.length ? [h("p", { cls: "rv-note" },
-      h("b", {}, "A rule fired without its technique: "),
-      `${V.false_alarms.map((r) => `${r.rule} (${r.techniques.join(", ")}, ${plural(r.rows, "row")})`).join("; ")}. `
-      + "This run did not execute that technique; the rule matched other traffic from the Dolos host. "
-      + "In your SOC this would be a false positive: worth a look.")] : []));
   }
 
+  // ---- the bar with the sections -----------------------------------------------------------
+  function drawNav(missed, open, soc, routes) {
+    const put = (id, n, level, title) => {
+      const el = byId(id);
+      el.hidden = !n;
+      el.textContent = String(n);
+      el.title = title;
+      el.className = `rv-count rv-count-${level}`;
+    };
+    if (soc) put("rv-nav-soc", missed, "crit", `${plural(missed, "technique")} your SOC missed`);
+    else put("rv-nav-soc", open, "warn", `${plural(open, "technique")} not checked yet`);
+    put("rv-nav-fix", routes, "serious", `${plural(routes, "route")} to close`);
+    markSection();
+  }
+
+  // Light up the section the reader is in: the last one whose heading passed under the bar.
+  function markSection() {
+    const nav = byId("rv-nav");
+    if (!nav || nav.hidden) return;
+    const line = nav.getBoundingClientRect().bottom + 60;
+    const links = [...nav.querySelectorAll("a")];
+    let current = links[0];
+    for (const a of links) {
+      const target = byId(a.getAttribute("href").slice(1));
+      if (target && target.getBoundingClientRect().top <= line) current = a;
+    }
+    // At the end of the page the last section may be too short to reach the bar.
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) current = links[links.length - 1];
+    for (const a of links) {
+      if (a === current) a.setAttribute("aria-current", "true");
+      else a.removeAttribute("aria-current");
+    }
+  }
+  let ticking = false;
+  addEventListener("scroll", () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { ticking = false; markSection(); });
+  }, { passive: true });
+  addEventListener("resize", markSection);
+
   // ---- SOC hunt ------------------------------------------------------------------------
-  function copyButton(text) {
-    const b = h("button", { cls: "rv-copy", type: "button" }, "copy");
+  function copyButton(text, label = "copy") {
+    const b = h("button", { cls: "rv-copy", type: "button" }, label);
     b.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(text).then(() => {
         b.textContent = "copied";
-        setTimeout(() => { b.textContent = "copy"; }, 1500);
+        setTimeout(() => { b.textContent = label; }, 1500);
       }, () => {});
     });
     return b;
@@ -566,13 +644,12 @@
   }
 
   // ---- decoys --------------------------------------------------------------------------
-  function drawDecoys(V, TECH, soc) {
-    const by = soc ? "your SIEM missed" : "the Dolos rule pack missed";
+  function drawDecoys(V, TECH) {
     byId("rv-decoys").replaceChildren(...(V.decoys.length ? V.decoys.map((d) => h("div", { cls: "rv-decoy" },
       h("div", { cls: "rv-decoy-n" }, `DECOY #${d.rank}`), h("h5", {}, d.what),
       h("dl", {},
         h("dt", {}, "Where"), h("dd", { cls: "mono" }, d.where),
-        h("dt", {}, "Why here"), h("dd", {}, `the intruder came here at step ${d.step}${d.missed.length ? `; ${by} ${d.missed.join(", ")}` : ""}${d.on_route ? "; on a route to a target" : ""}`),
+        h("dt", {}, "Why here"), h("dd", {}, `the intruder came here at step ${d.step}${d.missed.length ? `; your SIEM missed ${d.missed.join(", ")}` : ""}${d.on_route ? "; on a route to a target" : ""}`),
         h("dt", {}, "Catches"), h("dd", {}, d.catches.map((c) => `${c} ${(TECH[c] || {}).name || ""}`.trim()).join("; ")),
         h("dt", {}, "Alerts on"), h("dd", {}, d.alert),
         h("dt", {}, "Set it up"), h("dd", {}, SETUP[d.kind] || ""))))

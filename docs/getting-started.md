@@ -4,21 +4,21 @@
 ## Quick start
 
 The real use of Dolos: run it on a host **inside the network you want to test**, let the AI
-work through that network, and see which of your detections fire.
+work through that network, and see what your SOC noticed.
 
 **What you need:** one Linux host with [Docker](https://docs.docker.com/get-docker/) and the
 Compose v2 plugin (the `docker compose` command, not the old `docker-compose`), reachable to the
 subnet you are testing. Docker runs the moving parts as containers (Dolos itself, its own
-network sensor, and the local Kusto (KQL) engine), so nothing else is installed on the host, and
+network sensor and the local model), so nothing else is installed on the host, and
 nothing leaves it.
 
 ```bash
 git clone https://github.com/securityassist/Dolos.git
 cd Dolos/deploy
-./dolos up        # build and start Dolos and the local Kusto engine
+./dolos up        # build and start Dolos
 ./dolos init      # wizard: scope, exclusions, and who authorized the test
 ./dolos start     # run in the background   (./dolos status to follow, ./dolos stop to abort)
-./dolos approve   # continue past the scan results   (./dolos report for the detections)
+./dolos approve   # continue past the scan results   (./dolos report for the result)
 ```
 
 Prefer a browser? `./dolos dashboard` gives you the same controls in a local web page, with
@@ -89,9 +89,8 @@ pta exec config/scope.example.yaml port_scan '{"target": "8.8.8.8"}' --dry-run  
 ## Deploy in your own network
 
 One Linux host with Docker, inside the network you want to test. Dolos scans from that host,
-runs its own network sensor (Zeek) on it, and evaluates the detections in a local Kusto
-emulator. That sensor is only Dolos's own check; the detections themselves run on the logs
-you already collect in Sentinel.
+and runs its own network sensor (Zeek) on it. That sensor is only a witness: it shows that a step
+was on the network. Whether your SOC saw it comes from the logs you already collect in your SIEM.
 Nothing leaves the host.
 
 > **Assessing Dolos for production?** [`docs/production/`](production/README.md) has
@@ -101,13 +100,13 @@ Nothing leaves the host.
 
 ```bash
 git clone https://github.com/securityassist/Dolos.git && cd Dolos/deploy
-./dolos up        # build and start Dolos and the local Kusto emulator
+./dolos up        # build and start Dolos
 ./dolos init      # the wizard: scope, exclusions, which model, pace, authorization
 ./dolos start     # start a run in the background (--pace slow for a patient intruder)
 ./dolos status    # phase, steps, scan results
 ./dolos approve   # continue after the scan results (--skip-host IP to leave hosts out)
 ./dolos stop      # emergency stop, at any moment
-./dolos report    # the detection report of the last run
+./dolos report    # the report of the last run
 ./dolos siem      # the query that finds this run's alerts in your SIEM
 ./dolos compare export.csv   # what your SOC saw of what the AI did, and how fast
 ./dolos dashboard # the same in a local web page: shows its link
@@ -194,17 +193,13 @@ interrupted action and `run_end stopped=operator`.
 > **Safety notes.** Dolos only ever does the read-only actions in its registry, inside the scope, minus
 > the exclusions; the cage refuses everything else and logs it. Still, scans can trip alarms
 > and fragile devices: tell your SOC, and exclude what you would not scan by hand. Dolos runs
-> on the host's network here, so the lab's network isolation of Kusto no longer applies:
-> Kusto listens on `127.0.0.1` only; the cage refuses loopback, and the wizard excludes the
-> host's own address (keep it in `exclude:` if you edit the config by hand).
+> on the host's network here; the cage refuses loopback, and the wizard excludes the host's own
+> address (keep it in `exclude:` if you edit the config by hand).
 > Files in `deploy/out/` and `deploy/config/` belong to the owner of the `deploy/` folder, the
 > account the container runs as.
-> `./dolos up` accepts Microsoft's EULA for the Kusto emulator, as in the lab.
 
 To try this without a real network, the practice lab can stand in for one: with the lab
-running (`make lab-up`), give the wizard `--scope 10.66.2.8/29 --interface pta-lab0`. If the
-lab's Kusto already holds port 8080, start the field one on another port:
-`KUSTO_PORT=8081 ./dolos up` (and keep `KUSTO_PORT` set for the other commands).
+running (`make lab-up`), give the wizard `--scope 10.66.2.8/29 --interface pta-lab0`.
 
 ## Keeping Dolos up to date
 

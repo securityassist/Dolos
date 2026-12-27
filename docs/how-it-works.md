@@ -16,7 +16,7 @@ Dolos runs entirely on your own machine. By default, nothing about your network 
   Ollama on your own machine; in the lab it has no route to the internet at all. The client
   refuses any model endpoint that is not this host, a private address or a container name. No
   prompt, scan result or log line is ever sent to an AI provider.
-- **No cloud analytics.** Telemetry is normalized and queried in a local Kusto emulator.
+- **No cloud analytics.** Telemetry is normalized and read on this host.
 - **No lookups through your resolver.** Every nmap command runs with `-n`, so nmap never asks
   this host's resolver (which may be a public one) for the names of internal addresses. Only
   `reverse_dns_sweep` resolves names, and only at the DNS server in scope that it names.
@@ -109,10 +109,12 @@ flowchart LR
 3. **Telemetry.** The action hits real services in the practice lab (or your own network).
    Dolos's own network sensor and the targets' own logs record it, just as your sensors
    and endpoints would.
-4. **Normalize.** The logs are mapped to Microsoft Sentinel's ASIM schemas and loaded into a
-   local Kusto emulator, the same KQL engine Sentinel runs on.
-5. **Detect.** The bundled KQL detections run against that data. The report says per rule
-   whether it fired, and so where your blind spots are.
+4. **Report.** On your own network, Dolos reads its sensor's logs and reports per technique
+   whether it was on the network. Whether your SOC saw it comes from your own SIEM, with
+   [`dolos compare`](features/siem-matching.md).
+5. **Detect (practice lab only, as drawn above).** The logs are mapped to Microsoft Sentinel's ASIM
+   schemas and loaded into a local Kusto emulator, the same KQL engine Sentinel runs on. The
+   bundled KQL detections run against that data, so each rule is checked before you import it.
 
 ### How the boundary is enforced
 
@@ -158,8 +160,8 @@ Dolos is a young project. Know what it is and what it is not before you rely on 
   malware or what an attacker does after logging in. The one exception is the opt-in
   [assumed-breach mode](features/assumed-breach.md), which reads Active Directory with one account
   you supply; it is still read-only.
-- **The local check is not your Sentinel.** Dolos evaluates its rules in a local Kusto emulator
-  over its own telemetry. Whether your real SIEM catches the run is a separate check:
+- **Dolos's own sensor is not your SOC.** It shows that a step was on the network. Whether your
+  real SIEM catches the run is a separate check:
   [`pta compare`](features/siem-matching.md).
 - **Rule thresholds are starting points.** Several are set for the small lab; raise them for a
   real network.

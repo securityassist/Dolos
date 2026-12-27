@@ -88,10 +88,10 @@ Defender for Identity does not feed these parsers: it raises its own alerts (for
 "Account enumeration reconnaissance"). [`pta compare`](siem-matching.md) counts
 those alerts as detections for the techniques they cover.
 
-Locally, Dolos does the same thing on a small scale. Its own network sensor (Zeek) and the
-practice lab's servers write logs, Dolos turns them into the four ASIM tables, and the local
-Kusto emulator gets a function with each parser's name that reads those tables. The rules run
-there unchanged, which is how Dolos checks them before you import them.
+The practice lab does the same thing on a small scale. Its network sensor (Zeek) and its servers
+write logs, Dolos turns them into the four ASIM tables, and a local Kusto emulator gets a function
+with each parser's name that reads those tables. The rules run there unchanged, which is how they
+are checked before you import them.
 
 ## Where no log source can see it: deception
 
@@ -169,11 +169,23 @@ and `smtp_address_probing` counts the recipients inside one log line, which Sigm
 `ad_srv_record_enumeration` is broader in Sigma: a correlation counts one field, so it drops
 the Sentinel rule's second condition (two DC locator records).
 
-## Where the rule pack falls short
+## Checking the rules yourself
 
-This is appendix A of the report: the rules Dolos ships, on what Dolos's own sensor recorded.
-It tells you whether those rules work against this behaviour before you import them; what
-your own SOC saw is part 2. Seeing something and alerting on it are different, and need different work. For every step
+This is for whoever builds or changes the rules. A run on your own network does not do it, and
+its report does not show it: there the question is what [your own SIEM](siem-matching.md) saw.
+
+`pta evaluate` runs the rules on what the sensors recorded and adds the result to the report as
+an appendix. It tells you whether those rules work against this behaviour before you import them.
+It needs a Kusto engine. The practice lab has one (`make lab-load`, then `make lab-evaluate`). In
+`deploy/` it is off by default; starting it accepts Microsoft's EULA for the emulator:
+
+```bash
+docker compose --profile rules up -d kusto     # 4.7 GB image, about 800 MB of memory
+./dolos pta load-kusto --sources field --log-dir out/field
+./dolos pta evaluate --out out/rules     # next to the run's own report, not over it
+```
+
+Seeing something and alerting on it are different, and need different work. For every step
 the cage ran, Dolos searches the loaded telemetry for rows from its own address to that step's
 targets while the step ran, and notes which log source recorded it (for Dolos's own sensor
 the log it wrote, such as "Zeek conn" or "Zeek dce_rpc"; for a server, its product, such as

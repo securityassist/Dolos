@@ -48,7 +48,7 @@ The container that runs in your network is unprivileged:
 |---|---|---|---|---|
 | `dolos` | the owner of the `deploy/` folder (never root) | none, except `CAP_NET_RAW` on the nmap binary alone, for the ping sweep and the UDP scan | read-only | host network: scans leave from this host, as a real agent on it would |
 | `zeek` (Dolos's own sensor) | the owner of the `deploy/` folder (never root) | `NET_RAW` and `NET_ADMIN` on the zeek binary alone, for packet capture; all others dropped | read-only | host network, listen only |
-| `kusto`, `ollama` | the vendor image's default | Docker's defaults | writable | published on `127.0.0.1` only |
+| `ollama`, and `kusto` if you start it | the vendor image's default | Docker's defaults | writable | published on `127.0.0.1` only |
 
 ### Prebuilt and signed (optional)
 

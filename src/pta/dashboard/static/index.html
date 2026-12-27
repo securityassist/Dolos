@@ -10,6 +10,7 @@
   <script src="/view.js" defer></script>
 </head>
 <body>
+  <div class="headwrap">
   <header class="topbar">
     <div class="brand">
       <img src="/logo.png" alt="Dolos" class="logo">
@@ -22,6 +23,14 @@
     </div>
     <!-- live:end -->
   </header>
+  <nav id="rv-nav" class="rv-nav rv-only" hidden aria-label="Report sections">
+    <a href="#rv-overview-sec">Overview</a>
+    <a href="#rv-network-sec">Network</a>
+    <a href="#rv-soc-sec">SOC <span id="rv-nav-soc" class="rv-count" hidden></span></a>
+    <a href="#rv-fix-sec">Fix <span id="rv-nav-fix" class="rv-count" hidden></span></a>
+    <a href="#rv-quality-sec">Run</a>
+  </nav>
+  </div>
 
   <main>
     <!-- live:start -->
@@ -38,14 +47,8 @@
       </div>
       <p id="report-planner" class="planner-line"></p>
       <p id="rv-meta" class="rv-meta rv-only" hidden></p>
-      <nav class="rv-nav rv-only" hidden aria-label="Report sections">
-        <a href="#rv-map-sec">Network map</a><a href="#rv-attack-sec">ATT&amp;CK</a>
-        <a href="#rv-timeline-sec">Timeline</a><a href="#rv-hunt-sec">SOC hunt</a>
-        <a href="#rv-decoys-sec">Decoys</a><a href="#rv-fix-sec">Fix list</a>
-        <a href="#rv-quality-sec">Run quality</a>
-      </nav>
       <p id="rv-error" class="banner" hidden></p>
-      <h3>Summary</h3>
+      <h3 id="rv-overview-sec">Summary</h3>
       <div class="rv-only" hidden>
         <div id="rv-tiles" class="rv-tiles"></div>
         <div class="rv-two">
@@ -59,7 +62,7 @@
         <ol id="summary"></ol>
       </div>
 
-      <h3 class="part">Part 1: what an intruder learns</h3>
+      <h3 id="rv-network-sec" class="part">Part 1: what an intruder learns</h3>
       <div id="rv-map-sec" class="rv-only" hidden>
         <h4>Network map: what sits where</h4>
         <p id="rv-map-lead" class="muted small"></p>
@@ -86,15 +89,6 @@
         </div>
         <p id="graph-note" class="muted small"></p>
       </div>
-      <div id="paths-box">
-        <h4>Close these routes</h4>
-        <p class="muted small">Most impact first: high gives an attacker accounts or the domain,
-          medium data or a foothold, low information. Dolos tested none of it; the report holds
-          the evidence and the assumptions.</p>
-        <ol id="paths" class="worklist"></ol>
-        <p id="paths-none" class="muted" hidden>No route follows from what this run saw. That
-          does not prove there is none.</p>
-      </div>
       <details id="hosts-box" hidden>
         <summary><h4 class="inline">Hosts and services, as a table</h4></summary>
         <p class="muted small">What each live host showed to anyone on this network, without
@@ -108,35 +102,15 @@
         <p id="hosts-quiet" class="muted small"></p>
       </details>
 
-      <h3 class="part">Part 2: would your SOC have seen it</h3>
-      <div id="soc-todo" hidden>
-        <p>Not checked yet. This is the question that matters: did your SOC see what the agent
-          did? Three steps, nothing leaves this host:</p>
-        <ol>
-          <li>Run the query for your SIEM in your SIEM: <span id="soc-queries" class="mono"></span>.
-            It finds every alert in the run's time window that names the Dolos host.</li>
-          <li>Export the result as CSV or JSON.</li>
-          <li>Run <span class="mono">./dolos compare export.csv</span>. This section then shows
-            what your SIEM saw.</li>
-        </ol>
-      </div>
-      <div id="soc-box" hidden>
-        <p id="soc-summary"></p>
-        <div class="table-wrap">
-          <table id="soc-table">
-            <thead><tr><th>Technique</th><th>Executed by</th><th>Your SIEM</th><th>What to do</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-      <div id="rv-attack-sec" class="rv-only" hidden>
-        <h4>MITRE ATT&amp;CK: what ran, and what caught it</h4>
-        <p class="muted small">Every technique Dolos can execute, by tactic. Lit: executed this
-          run, with what recorded it on Dolos's own sensor and which Dolos rule fired. Dimmed:
-          Dolos can do it, but the agent did not this time. "Your SIEM" is filled in once you run
-          <span class="mono">./dolos compare</span>.</p>
-        <div id="rv-matrix" class="rv-matrix"></div>
-        <div id="rv-falsealarms"></div>
+      <h3 id="rv-soc-sec" class="part">Part 2: would your SOC have seen it</h3>
+      <div class="rv-only" hidden>
+        <h4>What your SOC should have seen</h4>
+        <div id="rv-soc-result" class="rv-result"></div>
+        <p id="rv-soc-warn" class="rv-note" hidden></p>
+        <div id="rv-soc" class="rv-soc"></div>
+        <p class="muted small">"On the network" is what Dolos's own sensor (Zeek, on this host)
+          recorded: a witness, not a verdict. Open a row for the time, the command and the target
+          to search for.</p>
       </div>
       <div id="rv-timeline-sec" class="rv-only" hidden>
         <h4>Timeline (UTC)</h4>
@@ -166,8 +140,17 @@
         </details>
       </div>
 
+      <h3 id="rv-fix-sec" class="part">Part 3: what to do</h3>
+      <div id="paths-box">
+        <h4>Close these routes</h4>
+        <p class="muted small">Most impact first: high gives an attacker accounts or the domain,
+          medium data or a foothold, low information. Dolos tested none of it; the report holds
+          the evidence and the assumptions.</p>
+        <ol id="paths" class="worklist"></ol>
+        <p id="paths-none" class="muted" hidden>No route follows from what this run saw. That
+          does not prove there is none.</p>
+      </div>
       <div class="rv-only" hidden>
-        <h3 class="part">Part 3: what to do</h3>
         <div id="rv-decoys-sec">
           <h4>Where to place a decoy</h4>
           <p class="muted small">Something new that no legitimate user touches, so any touch is an
@@ -175,7 +158,7 @@
             advice only: Dolos placed nothing. Dashed on the map.</p>
           <div id="rv-decoys" class="rv-decoys"></div>
         </div>
-        <div id="rv-fix-sec">
+        <div id="rv-fixlist-sec">
           <h4>Fix list for IT</h4>
           <p class="muted small">From this run's own results. Dolos logged in nowhere and exploited
             nothing: these are exposures, not proven weaknesses.</p>
@@ -189,40 +172,11 @@
         </div>
       </div>
 
-      <details id="rulepack-box">
-        <summary><h3 class="inline">Appendix: the Dolos rule pack on Dolos's sensor</h3></summary>
-        <p class="muted small">A check of the detection rules Dolos ships (to import into your
-          SIEM), run on what Dolos's own sensor recorded. Whether these rules work against this
-          behaviour; not a verdict on your own detection.</p>
-        <p id="gaps-summary" class="muted small"></p>
-        <div class="table-wrap">
-          <table id="coverage-table">
-            <thead><tr><th>Technique</th><th>Executed by</th><th>Recorded by</th><th>Caught by</th><th>Verdict</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div id="gaps-box" hidden>
-          <h4>What would make the rules catch it</h4>
-          <div class="table-wrap">
-            <table id="gaps-table">
-              <thead><tr><th>Technique</th><th>Gap</th><th>What to do</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-        <h4>Rules</h4>
-        <div class="table-wrap">
-          <table id="rules-table">
-            <thead><tr><th>Rule</th><th>Severity</th><th>Techniques</th><th>In Sentinel</th><th>Result</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </details>
       <details id="full-report-box" hidden>
         <summary><h3 class="inline">Full report</h3></summary>
         <p class="muted small">The whole of <span id="full-report-path" class="mono"></span>: the
-          evidence per route with its references, the network segments, the timeline, the pace
-          of the rules and who drove the run.</p>
+          evidence per route with its references, the network segments, the timeline and who
+          drove the run.</p>
         <div id="full-report" class="full-report"></div>
       </details>
     </section>

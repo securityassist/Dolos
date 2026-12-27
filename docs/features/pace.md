@@ -30,6 +30,6 @@ dashboard:
 - **The pace does not limit the run time.** Every pace may run up to 12 hours, so a big
   network can take its time at `normal` too. See
   [Big networks](../getting-started.md#big-networks).
-- **One run is enough to learn where your rules go blind.** The report works out, per rule, at
+- **One run is enough to learn where your rules go blind.** `pta evaluate` works out, per rule, at
   which pace it stops firing, and puts that next to the pace this run actually had:
   [At what pace the rules go blind](detections.md#at-what-pace-the-rules-go-blind).

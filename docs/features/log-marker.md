@@ -16,8 +16,8 @@ arrive. It is not an attack technique.
   It refuses the action from any planner: the model never sees it and cannot choose its target
   or value. It goes through the same scope, exclusion, fragile-host and window checks, and is
   logged as its own audit event, `marker`. So no technique, detection count, attack path,
-  decoy, pace analysis or agent score includes it. The report's rule pack runs on the
-  telemetry from before it, so it cannot make a Dolos rule fire. A test checks that no shipped
+  decoy, pace analysis or agent score includes it. The report reads only the
+  telemetry from before it, so it never counts as a step. A test checks that no shipped
   rule fires on the marker traffic alone.
 - **Where to look.** `out/marker_search.kql` is a time-bounded Sentinel `search` for the marker,
   with the count and first time per table. `search` reads every table: on a big workspace it

@@ -253,8 +253,8 @@ def render(cfg: RunConfig, interface: str | None) -> str:
         "seed:" + (f" {cfg.seed}" if cfg.seed is not None else ""),
         "",
         "audit_path: out/audit.jsonl",
-        "# kusto: after a run, load Dolos's own Zeek telemetry into the local Kusto emulator",
-        "# and write the detection report to out/report.md.",
+        "# sensor: after a run, read what Dolos's own Zeek sensor recorded and write the report",
+        "# to out/report.md. none: no report.",
         f"sink: {cfg.sink}",
     ]
     if interface:
@@ -562,7 +562,7 @@ def build_config(args: argparse.Namespace, net: HostNetwork, ask: Ask | None) ->
         "max_duration_s": max_duration,
         "seed": None,
         "audit_path": "out/audit.jsonl",
-        "sink": "kusto",
+        "sink": "sensor",
     })
     return cfg, interface or None
 
