@@ -71,17 +71,18 @@ report tells you which planner chose each step.
 ## The model's instructions
 
 The model gets the same fixed instructions on every network, as you would brief a triage agent:
-its goals, what to always check, how to read a result, and what to be sharp on. They are general
-on purpose. They hold no address, port or name of any network, and tests check that they name
-nothing from the practice labs. You can read the whole text as `SYSTEM_PROMPT` in
+its role and goals, the order of work, which action to use for what, and how to follow a lead.
+They are general on purpose. They hold no address, port or name of any network, and tests check
+that they name nothing from the practice labs. You can read the whole text as `SYSTEM_PROMPT` in
 [`llm.py`](../src/pta/planner/llm.py).
 
 Dolos does not point out what a result means. If a page title names another server, the model has
-to notice it, remember it and decide to follow it. What is found that way is the model's own work.
+to notice it and decide to follow it. What is found that way is the model's own work. At each
+turn it sees the results of its whole run (up to 40 steps), so an early lead does not disappear.
 
-Two small things save it a wasted turn. A port scan with both `ports` and `top_ports` runs with
-`ports` only (the audit log records it as `repaired`), and a version scan of software that is
-already identified goes back to the model.
+Two small things save it a wasted turn. A port scan or UDP scan with both `ports` and `top_ports`
+runs with `ports` only (the audit log records it as `repaired`), and a version scan of software
+that is already identified goes back to the model.
 
 ## Choosing a model
 

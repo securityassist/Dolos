@@ -9,7 +9,7 @@ from test_llm_planner import SCAN_ALL, SWEEP, FakeModel, run, step
 
 from pta.cage import Scope
 from pta.cage.executor import Outcome, ProcResult
-from pta.planner.llm import SYSTEM_PROMPT, LlmPlanner
+from pta.planner.llm import LLM_ACTIONS, SYSTEM_PROMPT, TOOL_NOTES, LlmPlanner
 from pta.planner.observe import Service
 from pta.planner.subnet_recon import HostState, Proposal
 
@@ -71,3 +71,35 @@ def test_the_same_version_scan_in_other_words_is_a_repeat():
     assert planner._versions_known("vuln_scan", ask) is None       # that adds the KEV check
     planner.hosts[IP].services[80] = Service(80, "http", "", "")
     assert planner._versions_known("service_detect", ask) is None  # still unknown: try again
+
+
+def test_a_placeholder_from_the_examples_never_runs(tmp_path):
+    """A small model may copy an example as it stands; the cage refuses it."""
+    copied = step("ping_sweep", "copied", network="<range>")
+    summary, _, _ = run(tmp_path, FakeModel(SWEEP, SCAN_ALL, copied))
+    assert [s.allowed for s in summary.steps if s.proposal.thought == "copied"] == [False]
+
+
+def test_every_action_the_instructions_name_is_one_the_model_can_choose():
+    text = SYSTEM_PROMPT.split("Answer with JSON only")[0]
+    named = set(re.findall(r"\b[a-z0-9]+(?:_[a-z0-9]+)+\b", text)) - {
+        "top_ports", "port_scanned", "scan_data", "step_results"}
+    assert {"vuln_scan", "udp_scan", "adcs_endpoint_discovery"} <= named
+    assert named <= set(LLM_ACTIONS), named - set(LLM_ACTIONS)
+    assert "smb2-security-mode" in TOOL_NOTES["nse_safe"]
+
+
+def test_the_model_still_sees_its_first_steps_late_in_a_full_run():
+    planner = planner_with(80)
+    planner.history = [f"step {n}: tls_cert_inspect: names host{n}.example " + "x" * 400
+                       for n in range(1, 31)]
+    results = planner._user_message().split("<step_results>")[1].split("</step_results>")[0]
+    lines = results.strip().splitlines()
+    assert len(lines) == 30 and "host1.example" in lines[0]
+    assert len(lines[0]) < 280 and len(lines[-1]) > 400       # older results are cut shorter
+
+
+def test_each_message_ends_with_the_same_general_questions():
+    end = planner_with(80)._user_message()[-300:]
+    assert "Before you choose" in end and end.endswith("or answer done: true.")
+    assert IP not in end                                      # a question, not a pointer

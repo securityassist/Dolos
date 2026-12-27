@@ -22,14 +22,15 @@ Security fixes are marked **Security**.
   counts the leads that were followed.
 
 - **Fuller standing instructions for the model**: what to always check on any network, how to
-  read a result for other systems it names, and what to be sharp on. They are general: nothing in
+  read a result for other systems it names, examples of how to think, and what to be sharp on. They are general: nothing in
   them comes from a practice lab. See [Local LLM planner](docs/llm-planner.md#the-models-instructions).
 
 ### Changed
 
-- A port scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
+- A port scan or UDP scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
   version scan of software that is already identified goes back to the model.
-- The page titles a run read stay in what the model knows, like shares and users already did.
+- The page titles a run read stay in what the model knows, like shares and users already did, and
+  the model sees the results of its whole run (up to 40 steps) instead of the last 15.
 
 ### Fixed
 
