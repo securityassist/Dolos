@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pta.cage.executor import CageExecutor
-from pta.planner import marker
+from pta.planner import breach, marker
 from pta.planner.subnet_recon import Proposal, SubnetReconPlanner
 
 
@@ -82,6 +82,7 @@ class RunSummary:
     results: dict[str, Any] | None = None
     approval: Approval | None = None
     marker: dict[str, Any] | None = None    # what the log marker did (planner/marker.py)
+    breach: dict[str, Any] | None = None    # the assumed-breach reads (planner/breach.py)
 
 
 def run_scenario(
@@ -173,6 +174,11 @@ def run_scenario(
         # The log marker: after the last step, outside the run's time (it is not recon), and
         # only when the run ended on its own.
         _flush_events(executor, planner)
+        # Assumed-breach mode: the credentialed reads run here, before the marker, so their
+        # telemetry falls inside the report's window (which ends where the marker starts). Same
+        # gate as the marker: only after a run that ended on its own.
+        if getattr(executor, "credential", None) is not None and marker.may_send(summary.stopped):
+            summary.breach = breach.run(executor, planner)
         if marker.may_send(summary.stopped):
             summary.marker = marker.send(executor, planner, enabled=log_marker,
                                          stopped=summary.stopped)

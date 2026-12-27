@@ -41,6 +41,13 @@ for it and you see which log sources actually arrive. When a technique was misse
 then tells you whether to check the rule or the log collection. The marker is not an attack
 technique: it is kept out of every count, and the AI can never choose it.
 
+**[Assumed breach](assumed-breach.md).** Off by default. Given one ordinary account you supply,
+Dolos reads Active Directory the way an intruder would after phishing a user: the privileged
+group members and the kerberoastable accounts. It is the one exception to "Dolos uses no
+credentials", and it is still read-only. In this mode the log marker also sends one failed logon
+with a name that does not exist, so you can check whether your domain controller's authentication
+log reaches your SIEM.
+
 ## Following a run
 
 **[The dashboard](dashboard.md).** A local web page with the same controls as the CLI: the

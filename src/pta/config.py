@@ -142,6 +142,30 @@ class Segments(BaseModel):
         return self
 
 
+class AssumedBreach(BaseModel):
+    """Opt-in: authenticated, read-only Active Directory reconnaissance with one ordinary
+    account the operator supplies. This is the single exception to "Dolos never uses
+    credentials": it logs on, to test the detections that only fire on a logged-on read.
+
+    Dolos never guesses, sprays or harvests a password. `password_file` is a path to a file
+    holding only the account's password; the cage hands it to ldapsearch with -y, so the
+    password never reaches a command line or the audit log. The bind identity is logged.
+
+    In production and test the engagement must explicitly permit this: `acknowledged: true`
+    confirms that logged-on reads with this account are in scope."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bind: str = Field(min_length=3, max_length=256)        # UPN (user@domain) or an LDAP DN
+    password_file: str = Field(min_length=1, max_length=4096)
+    acknowledged: bool = False
+
+    def build(self) -> object:
+        from pta.cage.credentialed import Credential
+
+        return Credential(bind_dn=self.bind, password_file=self.password_file)
+
+
 class RunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -187,6 +211,9 @@ class RunConfig(BaseModel):
     # Where Dolos's own telemetry goes after a run: kusto (the local emulator) or none. A sink
     # that sends it to your own Sentinel is planned, not built, so `sentinel` is refused.
     sink: Literal["none", "kusto"] = "kusto"
+    # Opt-in assumed-breach mode: authenticated, read-only AD reconnaissance with one supplied
+    # account. None (the default) keeps Dolos credential-free; the default actions are unchanged.
+    assumed_breach: AssumedBreach | None = None
 
     @field_validator("sink", mode="before")
     @classmethod
@@ -232,6 +259,9 @@ class RunConfig(BaseModel):
                 problems.append("authorization.valid_until")
         if self.environment == "production" and self.window is None:
             problems.append("a scan window (window: days, start, end, timezone)")
+        if self.assumed_breach is not None and not self.assumed_breach.acknowledged:
+            problems.append("assumed_breach.acknowledged: true (the engagement must explicitly "
+                            "permit logged-on reads with the supplied account)")
         if problems:
             raise ValueError(f"environment {self.environment} needs " + "; ".join(problems)
                              + " (or set environment: lab for the practice lab)")
@@ -239,6 +269,10 @@ class RunConfig(BaseModel):
 
     def build_scope(self) -> Scope:
         return Scope(self.scope, self.exclude)
+
+    def build_credential(self) -> object | None:
+        """The assumed-breach account, or None (the default, credential-free mode)."""
+        return self.assumed_breach.build() if self.assumed_breach else None
 
     def build_policy(self) -> Policy:
         pace = PACES[self.pace]

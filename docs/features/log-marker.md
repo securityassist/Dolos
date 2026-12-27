@@ -29,6 +29,11 @@ arrive. It is not an attack technique.
   not proof.
 - **Never allowlist it.** Do not write a rule or exclusion that matches the marker. An
   attacker who knows the pattern could hide behind it. Dolos ships none.
+- **In assumed-breach mode it also logs on.** With the [assumed-breach](assumed-breach.md) mode
+  on, the marker additionally sends one failed logon as a non-existent name over LDAP (to the
+  domain controllers) and over SMB (to the SMB servers), so you can also check that those
+  authentication logs (Windows 4625) arrive. No password is sent and no real account is touched.
+  Without the mode the marker sends only the web GET and the DNS query, no logon.
 
 Turn it off with `log_marker: false` in `scope.yaml`.
 

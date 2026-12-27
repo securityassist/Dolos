@@ -87,7 +87,8 @@ deployment guide.
 - **An AI that chooses every step.** A local model decides what to look at next, based on what
   the previous steps found. See [What a run does](docs/features/scenario.md).
 - **A hard read-only boundary.** A closed set of 35 actions, checked for scope and logged in a
-  hash-chained audit log. See [How the boundary is enforced](docs/how-it-works.md#how-the-boundary-is-enforced).
+  hash-chained audit log. Dolos uses no credentials, with one opt-in exception below. See
+  [How the boundary is enforced](docs/how-it-works.md#how-the-boundary-is-enforced).
 - **Routes to close.** The report shows the lateral paths an attacker would use, and which to
   close first. See [The report](docs/features/report.md).
 - **Detections that should fire.** KQL rules for Microsoft Sentinel and Sigma for other SIEMs.
@@ -97,6 +98,10 @@ deployment guide.
 - **A log marker.** One harmless string at the end of a run shows which logs arrive. See
   [The log marker](docs/features/log-marker.md).
 - **The three best places for a decoy.** See [Where to place a decoy](docs/features/decoys.md).
+- **An optional assumed-breach mode.** Off by default. Given one ordinary account you supply, it
+  reads Active Directory the way an intruder would after phishing a user, to test the detections
+  that only fire on a logged-on read. Read-only; Dolos never guesses or sprays a password. See
+  [Assumed breach](docs/features/assumed-breach.md).
 
 All features are listed in the [features overview](docs/features/README.md).
 

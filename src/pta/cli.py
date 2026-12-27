@@ -61,12 +61,20 @@ def _sensor_dir(cfg: RunConfig) -> Path:
 def cmd_exec(args: argparse.Namespace) -> int:
     """Send one proposal through the cage. Handy for testing the boundary by hand."""
     cfg = load_config(args.config)
+    credential = None
+    if getattr(args, "bind", None) or getattr(args, "password_file", None):
+        from pta.cage.credentialed import Credential
+        if not (args.bind and args.password_file):
+            print("assumed breach needs both --bind and --password-file", file=sys.stderr)
+            return 2
+        credential = Credential(bind_dn=args.bind, password_file=args.password_file)
     executor = CageExecutor(
         cfg.build_scope(),
         AuditLog(cfg.audit_path),
         runner=_dry_runner if args.dry_run else subprocess_runner,
         policy=cfg.build_policy(),
         sensor_dir=_sensor_dir(cfg),
+        credential=credential,
     )
     executor.start_run(mode="manual", dry_run=args.dry_run)
     outcome = executor.execute(args.action, json.loads(args.params))
@@ -400,8 +408,28 @@ def cmd_run(args: argparse.Namespace) -> int:
     from pta.planner import vulns
 
     kev = vulns.load(vulns.path_for(args.config))
+    # Assumed-breach mode is opt-in at launch, not just in the config: it runs only when the
+    # explicit flag is given (set by `dolos assumedbreach`), even if the config has the block.
+    credential = None
+    if args.assumed_breach:
+        credential = cfg.build_credential()
+        if credential is None:
+            print("--assumed-breach needs an `assumed_breach:` block in the config "
+                  "(bind, password_file)", file=sys.stderr)
+            return 2
+        if not args.dry_run and not Path(credential.password_file).is_file():
+            print(f"assumed-breach mode: password file not found: {credential.password_file}",
+                  file=sys.stderr)
+            return 2
+    elif cfg.assumed_breach is not None:
+        print("note: the config has an assumed_breach: block, but this run is credential-free; "
+              "start it with `dolos assumedbreach` (or pta run --assumed-breach) to enable it",
+              flush=True)
     executor = CageExecutor(scope, AuditLog(cfg.audit_path), runner=runner, policy=policy,
-                            sensor_dir=_sensor_dir(cfg), kev=kev)
+                            sensor_dir=_sensor_dir(cfg), kev=kev, credential=credential)
+    if credential is not None:
+        print(f"assumed-breach mode: authenticated read-only AD reads as {credential.bind_dn}; "
+              "one supplied account, no password is logged", flush=True)
     segment_opts = {
         "traceroute": cfg.segments.traceroute,
         "passive": cfg.segments.passive,
@@ -543,7 +571,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     try:
         pid, cfg = start_checked(args.config, RunDir(args.run_dir), seed=args.seed,
                                  speed=args.speed, report=args.report, planner=args.planner,
-                                 pace=args.pace)
+                                 pace=args.pace, assumed_breach=args.assumed_breach)
     except ControlError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -551,6 +579,9 @@ def cmd_start(args: argparse.Namespace) -> int:
     print(f"started run {pid} ({'local LLM ' + cfg.llm.model if planner == 'llm' else 'scripted'}"
           f" planner): scope {', '.join(cfg.scope)}"
           + (f", excluding {', '.join(cfg.exclude)}" if cfg.exclude else ""))
+    if args.assumed_breach:
+        print(f"assumed-breach mode: authenticated read-only AD reads as "
+              f"{cfg.assumed_breach.bind}; one supplied account, no password is logged")
     print("follow it with `dolos status`; stop it at any time with `dolos stop`")
     _warn_cve_list(args.config)
     if cfg.approve_followups:
@@ -700,6 +731,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action")
     p.add_argument("params", help='JSON, e.g. \'{"target": "10.66.2.10", "top_ports": 20}\'')
     p.add_argument("--dry-run", action="store_true", help="print argv instead of running")
+    # Assumed-breach mode: run a credentialed read-only AD action with one supplied account.
+    p.add_argument("--bind", help="assumed-breach bind identity (UPN or DN)")
+    p.add_argument("--password-file", help="file holding only that account's password")
     p.set_defaults(func=cmd_exec)
 
     p = sub.add_parser("run", help="run a recon scenario through the cage")
@@ -714,6 +748,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="hard step limit (default: 60, or llm.step_cap + 60 with a model)")
     p.add_argument("--dry-run", action="store_true", help="print argv instead of running")
     p.add_argument("--run-dir", help="keep state for `status`/`approve`/`stop` here")
+    p.add_argument("--assumed-breach", action="store_true",
+                   help="enable assumed-breach mode (needs an assumed_breach: block in the "
+                        "config); credentialed read-only AD recon with the supplied account")
     # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.
     p.add_argument("--planner", choices=["scripted", "llm"], help=argparse.SUPPRESS)
     p.add_argument("--report", choices=["none", "lab", "field"],
@@ -788,6 +825,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--report", choices=["none", "lab", "field"],
                    help="report source set (default: field if the config's sink is kusto)")
+    p.add_argument("--assumed-breach", action="store_true",
+                   help="enable assumed-breach mode (needs an assumed_breach: block in the config)")
     # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.
     p.add_argument("--planner", choices=["scripted", "llm"], help=argparse.SUPPRESS)
     p.add_argument("--run-dir", default="out/run")

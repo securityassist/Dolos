@@ -21,8 +21,17 @@ data, because it can be linked to a person:
 | Host names in certificates and PTR records | `tls_cert_inspect`, `reverse_dns_sweep` | Usually not; can be for a workstation used by one person | Audit log, results |
 | IPv6 addresses that answer on the link | `ipv6_discovery`, opt-in (`segments.ipv6`) | Usually not | Audit log, results |
 | Software versions and the known exploited CVEs they match | `vuln_scan`: nmap version detection, then a lookup in the local KEV list | No | Audit log, results, report |
+| **Privileged-group members and kerberoastable accounts** (account names) | Assumed-breach mode only (`ad_admins`, `ad_spn_accounts`), read with the supplied account | **Yes**: they identify employees | Audit log, results, report |
 
-What Dolos does **not** process: passwords or hashes (it never asks for or tries one), the
+Assumed-breach mode (off by default) reads more account data than an ordinary run: the members of
+the privileged groups and the accounts that carry a service principal name. These are account
+names, the same category as above, but tied to a role (an administrator, a service account). It
+needs one account's password, which Dolos reads from a file and never stores: the supplied
+password is not processed into the output (see [assumed breach](../features/assumed-breach.md)).
+Choose a low-privileged account, so the mode reads the least.
+
+What Dolos does **not** process: passwords or hashes (it never asks for, tries or stores one; the
+assumed-breach account's password is read from a file and never written to the output), the
 content of files or mail (it never opens a share, mounts an export or sends a message), and
 other users' traffic (the sensor's capture filter only admits traffic to or from the Dolos
 host, plus the name announcements devices send to everyone on the link when passive discovery

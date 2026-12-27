@@ -123,6 +123,7 @@ def start(config: str, run_dir: RunDir, run_args: list[str]) -> int:
 def start_checked(
     config: str, run_dir: RunDir, *, seed: int | None = None, speed: float = 1.0,
     report: str | None = None, planner: str | None = None, pace: str | None = None,
+    assumed_breach: bool = False,
 ) -> tuple[int, Any]:
     """Validate the config, then start. Shared by `dolos start` and the dashboard."""
     from pta.config import load_config
@@ -161,6 +162,11 @@ def start_checked(
         except ValueError as exc:
             raise ControlError(f"pace {pace}: {exc}") from exc
         run_args += ["--pace", pace]
+    if assumed_breach:
+        if cfg.assumed_breach is None:
+            raise ControlError("assumed-breach mode needs an `assumed_breach:` block in the "
+                               "config (bind, password_file)")
+        run_args += ["--assumed-breach"]
     return start(config, run_dir, run_args), cfg
 
 

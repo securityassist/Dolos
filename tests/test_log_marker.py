@@ -154,13 +154,13 @@ def test_dns_only_for_a_domain_the_run_found(tmp_path):
     ex, runner = cage(tmp_path)
     result = marker.send(ex, fake_planner(dns=2, domain=None), enabled=True,
                          stopped="no more leads")
-    assert runner.calls == [] and "no web or DNS server" in result["reason"]
+    assert runner.calls == [] and "no web, DNS, LDAP or SMB server" in result["reason"]
     assert "no domain" in result["note"]
 
 
 def test_nothing_found_or_turned_off_sends_nothing(tmp_path):
     ex, runner = cage(tmp_path)
-    assert "no web or DNS server" in marker.send(ex, fake_planner(), enabled=True,
+    assert "no web, DNS, LDAP or SMB server" in marker.send(ex, fake_planner(), enabled=True,
                                                  stopped="no more leads")["reason"]
     assert "log_marker: false" in marker.send(ex, fake_planner(web=3), enabled=False,
                                               stopped="no more leads")["reason"]
@@ -224,8 +224,8 @@ def test_a_time_limit_still_sends_it_a_stop_does_not(tmp_path):
                            sleep=clock.sleep, clock=clock)
     assert summary.stopped.startswith("time limit")
     result = next(r for r in read_records(audit) if r["event"] == "marker_result")
-    assert result["marker"] and result["reason"] in ("", "no web or DNS server found in this "
-                                                     "run: nothing sent")
+    assert result["marker"] and result["reason"] in (
+        "", "no web, DNS, LDAP or SMB server found in this run: nothing sent")
 
 
 def test_after_an_operator_stop_nothing_is_sent(tmp_path):

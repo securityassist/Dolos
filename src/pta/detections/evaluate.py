@@ -107,6 +107,7 @@ class RunTrace:
     source: list[str] = field(default_factory=list)   # the Dolos host's own addresses
     followups_at: str = ""      # when the follow-up phase began (the approval record)
     marker: dict[str, Any] | None = None   # the log marker's result (planner/marker.py)
+    breach: dict[str, Any] | None = None   # the assumed-breach reads (planner/breach.py)
 
     @property
     def label(self) -> str:
@@ -326,7 +327,10 @@ def run_trace(
                     followups_at=str(approval.get("ts") or ""),
                     marker=next(({k: v for k, v in r.items()
                                   if k not in {"event", "ts", "run_id", "seq", "prev_hash"}}
-                                 for r in mine if r.get("event") == "marker_result"), None))
+                                 for r in mine if r.get("event") == "marker_result"), None),
+                    breach=next(({k: v for k, v in r.items()
+                                  if k not in {"event", "ts", "run_id", "seq", "prev_hash"}}
+                                 for r in mine if r.get("event") == "breach_result"), None))
 
 
 def run_rule(
@@ -943,13 +947,19 @@ def _marker_markdown(report: Report) -> list[str]:
     if not m:
         return []
     lines = ["## Log marker", ""]
-    sent = [x for x in (m.get("web") or []) + (m.get("dns") or []) if x.get("allowed")]
+    requests = ((m.get("web") or []) + (m.get("dns") or []) + (m.get("ldap") or [])
+                + (m.get("smb") or []))
+    sent = [x for x in requests if x.get("allowed")]
     if not sent:
         return lines + [f"Nothing sent: {m.get('reason') or 'no reason recorded'}.", ""]
     web = [f"{x['scheme']}://{x['target']}:{x['port']}/{m['marker']}"
            for x in m.get("web") or [] if x.get("allowed")]
     dns = [f"{x['target']} (A {m['marker']}.{x['domain']})"
            for x in m.get("dns") or [] if x.get("allowed")]
+    ldap = [f"{x['target']} (failed logon as {x['login_name']})"
+            for x in m.get("ldap") or [] if x.get("allowed")]
+    smb = [f"{x['target']} (failed logon as {x['login_name']})"
+           for x in m.get("smb") or [] if x.get("allowed")]
     lines += [f"After the last step Dolos sent one harmless, unique string, `{m['marker']}`, so "
               "you can see which of your logs arrive: search for it in your SIEM "
               "(`marker_search.kql` next to this report). It is not an attack technique: no "
@@ -959,7 +969,15 @@ def _marker_markdown(report: Report) -> list[str]:
         lines.append(f"- **Web (one GET each):** {', '.join(web)}")
     if dns:
         lines.append(f"- **DNS (one query each, no recursion):** {', '.join(dns)}")
-    refused = [x for x in (m.get("web") or []) + (m.get("dns") or []) if not x.get("allowed")]
+    if ldap:
+        lines.append(f"- **LDAP (one failed logon each, no password):** {', '.join(ldap)}. "
+                     "The name does not exist, so no account is locked out; look for it in your "
+                     "authentication log (a failed logon, status \"no such user\").")
+    if smb:
+        lines.append(f"- **SMB (one failed logon each, no password):** {', '.join(smb)}. "
+                     "Look for it in your Windows or Samba authentication log (event 4625, "
+                     "status \"no such user\").")
+    refused = [x for x in requests if not x.get("allowed")]
     if refused:
         why = [_cell(f"{x['target']}: {x.get('reason')}", 120) for x in refused]
         lines.append(f"- **Refused by the cage:** {', '.join(why)}")
@@ -969,6 +987,46 @@ def _marker_markdown(report: Report) -> list[str]:
               "a web marker does not show that SMB, LDAP or Windows logs arrive. Not finding it "
               "is a hint, not proof. Never allowlist or exclude this value: an attacker could "
               "hide behind it.", ""]
+    return lines
+
+
+def _breach_markdown(report: Report) -> list[str]:
+    """Part 1: what the assumed-breach reads found, if the mode ran. Read-only, with one
+    supplied account; the password was never logged."""
+    b = report.run.breach if report.run else None
+    if not b:
+        return []
+    lines = ["## Assumed breach: read with one account", "",
+             f"This run used assumed-breach mode: it logged on as `{b.get('bind_identity')}`, one "
+             "ordinary account you supplied, and read Active Directory the way an intruder would "
+             "after phishing a single user. Read-only; no password is in this report or the audit "
+             "log. A successful logon is a sign-in event (4624) and the reads are what the "
+             "directory logs and Defender for Identity see.", ""]
+    if b.get("reason"):
+        return lines + [f"Nothing read: {b['reason']}.", ""]
+    admins = b.get("admins") or []
+    spn = b.get("spn_accounts") or []
+    if admins:
+        lines += ["**Privileged group members** (who an intruder would try to become):", ""]
+        for g in admins:
+            members = ", ".join(_cell(m, 60) for m in g.get("members") or []) or "(none readable)"
+            lines.append(f"- **{_cell(g.get('group', '?'), 60)}**: {members}")
+        lines.append("")
+    if spn:
+        lines += ["**Kerberoastable accounts** (a service principal name, so an intruder can ask "
+                  "for a ticket and crack it offline). Dolos listed them only; it requested no "
+                  "ticket:", "",
+                  "| Account | Service principal name |", "|---|---|"]
+        for a in spn:
+            names = ", ".join(_cell(s, 60) for s in a.get("spns") or []) or "?"
+            lines.append(f"| {_cell(a.get('account', '?'), 40)} | {names} |")
+        lines.append("")
+    if not admins and not spn:
+        lines += ["The reads ran, but returned nothing to list. The account may be too limited, "
+                  "or the directory is empty of these objects.", ""]
+    lines += ["Close the route by reducing privileged-group membership and by giving service "
+              "accounts long, random passwords (or group managed service accounts), so a stolen "
+              "account reads little and a kerberoastable ticket cannot be cracked.", ""]
     return lines
 
 
@@ -1095,7 +1153,7 @@ def to_markdown(report: Report, query_dir: str = "out") -> str:
             if glance:
                 lines += ["### Routes at a glance", "", *glance, ""]
         lines += _hosts_markdown(run.findings) + _vulns_markdown(run)
-        lines += _segments_markdown(run.network)
+        lines += _segments_markdown(run.network) + _breach_markdown(report)
     lines += ["# Part 2: would your SOC have seen it", ""]
     lines += (_soc_markdown(report, query_dir) + _hunt_markdown(report)
               + _marker_markdown(report) + _decoys_markdown(report)

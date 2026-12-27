@@ -31,6 +31,7 @@ documentation. The [README](../README.md) on the front page is the short version
 - [Detections](features/detections.md)
 - [Matching a run with your SIEM](features/siem-matching.md)
 - [The log marker](features/log-marker.md)
+- [Assumed breach](features/assumed-breach.md)
 - [The dashboard](features/dashboard.md)
 
 ## Production

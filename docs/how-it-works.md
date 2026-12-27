@@ -121,7 +121,7 @@ accepts a proposal only when all of these hold:
 
 | Layer | What it guarantees |
 |---|---|
-| **Fixed action registry** ([`src/pta/cage/actions.py`](../src/pta/cage/actions.py)) | A closed set of 35 actions: 34 read-only reconnaissance actions, `ping_sweep`, `port_scan`, `udp_scan`, `service_detect`, `vuln_scan`, `nse_safe`, `http_probe`, `smb_list_shares`, `dns_srv_lookup`, `dns_zone_transfer`, `web_fingerprint`, `web_content_scan`, `wordpress_enum`, `smb_enum`, `ldap_query`, `kerbrute_userenum`, `smtp_user_enum`, `nfs_list_exports`, `snmp_query`, `passive_discovery`, `reverse_dns_sweep`, `cldap_ping`, `rpc_endpoint_enum`, `password_policy_discovery`, `domain_trust_enum`, `adcs_endpoint_discovery`, `tls_cert_inspect`, `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`, `rsync_module_list`, `tftp_probe`, `ipv6_discovery`, and the [log marker](features/log-marker.md) (`log_marker`), which no planner can choose. Nothing else exists; adding one is a code change, reviewed and fingerprinted. |
+| **Fixed action registry** ([`src/pta/cage/actions.py`](../src/pta/cage/actions.py)) | A closed set of 35 actions: 34 read-only reconnaissance actions, `ping_sweep`, `port_scan`, `udp_scan`, `service_detect`, `vuln_scan`, `nse_safe`, `http_probe`, `smb_list_shares`, `dns_srv_lookup`, `dns_zone_transfer`, `web_fingerprint`, `web_content_scan`, `wordpress_enum`, `smb_enum`, `ldap_query`, `kerbrute_userenum`, `smtp_user_enum`, `nfs_list_exports`, `snmp_query`, `passive_discovery`, `reverse_dns_sweep`, `cldap_ping`, `rpc_endpoint_enum`, `password_policy_discovery`, `domain_trust_enum`, `adcs_endpoint_discovery`, `tls_cert_inspect`, `db_fingerprint`, `rdp_fingerprint`, `vpn_ike_fingerprint`, `container_api_probe`, `rsync_module_list`, `tftp_probe`, `ipv6_discovery`, and the [log marker](features/log-marker.md) (`log_marker`), which no planner can choose. Nothing else exists; adding one is a code change, reviewed and fingerprinted. The opt-in [assumed-breach mode](features/assumed-breach.md) adds two credentialed actions from a separate registry, so this default set and its fingerprint are unchanged. |
 | **Strict typed parameters** | Every parameter is an IP literal, a bounded integer, or a value from a fixed list (e.g. named safe NSE scripts, fixed HTTP paths, the bundled word and user lists). The one name, a domain, must be a plain lowercase DNS name. The only SNMP community is `public`. No free-form string ever reaches a command line, and no shell is ever used. |
 | **Scope check** | Every target must be inside the configured scope: private IPv4 only, no wider than /16, no hostnames. |
 | **Binary allowlist** | The executor starts only the arsenal's pinned tools (`nmap`, `curl`, `smbclient`, `rpcclient`, `httpx`, `ffuf`, `ldapsearch`, `kerbrute`, `dig`), and the attacker image ships no others. |
@@ -153,9 +153,11 @@ Dolos is a young project. Know what it is and what it is not before you rely on 
 
 - **Version 1.x, proven small.** It is tested in its own practice lab and on small real
   networks, not yet at enterprise scale. Expect to tune thresholds and timing.
-- **Reconnaissance only.** No exploitation, no credentials, no code on a host. It tests whether
-  you notice an intruder looking around, not whether your EDR catches malware or what an
-  attacker does after logging in.
+- **Reconnaissance only.** No exploitation and no code on a host. By default no credentials
+  either: it tests whether you notice an intruder looking around, not whether your EDR catches
+  malware or what an attacker does after logging in. The one exception is the opt-in
+  [assumed-breach mode](features/assumed-breach.md), which reads Active Directory with one account
+  you supply; it is still read-only.
 - **The local check is not your Sentinel.** Dolos evaluates its rules in a local Kusto emulator
   over its own telemetry. Whether your real SIEM catches the run is a separate check:
   [`pta compare`](features/siem-matching.md).

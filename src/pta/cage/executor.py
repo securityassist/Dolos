@@ -32,6 +32,12 @@ from pta.cage.actions import (
     run_marker,
 )
 from pta.cage.audit import AuditLog
+from pta.cage.credentialed import (
+    CREDENTIALED_REGISTRY,
+    Credential,
+    build_ldap_marker,
+    credentialed_fingerprint,
+)
 from pta.cage.passive import read_names
 from pta.cage.policy import Policy
 from pta.cage.scope import Scope, ScopeError, format_network, parse_exclusion
@@ -61,6 +67,9 @@ Runner = Callable[[list[str], float], ProcResult]
 
 
 _TIMING = re.compile(r"-T[0-5]")
+
+# Log-marker kinds that log on (a username crosses the wire): assumed-breach mode only.
+LOGIN_MARKER_KINDS = {"ldap", "smb"}
 
 
 def _without(argv: list[str], *flags: str) -> list[str]:
@@ -201,6 +210,7 @@ class CageExecutor:
         policy: Policy | None = None,
         sensor_dir: str | os.PathLike[str] | None = None,
         kev: Any = None,
+        credential: Credential | None = None,
     ):
         self.scope = scope
         # The list of known exploited vulnerabilities (planner/vulns.KevList), read once,
@@ -221,6 +231,9 @@ class CageExecutor:
         # Seconds the run has left (set by the scenario loop): no action outlives the run.
         self.time_left: Callable[[], float] | None = None
         self._marker = False   # set only inside send_marker
+        # The assumed-breach account, or None (the default mode). When set, the credentialed
+        # actions are available; the password is never logged, only the bind identity.
+        self.credential = credential
 
     # One marker request may take this long: curl gives up after 5 s, dig after 3 s.
     MARKER_TIMEOUT_S = 10.0
@@ -255,8 +268,18 @@ class CageExecutor:
             source_ips=self.source_ips(list(self.scope.networks)),
             policy=self._policy_record(),
             cve_list=self.kev.describe() if self.kev else None,
+            **self._mode_record(),
             **meta,
         )
+
+    def _mode_record(self) -> dict[str, Any]:
+        """What the run_start says about the mode. The default mode adds nothing, so its
+        record and fingerprint are unchanged. Assumed breach names the bind identity (never
+        the password) and the credentialed fingerprint."""
+        if self.credential is None:
+            return {}
+        return {"assumed_breach": True, "bind_identity": self.credential.bind_dn,
+                "credentialed_sha256": credentialed_fingerprint()}
 
     def _policy_record(self) -> dict[str, Any]:
         p = self.policy
@@ -346,6 +369,13 @@ class CageExecutor:
         self._explain = _explanation(explain)
 
         spec = REGISTRY.get(action) if isinstance(action, str) else None
+        credentialed = spec is None and isinstance(action, str) \
+            and action in CREDENTIALED_REGISTRY
+        if credentialed:
+            if self.credential is None:
+                return self._deny(str(action), raw_params, "needs the assumed-breach "
+                                  "credential; not in this mode", note, thought)
+            spec = CREDENTIALED_REGISTRY[action]
         if spec is None:
             return self._deny(str(action), raw_params, "unknown action", note, thought)
 
@@ -411,7 +441,17 @@ class CageExecutor:
                 model = model.model_copy(update={"top_ports": most})
                 capped["top_ports"] = [top, most]
 
-        argvs = spec.build(model)
+        if action == MARKER_ACTION and model.kind in LOGIN_MARKER_KINDS \
+                and self.credential is None:
+            # ldap and smb markers are logon attempts: assumed-breach mode only.
+            return self._deny(action, raw_params, f"a {model.kind} marker needs the "
+                              "assumed-breach credential", note, thought)
+        if action == MARKER_ACTION and model.kind == "ldap":
+            argvs = build_ldap_marker(model.target, model.domain, model.marker)
+        elif credentialed:
+            argvs = spec.build(model, self.credential)
+        else:
+            argvs = spec.build(model)
         if action == "port_scan":
             argvs += self._fragile_check(spec, model)
         argvs = [_no_dns(argv) for argv in argvs]

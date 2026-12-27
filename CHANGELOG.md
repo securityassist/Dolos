@@ -9,6 +9,21 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- An opt-in assumed-breach mode: given one ordinary account the operator supplies, Dolos reads
+  Active Directory the way an intruder would after phishing a user. Two read-only credentialed
+  actions, `ad_admins` (privileged-group members) and `ad_spn_accounts` (kerberoastable
+  accounts), run against the domain controllers a run found, after discovery, like the marker.
+  This is the single exception to "Dolos uses no credentials"; it is off by default. The actions
+  live in a separate registry, so the default set of 35 and its fingerprint are unchanged. The
+  password is read from a file by `ldapsearch -y`, so it never reaches a command line, the
+  planner, the model, the audit log or the report; only the bind identity is logged. In this
+  mode the log marker also logs on as a non-existent name (`<marker>@<domain>` over LDAP to the
+  domain controllers, and the bare `<marker>` over SMB to the SMB servers), so the authentication
+  logs record it (event 4625, "no such user") without locking out any account. The mode is opt-in
+  at launch: `dolos assumedbreach` (or `pta run --assumed-breach`); a plain run stays
+  credential-free even with the config block present. Config block `assumed_breach` (bind,
+  password_file, acknowledged); production and test require `acknowledged: true`. The report
+  gains an "Assumed breach" section. See [assumed breach](docs/features/assumed-breach.md).
 - A log marker: at the end of a run that ended on its own, Dolos sends one harmless, unique
   string (`dolos` plus the run's id) as one GET to at most 5 web servers and one non-recursive
   A query to at most 2 DNS servers it found, so the SOC can search its SIEM for it and see which

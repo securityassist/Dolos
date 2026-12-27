@@ -45,3 +45,35 @@ def test_the_planned_sentinel_sink_is_refused():
         RunConfig(scope=["10.66.2.0/24"], environment="lab", sink="sentinel")
     for sink in ("kusto", "none"):
         assert RunConfig(scope=["10.66.2.0/24"], environment="lab", sink=sink).sink == sink
+
+
+_PROD = {
+    "scope": ["10.66.2.0/24"],
+    "authorization": {"by": "Jane", "date": "2026-01-01", "reference": "ENG-1",
+                      "valid_until": "2026-02-01"},
+    "window": {"days": ["mon"], "start": "19:00", "end": "07:00"},
+}
+_BREACH = {"bind": "svc-recon@dolos.lab", "password_file": "/run/secrets/recon.pw"}
+
+
+def test_assumed_breach_needs_an_acknowledgement_in_production():
+    with pytest.raises(ValidationError, match="acknowledged"):
+        RunConfig.model_validate({**_PROD, "assumed_breach": _BREACH})
+    # With the engagement's acknowledgement it loads.
+    cfg = RunConfig.model_validate({**_PROD, "assumed_breach": {**_BREACH, "acknowledged": True}})
+    assert cfg.assumed_breach.bind == "svc-recon@dolos.lab"
+
+
+def test_build_credential_is_none_by_default_and_set_in_the_mode():
+    assert RunConfig(scope=["10.66.2.0/24"], environment="lab").build_credential() is None
+    cfg = RunConfig.model_validate({"scope": ["10.66.2.0/24"], "environment": "lab",
+                                    "assumed_breach": _BREACH})
+    cred = cfg.build_credential()
+    assert cred.bind_dn == "svc-recon@dolos.lab"
+    assert cred.password_file == "/run/secrets/recon.pw"
+
+
+def test_lab_assumed_breach_needs_no_acknowledgement():
+    cfg = RunConfig.model_validate({"scope": ["10.66.2.0/24"], "environment": "lab",
+                                    "assumed_breach": _BREACH})
+    assert cfg.assumed_breach.acknowledged is False   # not required in the lab

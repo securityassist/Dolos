@@ -921,7 +921,7 @@ def run_marker(run_id: str) -> str:
 
 
 class LogMarker(_HostParams):
-    kind: Literal["web", "dns"]
+    kind: Literal["web", "dns", "ldap", "smb"]
     marker: str
     port: Port = 80
     scheme: Literal["http", "https"] = "http"
@@ -943,10 +943,12 @@ class LogMarker(_HostParams):
 
     @model_validator(mode="after")
     def _fields_fit_kind(self) -> LogMarker:
-        if self.kind == "dns" and self.domain is None:
-            raise ValueError("a DNS marker needs the domain it is asked under")
-        if self.kind == "web" and self.domain is not None:
-            raise ValueError("a web marker takes no domain")
+        # dns asks a name under a domain; ldap logs in as <marker>@<domain>; smb and web take
+        # none (smb logs in as the bare <marker> name, web just fetches /<marker>).
+        if self.kind in ("dns", "ldap") and self.domain is None:
+            raise ValueError(f"a {self.kind} marker needs the domain it is asked under")
+        if self.kind in ("web", "smb") and self.domain is not None:
+            raise ValueError(f"a {self.kind} marker takes no domain")
         return self
 
 
@@ -955,10 +957,21 @@ def build_log_marker(p: LogMarker) -> list[list[str]]:
         tls = ["-k"] if p.scheme == "https" else []
         return [["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5",
                  *tls, f"{p.scheme}://{p.target}:{p.port}/{p.marker}"]]
-    # +norecurse: the server answers from what it holds and does not forward the name outside
-    # the network; +tries=1 +time=3: one packet, no retries; +nocookie: nothing extra.
-    return [["dig", f"@{p.target}", "+norecurse", "+tries=1", "+time=3", "+nocookie",
-             "A", f"{p.marker}.{p.domain}"]]
+    if p.kind == "dns":
+        # +norecurse: the server answers from what it holds and does not forward the name
+        # outside the network; +tries=1 +time=3: one packet, no retries; +nocookie: nothing
+        # extra.
+        return [["dig", f"@{p.target}", "+norecurse", "+tries=1", "+time=3", "+nocookie",
+                 "A", f"{p.marker}.{p.domain}"]]
+    if p.kind == "smb":
+        # One SMB logon as the bare marker name with an empty password (the "%" with nothing
+        # after it). The name does not exist, so the server answers "no such user" and logs a
+        # failed logon (Windows 4625) with the marker as the user: a searchable token in the SMB
+        # authentication log. No real password is sent and no real account can be locked out.
+        return [["smbclient", "-L", f"//{p.target}", "-U", f"{p.marker}%"]]
+    # ldap: the authenticated channel, built in the credentialed module (it needs the bind
+    # account). The executor supplies the argv, so this is never reached for kind == "ldap".
+    raise ValueError("the ldap marker is built with the assumed-breach credential")
 
 
 # --- registry -----------------------------------------------------------------------

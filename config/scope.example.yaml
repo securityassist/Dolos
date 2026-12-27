@@ -83,3 +83,11 @@ audit_path: out/audit.jsonl
 # Where Dolos's own telemetry goes after a run: kusto (the local emulator) or none.
 # A Sentinel sink is planned, not built: `sentinel` is refused.
 sink: kusto
+
+# Opt-in assumed-breach mode: authenticated, read-only AD reconnaissance with one ordinary
+# account you supply (the single exception to "Dolos uses no credentials"; still read-only).
+# Leave it out to keep Dolos credential-free. See docs/features/assumed-breach.md.
+# assumed_breach:
+#   bind: svc-recon@corp.example        # a UPN or an LDAP DN; use the least-privileged account
+#   password_file: /run/secrets/recon.pw  # a file holding only the password, read with -y
+#   acknowledged: true                  # required: the engagement explicitly permits logged-on reads

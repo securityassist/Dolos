@@ -6,6 +6,7 @@
 #   ./dolos model      choose which local model drives LLM runs, and download it [NAME]
 #   ./dolos llm-pull   only download the chosen model [MODEL]
 #   ./dolos start      start a run in the background  [--pace fast|normal|slow|crawl]
+#   ./dolos assumedbreach  start a run in assumed-breach mode (credentialed AD recon; off by default)
 #   ./dolos status     phase, steps, scan results; whether it waits for approval
 #   ./dolos approve    continue after the scan results  [--skip-host IP ...]
 #   ./dolos stop       emergency stop: ends the run and kills the running tool at once
@@ -232,6 +233,18 @@ case "$cmd" in
       check_sensor || true
     fi
     in_dolos dolos start "$@"
+    ;;
+  assumedbreach)
+    # A run in assumed-breach mode: credentialed read-only AD recon with the one account in the
+    # config's assumed_breach: block. Off unless started this way. `./dolos assumedbreach [run]`.
+    [ "${1:-}" = "run" ] && shift
+    ensure_up
+    if [ -f config/sensor.env ] && [ -z "$(dc --profile sensor ps -q --status running zeek)" ]; then
+      start_sensor || true
+    elif [ -f config/sensor.env ]; then
+      check_sensor || true
+    fi
+    in_dolos dolos start --assumed-breach "$@"
     ;;
   status|approve|stop|purge)
     in_dolos dolos "$cmd" "$@"

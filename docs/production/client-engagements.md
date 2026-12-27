@@ -15,6 +15,7 @@ agreement, not a contract template; both are reviewed by the parties' own counse
 | **Authorizer**: name and role at the client, entitled to authorize testing of this network | Recorded in every run | `authorization.by` |
 | **Reference**: engagement or order number | Ties every run to this letter | `authorization.reference` |
 | **What Dolos does**: read-only reconnaissance, user enumeration without passwords, no exploitation | Sets expectations; the action list in [How Dolos works](../how-it-works.md#how-the-boundary-is-enforced) is the annex | The action registry |
+| **Assumed breach** (optional): whether the client wants credentialed AD reads with one account they supply, and which account | The one exception to "no credentials"; still read-only. Needs its own line in the letter. See [assumed breach](../features/assumed-breach.md) | `assumed_breach.acknowledged: true` and the account; recorded in every run |
 | **Local AI model**: the run is driven by a model on the Dolos host, nothing leaves it | Some clients ask about AI; the model only proposes, the cage decides | `llm.model` |
 | **Approval step**: whether the client wants to see the scan results before follow-ups | Human in the loop | `approve_followups:` |
 | **Contacts**: operator, client's technical contact, SOC, escalation, with phone numbers reachable during the window | Someone to call when something breaks | The runbook |
