@@ -1,0 +1,26 @@
+# The company scenario of the practice lab (make lab-company): one complete small company. An
+# office with a domain controller, a file server and devices of no interest, and a server segment
+# behind a firewall that a sweep finds empty. Six services there are named by five kinds of
+# results: page titles, a share, a certificate, a DNS zone and SNMP. One page is a dead trail.
+# Both planners get the same lab and the same step budget (make passes --max-steps 30), and are
+# scored against lab/facts-company.yaml.
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.128/27  # the office: .130-.141
+  - 10.66.3.32/28   # the server segment, behind the firewall 10.66.2.252
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-27
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: llm        # compare with: make lab-company PLANNER=scripted
+llm:
+  model: qwen3.5:9b
+  max_steps: 30
+seed: 42
+max_duration_s: 3600
+audit_path: out/audit.jsonl
+sink: none

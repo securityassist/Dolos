@@ -416,9 +416,11 @@ def _plain(value: str, pattern: re.Pattern[str] = _VERSION) -> str | None:
 
 
 def parse_cert(text: str) -> dict[str, object]:
-    """ssl-cert output: the subject and issuer common names and the DNS alternative names."""
+    """ssl-cert output: the subject and issuer common names, and the DNS names and IP
+    addresses it is also valid for."""
     out: dict[str, object] = {}
     sans: list[str] = []
+    addresses: list[str] = []
     for line in text.splitlines():
         key, _, value = line.partition(":")
         key = key.strip().lower()
@@ -431,10 +433,14 @@ def parse_cert(text: str) -> dict[str, object]:
         elif key == "subject alternative name":
             for item in value.split(","):
                 kind, _, name = item.strip().partition(":")
+                if kind == "IP Address" and re.fullmatch(_IPV4, name) and name not in addresses:
+                    addresses.append(name)
                 if kind == "DNS" and _plain(name, _HOSTNAME) and name.lower() not in sans:
                     sans.append(name.strip().lower())
     if sans:
         out["san"] = sans[:50]
+    if addresses:
+        out["addresses"] = addresses[:20]
     return out
 
 

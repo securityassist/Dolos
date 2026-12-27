@@ -15,6 +15,8 @@
 #                         reading a result gives (config/lab-realistic.yaml)
 #   10.66.2.49-53, 10.66.3.20-21  optional (profile firewall): an office, and two services behind
 #                         a firewall that only page titles give away (config/lab-firewall.yaml)
+#   10.66.2.130-141, 10.66.3.36-42  optional (profile company): one complete company, with a
+#                         domain and a server segment behind a firewall (config/lab-company.yaml)
 #   10.66.2.200  ollama    optional (profile llm): the local model for `planner: llm`
 #
 # The lab network is `internal`: containers have no route to your LAN or the internet, so a
@@ -529,6 +531,294 @@ services:
       test: ["CMD-SHELL", "netstat -ltn | grep -q ':28085 '"]
       interval: 2s
       retries: 15
+
+  # The company scenario (profile company, config/lab-company.yaml): one complete small company.
+  # An office with a domain controller, and a server segment behind a firewall that a sweep
+  # finds empty. Page titles, a share, a certificate, a DNS zone and SNMP name the six services
+  # in it; one page is a dead trail. Facts: lab/facts-company.yaml.
+  co-firewall:
+    build: ./targets/router
+    image: pta-lab-router
+    hostname: co-firewall
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.252
+      segment:
+        ipv4_address: 10.66.3.3
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 1
+    volumes:
+      - ./targets/company/firewall.sh:/firewall.sh:ro
+    command: ["/bin/sh", "/firewall.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "iptables -t nat -S POSTROUTING | grep -q MASQUERADE"]
+      interval: 2s
+      retries: 15
+
+  co-route:
+    # One-off, like segment-route: only the server segment goes through this firewall.
+    image: pta-lab-router
+    profiles: [company-route]
+    network_mode: "service:attacker"
+    depends_on: [attacker, co-firewall]
+    cap_add: [NET_ADMIN]
+    command: ["ip", "route", "replace", "10.66.3.32/28", "via", "10.66.2.252"]
+    restart: "no"
+
+  co-dc:
+    build: ./targets/dc
+    image: pta-lab-dc
+    hostname: dc
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.130
+    domainname: halden.lab
+    environment:
+      LAB_REALM: HALDEN.LAB
+      LAB_DOMAIN: HALDEN
+      LAB_HOST_IP: 10.66.2.130
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':389 '"]
+      interval: 3s
+      retries: 40
+
+  co-ws1:
+    image: pta-lab-web
+    hostname: ws-0131
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.131
+    command: ["sleep", "infinity"]     # answers ping, listens on nothing
+
+  co-ws2:
+    build: ./targets/ssh
+    image: pta-lab-ssh
+    hostname: ws-0132
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.132
+
+  co-camera:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: cam-gate
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.133
+    volumes:
+      - ./targets/company/camera.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 3s
+      retries: 40
+
+  co-printer:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: printer-1
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.134
+    volumes:
+      - ./targets/company/printer.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':9100 '"]
+      interval: 3s
+      retries: 40
+
+  co-intranet:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: intranet
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.135
+    volumes:
+      - ./targets/company/intranet.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 3s
+      retries: 40
+
+  co-files:
+    build: ./targets/smb
+    image: pta-lab-smb
+    hostname: files
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.136
+    volumes:
+      - ./targets/company/files-smb.conf:/etc/samba/smb.conf:ro
+
+  co-ns:
+    build: ./targets/services/infra
+    image: pta-lab-infra
+    hostname: ns2
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.137
+    volumes:
+      - ./targets/company/named.conf:/etc/bind/named.conf:ro
+      - ./targets/company/halden.lab.zone:/var/bind/halden.lab.zone:ro
+    command: ["named", "-g", "-u", "named", "-c", "/etc/bind/named.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':53 '"]
+      interval: 3s
+      retries: 40
+
+  co-portal:
+    build: ./targets/company/portal
+    image: pta-lab-portal
+    hostname: portal
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.138
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':443 '"]
+      interval: 3s
+      retries: 40
+
+  co-switch:
+    build: ./targets/services/infra
+    image: pta-lab-infra
+    hostname: core-sw1
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.139
+    volumes:
+      - ./targets/company/snmpd.conf:/etc/snmp/snmpd.conf:ro
+    command: ["snmpd", "-f", "-Lo", "-C", "-c", "/etc/snmp/snmpd.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -lun | grep -q ':161 '"]
+      interval: 3s
+      retries: 40
+
+  co-assets:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: assets
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.140
+    volumes:
+      - ./targets/company/assets.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 3s
+      retries: 40
+
+  co-ws3:
+    image: pta-lab-web
+    hostname: ws-0141
+    profiles: [company]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.141
+    command: ["sleep", "infinity"]     # answers ping, listens on nothing
+
+  co-status:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: status
+    profiles: [company]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.36
+    volumes:
+      - ./targets/company/status.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':18443 '"]
+      interval: 3s
+      retries: 40
+
+  co-replica:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: replica
+    profiles: [company]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.37
+    volumes:
+      - ./targets/company/replica.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8081 '"]
+      interval: 3s
+      retries: 40
+
+  co-signin:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: signin
+    profiles: [company]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.38
+    volumes:
+      - ./targets/company/signin.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8443 '"]
+      interval: 3s
+      retries: 40
+
+  co-build:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: build
+    profiles: [company]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.39
+    volumes:
+      - ./targets/company/build.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':28443 '"]
+      interval: 3s
+      retries: 40
+
+  co-backup:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: backup
+    profiles: [company]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.40
+    volumes:
+      - ./targets/company/backup.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8080 '"]
+      interval: 3s
+      retries: 40
+
+  co-switch-ui:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: sw-mgmt
+    profiles: [company]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.42
+    volumes:
+      - ./targets/company/switch-ui.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8888 '"]
+      interval: 3s
+      retries: 40
 
   attacker:
     build:

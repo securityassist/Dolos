@@ -1,6 +1,6 @@
 COMPOSE := docker compose -f lab/docker-compose.yml
 
-.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-firewall lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
+.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-firewall lab-company lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
 
 demo:              ## the whole story in one command: fresh lab, scenario, telemetry, detections, report
 	bash lab/demo.sh
@@ -57,6 +57,12 @@ lab-firewall:      ## does the agent follow a lead through a firewall? Both plan
 	$(COMPOSE) exec -T attacker pta run config/lab-firewall.yaml --max-steps 30 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
 	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-firewall.yaml --last 1
 
+lab-company:      ## one complete company with a firewall: what does the agent find? Both planners get 30 steps (PLANNER=scripted, SEED=7)
+	$(COMPOSE) --profile company $(if $(filter scripted,$(PLANNER)),,--profile llm) up -d --build --wait
+	$(COMPOSE) --profile company --profile company-route run --rm company-route
+	$(COMPOSE) exec -T attacker pta run config/lab-company.yaml --max-steps 30 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
+	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-company.yaml --last 1
+
 lab-services:      ## the services around a domain: WordPress, mail, NFS, DNS, SNMP (PLANNER=llm, SEED=7)
 	$(COMPOSE) --profile services $(if $(filter llm,$(PLANNER)),--profile llm) up -d --build --wait
 	$(COMPOSE) exec -T attacker pta run config/lab-services.yaml $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
@@ -78,7 +84,7 @@ lab-logs:          ## follow container output
 	$(COMPOSE) logs -f
 
 lab-down:          ## stop the lab (logs in out/lab are kept)
-	$(COMPOSE) --profile llm --profile hidden --profile services --profile realistic --profile segments --profile firewall down
+	$(COMPOSE) --profile llm --profile hidden --profile services --profile realistic --profile segments --profile firewall --profile company down
 
 lab-clean:         ## stop the lab and delete its logs (they are root-owned, so delete in-container)
 	$(COMPOSE) down

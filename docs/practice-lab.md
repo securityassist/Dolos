@@ -13,6 +13,7 @@ Requires Docker with Compose v2.
 | 10.66.3.10, .11 | `seg-web`, `seg-files` (`make lab-segments`): a web server and a Samba share behind the router | `seg-web/`, `seg-files/` |
 | 10.66.2.253 / 10.66.3.2 | `firewall` (`make lab-firewall`): drops everything towards the management segment, except two ports | (none) |
 | 10.66.2.49 to .53, 10.66.3.20, .21 | `fw-*` (`make lab-firewall`): a small office, and two services behind the firewall | (none) |
+| 10.66.2.130 to .141, 10.66.3.36 to .42 | `co-*` (`make lab-company`): one complete small company, with a server segment behind a firewall | (none) |
 | 10.66.2.100 | `attacker`: `pta` plus the arsenal (nmap, curl, smbclient, rpcclient, httpx, ffuf, ldapsearch, kerbrute, dig) | `audit.jsonl`: the cage's audit log |
 | (attacker's network) | `zeek`: network sensor | `zeek/*.log`: conn, http, dns, ldap, ssh, smb… as JSON |
 | 127.0.0.1:8080 | `kusto`: Kusto emulator with the ASIM tables | (see [Telemetry pipeline](#telemetry-pipeline)) |
@@ -113,6 +114,27 @@ both leads reach the model whole, and that the planner holds no knowledge of thi
 scorecard has a row of its own for a lead that was followed (a step aimed at the named port),
 apart from a service that was found (nmap saw the port open). `PLANNER=scripted make
 lab-firewall` runs the fixed rules, which have no rule for reading a title.
+
+**A sixth scenario: one complete company.** `make lab-company` puts it all together, as a real
+network does. The office (10.66.2.130 to .141) has a domain controller, a file server, a second DNS
+server, a customer portal, a switch, a printer and devices of no interest. The server segment
+(10.66.3.32/28) sits behind a firewall, and a sweep finds it empty. Six services there are named
+only by what other hosts say:
+
+| Named by | Which action shows it |
+|---|---|
+| A page title, and the title of the page it leads to | `web_fingerprint` |
+| The name of a share | `smb_list_shares` |
+| An address in a certificate | `tls_cert_inspect` |
+| A record in a DNS zone | `dns_zone_transfer` |
+| The description of a switch without any open TCP port | `udp_scan`, then `snmp_query` |
+
+One old page is a dead trail: it names five hosts that no longer exist. The rules are those of the
+scenarios above: the same lab and steps for both planners, and a facts file
+([`lab/facts-company.yaml`](../lab/facts-company.yaml)) written before the first run. Tests check
+that every hint reaches the model whole and that the planner and its instructions hold nothing of
+this lab. We use this lab to improve the agent, so a good score here shows progress, not how the
+agent does on a network it was never tuned on.
 
 ## Telemetry pipeline
 

@@ -69,7 +69,7 @@ COPY src ./src
 RUN pip install --no-cache-dir --no-deps --no-build-isolation .
 COPY config ./config
 COPY lab/facts.yaml lab/facts-hidden.yaml lab/facts-services.yaml lab/facts-realistic.yaml \
-     lab/facts-firewall.yaml ./lab/
+     lab/facts-firewall.yaml lab/facts-company.yaml ./lab/
 COPY detections ./detections
 
 USER 10001

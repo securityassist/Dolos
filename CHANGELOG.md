@@ -25,6 +25,10 @@ Security fixes are marked **Security**.
   read a result for other systems it names, examples of how to think, and what to be sharp on. They are general: nothing in
   them comes from a practice lab. See [Local LLM planner](docs/llm-planner.md#the-models-instructions).
 
+- **`make lab-company`**: a practice scenario of one complete small company, with a domain and a
+  server segment behind a firewall. Page titles, a share name, a certificate, a DNS zone and SNMP
+  each name a service that no sweep finds.
+
 ### Changed
 
 - A port scan or UDP scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
@@ -34,6 +38,8 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- The model now sees the addresses in a DNS zone transfer, the IP addresses in a certificate and
+  the networks SNMP names. Dolos had read them, but showed the model only the names.
 - `make lab-down` also stops the containers of the realistic and segments scenarios.
 - The dashboard kept a run that ended on its time limit at *Follow-ups*, in red, although its
   report was there. It now shows every phase as done; the reason the run ended stays next to it.

@@ -306,6 +306,12 @@ def clean(value: Any, limit: int = 120) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _zone_lines(records: list[tuple[str, str, str]], address: dict[str, str]) -> list[str]:
+    """The names of a zone, each with its address if it has one."""
+    return [clean(f"{name} {address[name]}" if name in address else name, 80)
+            for name in sorted({name for name, _type, _value in records})]
+
+
 def _compact(schema: dict[str, Any]) -> dict[str, Any]:
     """An action's parameter schema, reduced to what a small model needs."""
     defs = schema.get("$defs", {})
@@ -885,7 +891,10 @@ class LlmPlanner(SubnetReconPlanner):
             if h.snmp:
                 entry["snmp_system"] = clean(h.snmp, 120)
             if h.zone:
-                entry["zone_names"] = [clean(z, 60) for z in h.zone[:30]]
+                entry["zone_names"] = _zone_lines([(n, "", "") for n in h.zone],
+                                                  dict(h.zone_addrs))[:30]
+            if h.snmp_nets:
+                entry["snmp_networks"] = [clean(n, 40) for n in h.snmp_nets[:20]]
             extras = _extras(h)
             if extras:
                 # Parsed and validated by the planner; cleaned again for the prompt.
@@ -1156,9 +1165,9 @@ class LlmPlanner(SubnetReconPlanner):
                                   else "no answer (not that service, or refused)")
         if p.action == "dns_zone_transfer":
             records = parse_axfr(out)
-            names = sorted({name for name, _t, _v in records})
+            names = _zone_lines(records, {n: v.strip() for n, t, v in records if t == "A"})
             return f"{what}: " + (f"zone transferred, {len(records)} records: "
-                                  f"{clean(', '.join(names), 200)}" if records
+                                  f"{clean(', '.join(names), 600)}" if records
                                   else "refused (no transfer)")
         hosts = parse_nmap_xml(out)
         if p.action == "port_scan" and p.params.get("targets"):
