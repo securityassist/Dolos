@@ -413,10 +413,10 @@ class SubnetReconPlanner:
             **({"ipv6_seen": list(self.ipv6_seen)} if self.ipv6_seen else {}),
         }
 
-    def attack_paths(self) -> list[dict[str, Any]]:
+    def attack_paths(self, breach: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """What an attacker could try next, given what this run saw (paths.py). Analysis for
         the report: it sends nothing, and no step of it is ever proposed."""
-        return attack_paths(self.hosts, self.network_map())
+        return attack_paths(self.hosts, self.network_map(), breach)
 
     def network_map(self) -> dict[str, Any]:
         """The network segments seen from Dolos's position (netmap.py). Sends nothing."""

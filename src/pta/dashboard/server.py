@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from pta import control
 from pta.config import load_config
+from pta.dashboard.export import report_data, to_html
 
 MAX_BODY = 16 * 1024
 STATIC = {
@@ -64,7 +65,6 @@ def _loopback_port(netloc: str) -> int | None:
     return int(port)
 
 
-REPORT_MAX_CHARS = 1_000_000   # the full report shown in the page, at most
 
 
 class TokenFile:
@@ -137,6 +137,10 @@ class Dashboard:
         status = state.get("status")
         if status in control.ACTIVE and not alive:
             state["status"] = "crashed"
+        # A run that ended on its time limit keeps the phase it was in, but with its report
+        # written nothing is left to do: the page shows every phase as done.
+        if status == "finished" and state.get("report"):
+            state["phase"] = "done"
         return {
             "state": state,
             "active": bool(status in control.ACTIVE and alive),
@@ -153,33 +157,21 @@ class Dashboard:
             return []
         return text.splitlines()[-lines:]
 
+    def report(self) -> dict[str, Any] | None:
+        return self._report(self.run_dir.read_state())
+
     def _report(self, state: dict[str, Any]) -> dict[str, Any] | None:
         """The report of the current run; not one left over from an earlier run."""
         path = Path(state.get("report") or "out/report.md").with_suffix(".json")
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            written = path.stat().st_mtime
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = report_data(path)
+        if data is None:
             return None
+        written = path.stat().st_mtime
         started = state.get("started")
         if started:
             run_start = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             if written < run_start.timestamp():
                 return None
-        data["path"] = str(path.with_suffix(".md"))
-        data["query_dir"] = str(path.parent)   # where the SIEM queries of the run are
-        # The whole report, as text: the page renders it without HTML (no innerHTML).
-        try:
-            text = path.with_suffix(".md").read_text(encoding="utf-8")
-        except (FileNotFoundError, UnicodeDecodeError):
-            text = ""
-        data["markdown"] = text[:REPORT_MAX_CHARS]
-        data["markdown_cut"] = len(text) > REPORT_MAX_CHARS
-        # The run's Sentinel query, to copy from the hunt table (the page shows it as text).
-        try:
-            data["kql"] = (path.parent / "sentinel_query.kql").read_text(encoding="utf-8")[:20000]
-        except (FileNotFoundError, UnicodeDecodeError):
-            data["kql"] = ""
         return data
 
     # --- act ----------------------------------------------------------------------
@@ -280,6 +272,13 @@ class Handler(BaseHTTPRequestHandler):
             if not (self._origin_ok() and self._token_ok()):
                 return self._error(HTTPStatus.UNAUTHORIZED, "missing or wrong token")
             return self._json(HTTPStatus.OK, self.dashboard.state())
+        if path == "/api/report.html":      # the page saves it as a file
+            if not (self._origin_ok() and self._token_ok()):
+                return self._error(HTTPStatus.UNAUTHORIZED, "missing or wrong token")
+            report = self.dashboard.report()
+            if report is None:
+                return self._error(HTTPStatus.NOT_FOUND, "no report yet")
+            return self._send(HTTPStatus.OK, to_html(report).encode(), "text/html; charset=utf-8")
         return self._error(HTTPStatus.NOT_FOUND, "not found")
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib name

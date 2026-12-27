@@ -36,6 +36,7 @@ GOALS = {
 ROUTES: dict[str, tuple[str, str]] = {
     "known-exploited": ("foothold", ""),                 # the label is the CVE
     "password-spraying": ("accounts", "account names readable"),
+    "kerberoasting": ("accounts", "service account to crack offline"),
     "smb-relay": ("accounts", "SMB signing not required"),
     "adcs-web-enrollment": ("accounts", "certificate web enrollment"),
     "domain-trusts": ("accounts", "domain trust visible"),
@@ -145,7 +146,9 @@ def attack_graph(paths: list[dict[str, Any]] | None,
              (e["kind"] == "route" or e["to"] in shown)]
     goals = [g for g in GOALS if any(e["to"] == g for e in edges)]
     nodes = [{"id": "start", "kind": "start", "label": "Dolos",
-              "detail": "an attacker on this network, without an account"}]
+              "detail": "an attacker on this network, without an account"
+              + ("; the service account route needs one, as this run had"
+                 if any(p["id"] == "kerberoasting" for p in paths or []) else "")}]
     for ip in shown:
         f = by_ip.get(ip) or {}
         nodes.append({"id": ip, "kind": "host", "label": ip,

@@ -193,7 +193,7 @@ def run_scenario(
     finally:
         _flush_events(executor, planner)
         summary.duration_s = clock() - start
-        paths = {"paths": planner.attack_paths()} if attack_paths else {}
+        paths = {"paths": planner.attack_paths(summary.breach)} if attack_paths else {}
         if summary.results is not None:
             summary.results.update(paths)
         executor.end_run(steps=len(summary.steps), stopped=summary.stopped,
@@ -222,7 +222,7 @@ def _rank_paths(executor: CageExecutor, planner: SubnetReconPlanner,
     rank = getattr(planner, "rank_paths", None)
     if rank is None or not _finished(summary):
         return
-    choices = rank(planner.attack_paths())
+    choices = rank(planner.attack_paths(summary.breach))
     if choices:
         executor.audit.record("agent_paths", model=planner.planner_info().get("model"),
                               choices=choices)

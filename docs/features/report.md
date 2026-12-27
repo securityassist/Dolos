@@ -110,7 +110,8 @@ and RDP, and runs a traced scan of both.
 The work list comes from **what an attacker could try next**, given what the run saw. This is
 analysis on paper: Dolos tests none of it, and the cage has no action that could. Each route
 has a fixed impact class, by what an attacker would gain: **high** for accounts or the domain
-(passing on a logon, certificate enrollment, known accounts with a place to log on),
+(passing on a logon, certificate enrollment, known accounts with a place to log on, and, after
+an [assumed-breach](assumed-breach.md) run, service accounts to crack offline),
 **medium** for data or a foothold (shares, exports, SMBv1, trusts, remote management), **low**
 for information (zone transfer, SNMP, WordPress, mail). Within a class, routes that need the
 fewest assumptions come first, then those on most hosts. Every route carries an action per

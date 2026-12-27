@@ -446,3 +446,13 @@ def test_the_reports_telemetry_ends_where_the_marker_began(tmp_path):
     cut = normalize(tmp_path, until="2026-12-19T14:01:00.000000Z")
     count = lambda r: sum(len(v) for v in r.tables.values())  # noqa: E731
     assert count(whole) == 2 and count(cut) == 1
+
+
+def test_a_refused_step_keeps_its_number(tmp_path):
+    log = tmp_path / "a.jsonl"
+    base = {"run_id": "r1", "ts": "2026-12-27T10:00:00Z", "event": "action", "mitre": [],
+            "targets": ["10.66.2.13"], "invocations": []}
+    log.write_text("\n".join(json.dumps({**base, "action": a, "allowed": ok}) for a, ok in
+                             (("ping_sweep", True), ("port_scan", False), ("smb_enum", True))))
+    assert [(s["n"], s["action"]) for s in run_steps(log, "r1")[1]] == [
+        (1, "ping_sweep"), (3, "smb_enum")]

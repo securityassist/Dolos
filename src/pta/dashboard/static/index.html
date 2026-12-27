@@ -15,19 +15,26 @@
       <img src="/logo.png" alt="Dolos" class="logo">
       <span class="tagline mono">attack like red. defend like blue. <span class="purple">think purple.</span></span>
     </div>
+    <!-- live:start -->
     <div class="topbar-right">
       <span id="status-pill" class="pill pill-idle">connecting</span>
       <button id="stop-btn" class="btn btn-danger" hidden>Emergency stop</button>
     </div>
+    <!-- live:end -->
   </header>
 
   <main>
+    <!-- live:start -->
     <div id="banner" class="banner" hidden></div>
+    <!-- live:end -->
 
     <section class="card" id="report-card" hidden>
       <div class="card-head">
         <h2>Report</h2>
         <span id="report-meta" class="muted mono"></span>
+        <!-- live:start -->
+        <button id="save-btn" class="btn btn-quiet" type="button">Download report</button>
+        <!-- live:end -->
       </div>
       <p id="report-planner" class="planner-line"></p>
       <p id="rv-meta" class="rv-meta rv-only" hidden></p>
@@ -220,6 +227,7 @@
       </details>
     </section>
 
+    <!-- live:start -->
     <section class="card" id="config-card">
       <div class="card-head">
         <h2>Configuration</h2>
@@ -298,6 +306,7 @@
         <pre id="log" class="log"></pre>
       </details>
     </section>
+    <!-- live:end -->
   </main>
 
   <footer class="footer">

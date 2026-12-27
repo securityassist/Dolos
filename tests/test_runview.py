@@ -49,6 +49,7 @@ def test_a_host_is_grouped_by_its_ports_first_then_its_maker():
     assert runview.classify({"ports": [9100]}) == ("Printers", "printer")
     assert runview.classify({"ports": [53, 80]})[0] == "Network"
     assert runview.classify({"ports": [88, 389, 445]}) == ("Servers", "domain controller")
+    assert runview.classify({"ports": [53, 88, 389, 445]}) == ("Servers", "domain controller")
     assert runview.classify({"ports": [445]})[0] == "Storage"
     assert runview.classify({"ports": [554]}) == ("Cameras", "IP camera")
     assert runview.classify({"ports": [], "vendor": "Athom B.V."})[1] == "smart-home hub (Homey)"

@@ -71,10 +71,10 @@ def classify(f: dict[str, Any]) -> tuple[str, str]:
     maker = _utf8(str(f.get("vendor") or "")).lower()
     if f.get("skipped") or ports & PRINT:
         return ("Printers", "printer") if ports & PRINT else ("Unknown", "fragile device")
+    if ports & {88, 389} and ports & {445, 135}:      # before DNS: most run that too
+        return "Servers", "domain controller"
     if 53 in ports:
         return "Network", "router or DNS server"
-    if ports & {88, 389} and ports & {445, 135}:
-        return "Servers", "domain controller"
     if ports & {139, 445, 2049}:
         return "Storage", "NAS or file server"
     if ports & VIDEO or "ring" in maker or "hikvision" in maker or "axis" in maker:

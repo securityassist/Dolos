@@ -17,7 +17,8 @@ reads two things with that account:
   become.
 - **Kerberoastable accounts** (`ad_spn_accounts`): the user accounts that carry a service
   principal name. An attacker can ask for a ticket for each and try to crack it offline. Dolos
-  lists them only; it never requests a ticket.
+  lists them only; it never requests a ticket. The report makes them a route to close, with what
+  to do per account.
 
 Both are authenticated LDAP reads over a protected channel (LDAPS). They log on, so a successful
 read is a sign-in event (Windows 4624) and the reads are what the directory logs and Defender for

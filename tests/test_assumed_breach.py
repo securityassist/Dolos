@@ -386,12 +386,14 @@ def test_the_report_shows_the_breach_findings():
         "bind_identity": "svc-recon@dolos.lab", "domain": "dolos.lab", "reason": "",
         "reads": [{"action": "ad_admins", "target": "10.66.2.13", "allowed": True, "reason": ""}],
         "admins": [{"dc": "10.66.2.13", "group": "Domain Admins",
-                    "members": ["Administrator", "svc-sql"]}],
+                    "members": ["Administrator", "svc-sql"]},
+                   {"dc": "10.66.2.13", "group": "Print Operators", "members": []}],
         "spn_accounts": [{"dc": "10.66.2.13", "account": "svc-sql",
                           "spns": ["MSSQLSvc/dc.dolos.lab:1433"]}],
     })
     md = "\n".join(_breach_markdown(Report(window=None, rules=[], coverage=[], run=run)))
     assert "Assumed breach" in md and "svc-recon@dolos.lab" in md
+    assert "**No members listed:** Print Operators." in md and "none readable" not in md
     assert "Domain Admins" in md and "svc-sql" in md and "MSSQLSvc/dc.dolos.lab:1433" in md
     assert SECRET not in md
 
@@ -512,3 +514,19 @@ def test_the_simple_bind_rule_sees_the_account_and_not_the_marker(tmp_path, logg
     report = evaluate(kusto, load_rules("detections"), audit)
     assert not [r.error for r in report.rules if r.error]
     assert [r.key for r in report.rules if r.fired] == (["ldap_simple_bind"] if logged_on else [])
+
+
+def test_a_run_puts_the_service_accounts_in_its_routes(tmp_path, cred, monkeypatch):
+    """From the reads after the last step to the routes in the audit log's run_end."""
+    import random
+
+    from pta.planner import Pacer, SubnetReconPlanner, breach, run_scenario
+
+    ex, _, path = breach_env(tmp_path, cred)
+    monkeypatch.setattr(breach, "run", lambda executor, planner: {
+        "admins": [], "spn_accounts": [{"dc": "10.66.2.13", "account": "svc-sql", "spns": []}]})
+    rng = random.Random(1)
+    planner = SubnetReconPlanner(list(ex.scope.networks), rng)
+    run_scenario(ex, planner, Pacer(rng), seed=1, max_duration_s=600, sleep=lambda s: None)
+    end = [r for r in read_records(path) if r["event"] == "run_end"][-1]
+    assert "kerberoasting" in [p["id"] for p in end["paths"]]

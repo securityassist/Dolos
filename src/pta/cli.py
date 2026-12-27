@@ -152,6 +152,7 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
     """Run every detection against Kusto, print the verdicts, write report.md/json."""
     from pathlib import Path
 
+    from pta.dashboard.export import write_html
     from pta.detections import evaluate, load_rules, to_markdown
     from pta.telemetry.kusto import Kusto
 
@@ -199,7 +200,9 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
     out.mkdir(parents=True, exist_ok=True)
     (out / "report.md").write_text(to_markdown(report, query_dir=out_dir), encoding="utf-8")
     (out / "report.json").write_text(report.to_json(), encoding="utf-8")
-    print(f"\nwrote {out / 'report.md'} and {out / 'report.json'}")
+    write_html(out / "report.json")
+    print(f"\nwrote {out / 'report.html'} (open or print it), {out / 'report.md'} and "
+          f"{out / 'report.json'}")
     return report
 
 
@@ -214,6 +217,7 @@ def _soc_of(out: Path, run_id: str | None) -> dict | None:
 
 def _add_soc_to_report(out: Path, compare_json: str) -> bool:
     """Render report.md again with part 2 filled in, if report.json is the same run's."""
+    from pta.dashboard.export import write_html
     from pta.detections import to_markdown
     from pta.detections.evaluate import Report
 
@@ -227,6 +231,7 @@ def _add_soc_to_report(out: Path, compare_json: str) -> bool:
     report.soc = soc
     (out / "report.md").write_text(to_markdown(report, query_dir=str(out)), encoding="utf-8")
     (out / "report.json").write_text(report.to_json(), encoding="utf-8")
+    write_html(out / "report.json")
     return True
 
 

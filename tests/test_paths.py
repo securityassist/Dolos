@@ -73,7 +73,7 @@ def test_each_rule_fires_on_its_own_evidence_only(path):
 
 
 def test_every_rule_is_covered_above():
-    assert len(EVIDENCE) == len(RULES)
+    assert len(EVIDENCE) + 1 == len(RULES)      # and kerberoasting: assumed breach only
 
 
 def test_what_was_not_measured_or_is_in_order_gives_no_path():
@@ -279,3 +279,31 @@ def test_a_model_sentence_may_only_use_the_routes_own_facts():
     model = summary([path, high], [{"id": "file-shares", "reason": "Open to anyone."}])
     assert model["by_model"] and model["lines"][0]["reason"] == "Open to anyone."
     assert model["lines"][0]["facts"] == "MEDIUM, 1 host: 10.66.2.12"
+
+
+BREACH = {"admins": [{"dc": DC, "group": "Domain Admins", "members": ["Administrator", "SVC-sql"]},
+                     {"dc": DC, "group": "Backup Operators", "members": []}],
+          "spn_accounts": [{"dc": DC, "account": "svc-sql", "spns": ["MSSQLSvc/dc:1433"]},
+                           {"dc": DC, "account": "svc-web", "spns": ["HTTP/web"]}]}
+
+
+@pytest.mark.parametrize("hosts", [{}, {DC: host(DC, [88, 389])}])   # found by the run or not
+def test_service_accounts_read_in_assumed_breach_are_a_route(hosts):
+    from pta.planner.graph import attack_graph
+
+    (p,) = attack_paths(hosts, {}, BREACH)
+    assert (p["id"], p["impact"], p["hosts"]) == ("kerberoasting", "high", [DC])
+    assert p["steps"][0]["technique"] == "T1558.003"
+    assert "svc-sql, svc-web" in p["evidence"][0]
+    assert p["evidence"][1:] == [f"{DC} lists svc-sql as a member of Domain Admins"]
+    (do,) = p["actions"]
+    assert do["host"] == DC and "take svc-sql out of Domain Admins" in do["do"]
+    assert "svc-web out of" not in do["do"]
+    graph = attack_graph([p], [{"ip": DC}])
+    assert {e["to"] for e in graph["edges"]} == {DC, "accounts"}
+    assert "needs one" in graph["nodes"][0]["detail"]
+
+
+@pytest.mark.parametrize("breach", [None, {}, {"admins": BREACH["admins"], "spn_accounts": []}])
+def test_without_service_accounts_there_is_no_such_route(breach):
+    assert attack_paths({DC: host(DC, [88, 389])}, {}, breach) == []

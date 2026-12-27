@@ -67,13 +67,16 @@ def run_steps(audit_path: str | Path, run_id: str) -> tuple[list[str], list[dict
     mine = [r for r in records if r.get("run_id") == run_id]
     sources = next((list(r.get("source_ips") or []) for r in mine
                     if r.get("event") == "run_start"), [])
-    steps = []
+    steps, n = [], 0
     for r in mine:
-        if r.get("event") != "action" or not r.get("allowed"):
+        if r.get("event") != "action":
+            continue
+        n += 1      # a refused step sent nothing, but keeps its number as everywhere else
+        if not r.get("allowed"):
             continue
         end = _parse(r["ts"])
         took = sum(float(i.get("duration_s") or 0) for i in r.get("invocations") or [])
-        steps.append({"n": len(steps) + 1, "action": r.get("action"),
+        steps.append({"n": n, "action": r.get("action"),
                       "techniques": list(r.get("mitre") or []),
                       "targets": list(r.get("targets") or []),
                       "begin": end - timedelta(seconds=took),

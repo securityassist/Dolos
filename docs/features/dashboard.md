@@ -20,6 +20,11 @@ drawn from the same routes as the report, which has it as text under *Routes at 
 shows the network level that unauthenticated recon can see; it does not read Active
 Directory's permissions.
 
+**Download report** saves the report card as one HTML file, the same as `out/report.html`. It
+opens in any browser without Dolos and loads nothing from elsewhere, so you can hand it over or
+print it (to paper or PDF, on a light page, without the query and the full text report). It holds
+addresses, account names and weaknesses of your network: share it as you would `report.md`.
+
 The report card is laid out for the people who act on it, in three parts:
 
 - **Summary:** tiles (live hosts, routes to close, known exploited vulnerabilities, whether your

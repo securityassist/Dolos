@@ -19,7 +19,9 @@ function takeToken() {
   }
   return sessionStorage.getItem("dolos-token");
 }
-const TOKEN = takeToken();
+// The report as a file of its own (export.py) carries its data; there is no server behind it.
+const SAVED = $("report-data");
+const TOKEN = SAVED ? null : takeToken();
 
 // --- tiny DOM helper -----------------------------------------------------------------
 
@@ -443,6 +445,15 @@ function selectable(node, label, open) {
   return node;
 }
 
+// The techniques of a line, whole: "T1110.003 +1" when they do not all fit.
+function routeLabel(edges, room) {
+  const all = [...new Set(edges.map((e) => e.label))];
+  let n = all.length;
+  const text = () => all.slice(0, n).join(", ") + (n < all.length ? ` +${all.length - n}` : "");
+  while (n > 1 && text().length > room) n--;
+  return text();
+}
+
 function renderGraph(graph) {
   const box = $("graph-box");
   const has = graph && (graph.edges || []).length;
@@ -497,11 +508,11 @@ function renderGraph(graph) {
       const worst = edges.map((e) => e.outcome).sort((a, b) => OUTCOME_RANK[a] - OUTCOME_RANK[b])[0];
       cls = `g-edge ${EDGE_CLASS[worst] || "misconfig"}`;
       label = svg("text", { x: ex - 8, y: y2 - 7, "text-anchor": "end" },
-        cut(edges.map((e) => e.label).join("; "), 46));
+        cut(edges.map((e) => e.label).join("; "), Math.min(46, Math.floor((ex - sx - 16) / 6.5))));
     } else {
       const impact = edges.map((e) => e.impact).sort((a, b) => (IMPACT_ORDER[a] ?? 3) - (IMPACT_ORDER[b] ?? 3))[0];
       cls = `g-edge route impact-${impact}`;
-      label = svg("text", { x: sx + 8, y: y1 - 7 }, cut([...new Set(edges.map((e) => e.label))].join(", "), 24));
+      label = svg("text", { x: sx + 8, y: y1 - 7 }, routeLabel(edges, Math.floor((ex - sx - 12) / 6.5)));
     }
     const g = svg("g", { class: cls }, svg("path", { class: "hit", d }), svg("path", { class: "line", d }), label);
     const title = kind === "weakness" ? `Dolos → ${to}` : `${from} → ${(graph.nodes.find((n) => n.id === to) || {}).label}`;
@@ -674,6 +685,30 @@ function render(view) {
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
 
+// --- the report as a file --------------------------------------------------------------
+
+async function saveReport() {
+  try {
+    const res = await fetch("/api/report.html", { headers: { "X-Dolos-Token": TOKEN || "" } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const run = (last && last.report && last.report.run) || {};
+    const a = el("a");
+    a.href = url;
+    a.download = `dolos-report-${run.run_id || "run"}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (err) {
+    showBanner(`The report could not be saved: ${err.message}`);
+  }
+}
+
+// On paper nothing can be opened, so everything is (print leaves out the full report and the
+// query: app.css).
+window.addEventListener("beforeprint", () => {
+  for (const d of document.querySelectorAll("#report-card details")) d.open = true;
+});
+
 // --- actions -------------------------------------------------------------------------
 
 async function act(path, body, okText) {
@@ -686,31 +721,33 @@ async function act(path, body, okText) {
   await refresh();
 }
 
-$("start-btn").addEventListener("click", () => {
-  const cfg = (last && last.config) || {};
-  const ok = window.confirm(
-    `Start a run against ${(cfg.scope || []).join(", ")}?\n\n` +
-    `Excluded: ${(cfg.exclude || []).join(", ") || "nothing"}\n` +
-    `Planner: ${cfg.planner === "llm" ? `local LLM agent ${cfg.llm_model || ""}` : "scripted (no AI, test configuration)"}\n` +
-    `Pace: ${$("pace-select").value || cfg.pace || "normal"}\n` +
-    `Authorized by: ${cfg.authorization ? cfg.authorization.by : "?"}`);
-  if (!ok) return;
-  const raw = $("seed-input").value.trim();
-  const pace = $("pace-select").value || null;
-  act("/api/start", { seed: raw === "" ? null : Number(raw), pace },
-    cfg.planner === "llm" ? "Run started; the local model chooses every step (on a CPU each "
-      + "step takes a while)." : "Run started.");
-});
+function listen() {
+  $("start-btn").addEventListener("click", () => {
+    const cfg = (last && last.config) || {};
+    const ok = window.confirm(
+      `Start a run against ${(cfg.scope || []).join(", ")}?\n\n` +
+      `Excluded: ${(cfg.exclude || []).join(", ") || "nothing"}\n` +
+      `Planner: ${cfg.planner === "llm" ? `local LLM agent ${cfg.llm_model || ""}` : "scripted (no AI, test configuration)"}\n` +
+      `Pace: ${$("pace-select").value || cfg.pace || "normal"}\n` +
+      `Authorized by: ${cfg.authorization ? cfg.authorization.by : "?"}`);
+    if (!ok) return;
+    const raw = $("seed-input").value.trim();
+    const pace = $("pace-select").value || null;
+    act("/api/start", { seed: raw === "" ? null : Number(raw), pace },
+      cfg.planner === "llm" ? "Run started; the local model chooses every step (on a CPU each "
+        + "step takes a while)." : "Run started.");
+  });
 
+  $("approve-btn").addEventListener("click", () => {
+    const skip = [...skipped];
+    act("/api/approve", { skip_hosts: skip },
+      skip.length ? `Approved; skipping ${skip.join(", ")}.` : "Approved.");
+  });
 
-$("approve-btn").addEventListener("click", () => {
-  const skip = [...skipped];
-  act("/api/approve", { skip_hosts: skip },
-    skip.length ? `Approved; skipping ${skip.join(", ")}.` : "Approved.");
-});
-
-// An emergency stop does not ask "are you sure".
-$("stop-btn").addEventListener("click", () => act("/api/stop", {}, "Stop sent."));
+  // An emergency stop does not ask "are you sure".
+  $("stop-btn").addEventListener("click", () => act("/api/stop", {}, "Stop sent."));
+  $("save-btn").addEventListener("click", saveReport);
+}
 
 // --- polling -------------------------------------------------------------------------
 
@@ -727,5 +764,10 @@ async function refresh() {
   }
 }
 
-refresh();
-setInterval(refresh, POLL_MS);
+if (SAVED) {
+  renderReport({ report: JSON.parse(SAVED.textContent) });
+} else {
+  listen();
+  refresh();
+  setInterval(refresh, POLL_MS);
+}

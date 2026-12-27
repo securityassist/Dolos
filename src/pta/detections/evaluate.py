@@ -1025,8 +1025,14 @@ def _breach_markdown(report: Report) -> list[str]:
     if admins:
         lines += ["**Privileged group members** (who an intruder would try to become):", ""]
         for g in admins:
-            members = ", ".join(_cell(m, 60) for m in g.get("members") or []) or "(none readable)"
-            lines.append(f"- **{_cell(g.get('group', '?'), 60)}**: {members}")
+            if g.get("members"):
+                members = ", ".join(_cell(m, 60) for m in g["members"])
+                lines.append(f"- **{_cell(g.get('group', '?'), 60)}**: {members}")
+        empty = [_cell(g.get("group", "?"), 60) for g in admins if not g.get("members")]
+        if empty:
+            lines.append(f"- **No members listed:** {', '.join(empty)}. Most likely empty. The "
+                         "directory does not list accounts that have the group as their primary "
+                         "group, or members this account may not read.")
         lines.append("")
     if spn:
         lines += ["**Kerberoastable accounts** (a service principal name, so an intruder can ask "

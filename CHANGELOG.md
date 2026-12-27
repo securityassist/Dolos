@@ -7,6 +7,25 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+### Added
+
+- **The report as one HTML file**: `out/report.html`, written next to `report.md`, with the
+  dashboard's network map, attack graph, ATT&CK matrix, timeline and hunt table. It opens
+  without Dolos, loads nothing from elsewhere, and prints on a light page (or to PDF).
+  **Download report** in the dashboard saves the same file. `dolos compare` updates it.
+- **Service accounts as a route to close.** After an assumed-breach run, accounts with a service
+  principal name are a route of their own (Kerberoasting, high impact) in the work list and the
+  attack graph, with an action per account. Dolos still requests no ticket.
+
+### Fixed
+
+- The dashboard kept a run that ended on its time limit at *Follow-ups*, in red, although its
+  report was there. It now shows every phase as done; the reason the run ended stays next to it.
+- A step has the same number everywhere in the report: a refused step now counts in every table.
+- The assumed-breach section no longer calls an empty group "none readable".
+- The network map calls a domain controller that also serves DNS a domain controller, not a router.
+- A long label in the attack graph no longer disappears behind the Dolos box.
+
 ## [1.2.0] - 2026-12-27
 
 ### Upgrading from 1.1.0

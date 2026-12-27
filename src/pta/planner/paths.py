@@ -16,7 +16,7 @@ The report turns the paths into a work list: each path has a fixed impact class,
 attacker would gain, and a concrete action per host. There is no risk score.
 
   * high: accounts or the domain (passing on a logon, certificate enrollment, known
-    accounts with a place to log on);
+    accounts with a place to log on, service accounts to crack offline);
   * medium: data or a foothold (file shares, NFS exports, SMBv1, trusts, remote management);
   * low: information that helps plan an attack (zone transfer, SNMP, WordPress, mail).
 
@@ -317,6 +317,40 @@ def _remote_management(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
         "Remote logons that do not come from the management network.")
 
 
+def _in_groups(account: str, breach: dict[str, Any]) -> list[str]:
+    """The privileged groups that list this account as a direct member."""
+    return [str(g.get("group")) for g in breach.get("admins") or []
+            if account.lower() in {str(m).lower() for m in g.get("members") or []}]
+
+
+def _kerberoast(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
+    """Only after an assumed-breach run: the supplied account read which accounts have a
+    service principal name. Any account in the domain can do the same."""
+    breach = net.get("breach") or {}
+    found: dict[str, list[str]] = {}
+    for a in breach.get("spn_accounts") or []:
+        found.setdefault(str(a["dc"]), []).append(str(a["account"]))
+    if not found:
+        return None
+    evidence = [f"{ip} lists {_n(len(names), 'account')} with a service principal name to any "
+                f"account in the domain: {_names(names)}" for ip, names in found.items()]
+    for ip, names in found.items():
+        for name in names:
+            if groups := _in_groups(name, breach):
+                evidence.append(f"{ip} lists {_safe(name)} as a member of {_names(groups)}")
+    return AttackPath(
+        "kerberoasting", "Service accounts whose password can be guessed offline",
+        _sorted(list(found)), evidence,
+        [("ask for a service ticket and guess the account's password offline", "T1558.003"),
+         ("log on as the service account", "T1078.002")],
+        ["the attacker holds any one account in the domain, as this run did",
+         "the service account has a password that can be guessed; Dolos asked for no ticket"],
+        "Use group managed service accounts, or random passwords of at least 25 characters; "
+        "allow only AES for their tickets, and keep them out of privileged groups.",
+        "Service ticket requests (Windows event 4769) for several service accounts from one "
+        "source in a short time, or with RC4 encryption (type 0x17).")
+
+
 WEB_PORTS = {80, 443, 8000, 8008, 8080, 8443, 8888}
 
 
@@ -364,13 +398,14 @@ def _known_exploited(hosts: Hosts, net: dict[str, Any]) -> AttackPath | None:
 
 
 RULES: tuple[Callable[[Hosts, dict[str, Any]], AttackPath | None], ...] = (
-    _known_exploited, _password_spraying, _smb_relay, _smbv1, _open_shares, _nfs_exports,
-    _snmp_public, _zone_transfer, _wordpress, _phishing, _remote_management, _adcs_web, _trusts)
+    _known_exploited, _password_spraying, _kerberoast, _smb_relay, _smbv1, _open_shares,
+    _nfs_exports, _snmp_public, _zone_transfer, _wordpress, _phishing, _remote_management,
+    _adcs_web, _trusts)
 
 
 IMPACT: dict[str, str] = {
     "known-exploited": "high", "password-spraying": "high", "smb-relay": "high",
-    "adcs-web-enrollment": "high",
+    "adcs-web-enrollment": "high", "kerberoasting": "high",
     "file-shares": "medium", "nfs-exports": "medium", "smbv1": "medium",
     "domain-trusts": "medium", "remote-management": "medium",
     "zone-transfer": "low", "snmp-public": "low", "wordpress": "low", "phishing": "low",
@@ -387,7 +422,8 @@ IMPACT_ORDER = {"high": 0, "medium": 1, "low": 2}
 MITIGATIONS = {
     "M1015": "Active Directory Configuration", "M1016": "Vulnerability Scanning",
     "M1017": "User Training", "M1018": "User Account Management",
-    "M1022": "Restrict File and Directory Permissions", "M1027": "Password Policies",
+    "M1022": "Restrict File and Directory Permissions", "M1026": "Privileged Account Management",
+    "M1027": "Password Policies",
     "M1032": "Multi-factor Authentication", "M1035": "Limit Access to Resource Over Network",
     "M1036": "Account Use Policies", "M1037": "Filter Network Traffic",
     "M1041": "Encrypt Sensitive Information", "M1042": "Disable or Remove Feature or Program",
@@ -401,6 +437,10 @@ REFERENCES: dict[str, dict[str, list[str]]] = {
         "microsoft": ["Network access: Do not allow anonymous enumeration of SAM accounts and "
                       "shares",
                       "Network access: Restrict anonymous access to Named Pipes and Shares"]},
+    "kerberoasting": {
+        "mitre": ["M1041", "M1027", "M1026"], "cis": ["5.2", "5.4", "5.5"],
+        "microsoft": ["Group Managed Service Accounts",
+                      "Network security: Configure encryption types allowed for Kerberos"]},
     "smb-relay": {
         "mitre": ["M1037", "M1042"], "cis": ["4.1", "12.2"],
         "microsoft": ["Microsoft network server: Digitally sign communications (always)",
@@ -462,6 +502,16 @@ def _do_accounts(ip: str, h: HostState, net: dict[str, Any]) -> str:
     return "; ".join(todo) or "review which accounts this host confirms to anyone"
 
 
+def _do_kerberoast(ip: str, h: HostState | None, net: dict[str, Any]) -> str:
+    breach = net.get("breach") or {}
+    names = [str(a["account"]) for a in breach.get("spn_accounts") or [] if a["dc"] == ip]
+    todo = [f"give {_names(names)} a random password of at least 25 characters, or replace it "
+            "with a group managed service account", "allow only AES for its Kerberos tickets"]
+    todo += [f"take {_safe(n)} out of {_names(groups)}" for n in names
+             if (groups := _in_groups(n, breach))]
+    return "; ".join(todo)
+
+
 def _do_shares(ip: str, h: HostState, net: dict[str, Any]) -> str:
     names = _shares({ip: h}).get(ip, [])
     return f"remove guest and anonymous access to {_names(names)}"
@@ -490,6 +540,7 @@ def _do_update(ip: str, h: HostState, net: dict[str, Any]) -> str:
 ACTIONS: dict[str, Callable[[str, HostState, dict[str, Any]], str]] = {
     "known-exploited": _do_update,
     "password-spraying": _do_accounts,
+    "kerberoasting": _do_kerberoast,
     "smb-relay": lambda ip, h, n: (
         "require SMB signing (Group Policy 'Microsoft network server: Digitally sign "
         "communications (always)', or 'server signing = mandatory' in Samba)"),
@@ -516,15 +567,18 @@ ACTIONS: dict[str, Callable[[str, HostState, dict[str, Any]], str]] = {
 }
 
 
-def attack_paths(hosts: Hosts, network: dict[str, Any]) -> list[dict[str, Any]]:
+def attack_paths(hosts: Hosts, network: dict[str, Any],
+                 breach: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The paths that follow from these findings, as a work list: by impact class, then
-    fewest assumptions, then most hosts. Each carries what to do on each of its hosts."""
+    fewest assumptions, then most hosts. Each carries what to do on each of its hosts.
+    `breach`: what an assumed-breach run read with its account (planner/breach.py)."""
+    network = {**network, "breach": breach}
     ordered = {ip: hosts[ip] for ip in sorted(hosts, key=ipaddress.ip_address)}
     found = [p for rule in RULES if (p := rule(ordered, network)) is not None]
     found.sort(key=lambda p: (IMPACT_ORDER[IMPACT[p.id]], len(p.assumptions),
                               -len(p.hosts)))   # stable: then rule order
     return [{**asdict(p), "steps": [{"what": w, "technique": t} for w, t in p.steps],
              "impact": IMPACT[p.id], "references": references(p.id),
-             "actions": [{"host": ip, "do": ACTIONS[p.id](ip, ordered[ip], network)}
-                         for ip in p.hosts if ip in ordered]}
+             "actions": [{"host": ip, "do": ACTIONS[p.id](ip, ordered.get(ip), network)}
+                         for ip in p.hosts if ip in ordered or p.id == "kerberoasting"]}
             for p in found]

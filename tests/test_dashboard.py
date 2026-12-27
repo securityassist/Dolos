@@ -1,5 +1,7 @@
 """The local web dashboard: its guards, its API, and that it never renders HTML from data."""
 
+import base64
+import hashlib
 import http.client
 import json
 import re
@@ -231,7 +233,7 @@ def test_the_full_report_comes_along_as_text_and_capped(dash, monkeypatch):
     dashboard.run_dir.update_state(status="finished", started="2000-01-01T00:00:00Z")
     report = call(port, "GET", "/api/state")[1]["report"]
     assert report["markdown"].startswith("# Dolos report") and report["markdown_cut"] is False
-    monkeypatch.setattr("pta.dashboard.server.REPORT_MAX_CHARS", 10)
+    monkeypatch.setattr("pta.dashboard.export.REPORT_MAX_CHARS", 10)
     report = call(port, "GET", "/api/state")[1]["report"]
     assert report["markdown"] == "# Dolos re" and report["markdown_cut"] is True
 
@@ -244,3 +246,66 @@ def test_the_pace_is_checked_before_a_run_starts(dash, monkeypatch):
     assert call(port, "POST", "/api/start", {"pace": "slow"})[0] == 200
     assert seen["args"][-2:] == ["--pace", "slow"]
     assert call(port, "POST", "/api/start", {"pace": "turbo"})[0] == 409
+
+
+def _write_report(out, **extra):
+    out.mkdir(exist_ok=True)
+    data = {"run": {"run_id": "abc123def456", "label": "x"}, **extra}
+    (out / "report.json").write_text(json.dumps(data))
+    (out / "report.md").write_text("# Report\n")
+
+
+def test_a_run_that_hit_its_time_limit_shows_as_done_once_the_report_is_there(dash):
+    _, dashboard = dash
+    dashboard.run_dir.update_state(status="finished", phase="followup",
+                                   stopped="time limit (3600s)")
+    assert dashboard.state()["state"]["phase"] == "followup"    # no report: it stays there
+    dashboard.run_dir.update_state(report="out/report.md")
+    assert dashboard.state()["state"]["phase"] == "done"
+
+
+def test_the_report_can_be_saved_as_one_file(dash, tmp_path):
+    port, _ = dash
+    assert call(port, "GET", "/api/report.html", token="wrong")[0] == 401
+    assert call(port, "GET", "/api/report.html")[0] == 404
+    _write_report(tmp_path / "out")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("GET", "/api/report.html", headers={"X-Dolos-Token": TOKEN})
+    res = conn.getresponse()
+    page = res.read().decode()
+    assert res.status == 200
+    assert res.getheader("Content-Type").startswith("text/html")
+    assert "<title>Dolos report abc123def456</title>" in page
+
+
+def test_the_saved_report_stands_alone_and_cannot_be_broken_out_of(tmp_path):
+    from pta.dashboard.export import write_html
+
+    evil = "</script><script>alert(1)</script><img src=x onerror=alert(1)>"
+    _write_report(tmp_path / "out", rules=[{"name": evil}])
+    page = write_html(tmp_path / "out" / "report.json").read_text()
+    assert "alert(1)</script>" not in page and "<img src=x" not in page
+    block = re.search(r'<script type="application/json" id="report-data">(.*?)</script>', page,
+                      re.DOTALL).group(1)
+    assert json.loads(block)["rules"][0]["name"] == evil        # the text itself is unchanged
+
+    # Nothing is loaded from elsewhere, nothing of the live page is left, and the policy names
+    # exactly the scripts and the style that are in the file.
+    markup = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", page, flags=re.DOTALL)
+    assert not re.search(r'(?:src|href)="(?!data:|#)', markup)
+    for live in ("start-btn", "stop-btn", "save-btn", "config-card", "run-card", 'id="log"'):
+        assert live not in markup, live
+    policy = re.search(r'Content-Security-Policy" content="([^"]*)"', page).group(1)
+    assert "default-src 'none'" in policy and "connect-src" not in policy
+    assert "unsafe" not in policy
+    inline = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
+    assert len(inline) == 2
+    for text in [*inline, re.search(r"<style>(.*?)</style>", page, re.DOTALL).group(1)]:
+        digest = base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
+        assert f"'sha256-{digest}'" in policy
+
+
+def test_no_report_gives_no_file(tmp_path):
+    from pta.dashboard.export import write_html
+
+    assert write_html(tmp_path / "report.json") is None
