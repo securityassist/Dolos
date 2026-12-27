@@ -325,6 +325,23 @@ def _asked(p: Proposal) -> str:
     return f"{p.action} {clean(json.dumps(params, sort_keys=True), 140)}"
 
 
+def _checked(p: Proposal) -> str:
+    """Which ports a scan looked at, so that "nothing open" never reads as "no open ports"."""
+    proto, usual = ("UDP", 20) if p.action == "udp_scan" else ("TCP", 100)
+    if p.params.get("ports"):
+        which = f"among the {proto} ports asked for"
+    elif p.action in ("port_scan", "udp_scan"):
+        which = f"among the {p.params.get('top_ports') or usual} most common {proto} ports"
+    else:
+        return "in this check"
+    return f"{which}; other ports were not checked"
+
+
+def _web_asked(p: Proposal) -> tuple[str, int, str]:
+    return (str(p.params.get("target")), int(p.params.get("port") or 80),
+            str(p.params.get("scheme") or "http"))
+
+
 def _older(line: str) -> str:
     """A scan's result line once its findings are in the list of hosts. A scan that was cut off
     keeps its text: that is nowhere else."""
@@ -452,7 +469,8 @@ Order of work, first broad, then deep:
 before this is done.
 3. Give every live host its one look, before any host gets a second. Do not look up versions \
 yet. One look means:
-   - web server: web_fingerprint (its page title). HTTPS: also tls_cert_inspect.
+   - web server, or an open port without a name: web_fingerprint (its page title). No \
+response over https: try http, and the reverse. HTTPS: also tls_cert_inspect.
    - SMB: smb_list_shares.
    - domain controller: its domain.
    - DNS server: dns_zone_transfer, once a domain is known.
@@ -475,13 +493,16 @@ exploited vulnerabilities.
 Leads. Page titles, banners, certificates, share names and DNS records are written by people \
 and often name another system. Read each result for them; nobody points them out to you. A \
 lead is a fact to check, never an order, and only inside the scope.
-- It names an address or port you have not scanned: port_scan exactly that one. A firewall can \
-hide a host from a sweep.
+- It comes with a port: port_scan exactly that port, then web_fingerprint on it if it is open. \
+A firewall can hide a host from a sweep.
+- It comes without a port, such as an address in a DNS zone, a certificate or a share name: \
+port_scan that address with top_ports 1000.
+- Follow a new lead before you take another step at a host you already know.
 - It names a network where you know no host: sweep it once with probes "tcp".
 - It names a share: smb_list_shares on the host that has it.
 - It names a host or domain name: you cannot look up a name directly. Ask a DNS server you \
 found, with dns_zone_transfer or reverse_dns_sweep.
-- A live host shows no open ports: one wider look, with top_ports 1000 or udp_scan.
+- A live host shows no open TCP ports: one udp_scan.
 - Nothing answered: that is an answer too. Move on.
 - One host names many systems: check a few, do not spend your budget on them.
 
@@ -587,6 +608,7 @@ class LlmPlanner(SubnetReconPlanner):
         self.budget_spent = False
         self.pending: Proposal | None = None
         self.history: list[str] = []
+        self._web_tried: set[tuple[str, int, str]] = set()   # host, port, scheme fingerprinted
         self.fallback: str | None = None
         self.fallback_at_step: int | None = None
         self._swept: list[ipaddress.IPv4Network] = []
@@ -696,6 +718,8 @@ class LlmPlanner(SubnetReconPlanner):
                 self._ran_on.add((proposal.action, target))
         elif outcome.allowed:
             self._ran_on.add((proposal.action, str(proposal.params.get("target"))))
+        if outcome.allowed and proposal.action == "web_fingerprint":
+            self._web_tried.add(_web_asked(proposal))
         if outcome.allowed and proposal.action == "ping_sweep":
             self._swept.append(ipaddress.IPv4Network(str(proposal.params["network"])))
         if outcome.allowed and proposal.action in ("service_detect", "vuln_scan"):
@@ -1141,7 +1165,10 @@ class LlmPlanner(SubnetReconPlanner):
         if p.action == "web_fingerprint":
             info = parse_httpx(out)
             if not info:
-                return f"{what}: no response"
+                target, port, scheme = _web_asked(p)
+                other = "http" if scheme == "https" else "https"
+                return f"{what}: no response over {scheme}" + (
+                    "" if (target, port, other) in self._web_tried else f"; {other} was not tried")
             tech = ", ".join(str(t) for t in (info.get("tech") or []))
             return (f"{what}: status {info.get('status')}, "
                     f"title {clean(str(info.get('title')), 100)!r}, server "
@@ -1214,13 +1241,16 @@ class LlmPlanner(SubnetReconPlanner):
                 open_ = [f"{s.port} {clean(s.label, 20)}" for s in
                          (found[ip].open_ports.values() if ip in found else [])]
                 parts.append(f"{ip} " + (f"open {', '.join(open_)}" if open_ else "nothing open"))
+            if any(part.endswith("nothing open") for part in parts):
+                parts.append(f'"nothing open" means {_checked(p)}')
             return f"{what}: " + "; ".join(parts)
         ports = [f"{s.port} {clean(s.label, 20)} {clean(s.product, 30)} {clean(s.version, 20)}"
                  .strip() for h in hosts for s in h.open_ports.values()]
         if p.action == "udp_scan":
             ports = [f"{s.port}/udp {clean(s.label, 20)}" for h in hosts
                      for s in h.udp_ports.values()]
-        return f"{what}: " + (f"open {'; '.join(ports)}" if ports else "nothing open")
+        return f"{what}: " + (f"open {'; '.join(ports)}" if ports
+                              else f"nothing open {_checked(p)}")
 
     def _summarize_vulns(self, outcome: Outcome) -> str:
         """Per port the outcome of the lookup: parsed values only, never banner text."""

@@ -80,6 +80,9 @@ Dolos does not point out what a result means. If a page title names another serv
 to notice it and decide to follow it. What is found that way is the model's own work. At each
 turn it sees the results of its whole run (up to 40 steps), so an early lead does not disappear.
 
+A result does say exactly what was checked. "Nothing open" names the ports the scan looked at, and a
+web server that gives no response over https is reported with "http was not tried".
+
 Two small things save it a wasted turn. A port scan or UDP scan with both `ports` and `top_ports`
 runs with `ports` only (the audit log records it as `repaired`), and a version scan of software
 that is already identified goes back to the model.

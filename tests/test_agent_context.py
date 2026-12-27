@@ -142,3 +142,39 @@ def test_a_scan_result_is_not_repeated_once_the_hosts_list_has_it():
     assert "step 1: port_scan" in text and "open 80 http?" not in text
     for kept in ("nothing open", "cut off", "open door", "open 81", "open 83"):
         assert kept in text
+
+
+def nmap_xml(*ports):
+    found = "".join(f'<port protocol="tcp" portid="{p}"><state state="open"/></port>'
+                    for p in ports)
+    return (f'<nmaprun><host><status state="up"/><address addr="{IP}" addrtype="ipv4"/>'
+            f'<ports>{found}</ports></host>'
+            '<runstats><finished exit="success"/></runstats></nmaprun>')
+
+
+def learned(planner, action, out, **params):
+    planner.observe(Proposal(action, {"target": IP, **params}, "", str(len(planner.history))),
+                    Outcome(action, True, results=[ProcResult([], 0, out, "", 0.0)]))
+    return planner.history[-1]
+
+
+def test_nothing_open_says_which_ports_were_checked():
+    planner = planner_with()
+    wide = learned(planner, "port_scan", nmap_xml(), top_ports=1000)
+    assert wide.endswith("nothing open among the 1000 most common TCP ports; "
+                         "other ports were not checked")
+    assert "100 most common TCP" in learned(planner, "port_scan", nmap_xml())
+    assert "the TCP ports asked for" in learned(planner, "port_scan", nmap_xml(), ports=[8443])
+    assert "20 most common UDP" in learned(planner, "udp_scan", nmap_xml())
+    assert "not checked" not in learned(planner, "port_scan", nmap_xml(81), ports=[81])
+    several = learned(planner, "port_scan", nmap_xml(), target=None, targets=[IP, "192.0.2.6"])
+    assert several.count("other ports were not checked") == 1      # said once, not per host
+
+
+def test_no_response_names_the_other_scheme_until_it_was_tried():
+    planner = planner_with(8443)
+    first = learned(planner, "web_fingerprint", "", port=8443, scheme="https")
+    assert first.endswith("no response over https; http was not tried")
+    assert learned(planner, "web_fingerprint", "", port=8443).endswith("no response over http")
+    # another port says nothing about this one
+    assert learned(planner, "web_fingerprint", "", port=81).endswith("https was not tried")

@@ -36,6 +36,9 @@ Security fixes are marked **Security**.
 - What is still open, as shown to the model, is now only what was never covered: networks not
   swept and hosts not port-scanned. A line that asked for software versions is gone: it outweighed
   the instructions.
+- A result tells the model what was checked: "nothing open" names the ports a scan looked at, and
+  a web server that gave no response over https says whether http was tried. The instructions say
+  how to follow a lead with a port and one without, and to do so before another step at a known host.
 - A port scan or UDP scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
   version scan of software that is already identified goes back to the model.
 - The page titles a run read stay in what the model knows, like shares and users already did, and
