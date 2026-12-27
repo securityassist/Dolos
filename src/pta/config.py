@@ -248,9 +248,10 @@ class RunConfig(BaseModel):
     # SIEM for it and see which logs arrive. false sends nothing.
     log_marker: bool = True
     audit_path: str = "out/audit.jsonl"
-    # Where Dolos's own telemetry goes after a run: kusto (the local emulator) or none. A sink
-    # that sends it to your own Sentinel is planned, not built, so `sentinel` is refused.
-    sink: Literal["none", "kusto"] = "kusto"
+    # After a run: `sensor` reads what Dolos's own sensor recorded and writes the report, `none`
+    # writes no report. `kusto` is the old name of `sensor` and still works. A sink that sends
+    # telemetry to your own Sentinel is planned, not built, so `sentinel` is refused.
+    sink: Literal["none", "sensor", "kusto"] = "sensor"
     # Opt-in assumed-breach mode: authenticated, read-only AD reconnaissance with one supplied
     # account. None (the default) keeps Dolos credential-free; the default actions are unchanged.
     assumed_breach: AssumedBreach | None = None
@@ -259,7 +260,7 @@ class RunConfig(BaseModel):
     @classmethod
     def _sink_built(cls, v: object) -> object:
         if v == "sentinel":
-            raise ValueError("sink: sentinel is planned, not built yet; use kusto or none. "
+            raise ValueError("sink: sentinel is planned, not built yet; use sensor or none. "
                              "Dolos sends nothing to Sentinel.")
         return v
 

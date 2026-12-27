@@ -6,7 +6,7 @@ an intruder comes there. The run shows where it did, so the report names the **t
 where a decoy pays off most, picked one at a time:
 
 1. **What your SOC missed:** a decoy there gives an alert where detection falls short. From
-   `dolos compare` when you ran it; until then from the Dolos rule pack, and the report says so.
+   `dolos compare`. Until you ran it only the next two count, and the report says so.
 2. **What it adds:** each place covers what the earlier picks did not, so two file servers do
    not take two of the three places while a technique is still uncovered.
 3. **How early the intruder came there:** a decoy at step 3 fires before it has learned much.

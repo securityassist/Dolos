@@ -338,14 +338,6 @@ function renderResults(view) {
 
 const IMPACT = { high: "bad", medium: "warn", low: "muted" };
 
-const VERDICT = {
-  "detected": ["caught", "ok"],
-  "blind spot": ["not caught", "bad"],
-  "no telemetry": ["no telemetry", "warn"],
-  "no network trace": ["no network trace", "muted"],
-};
-
-const QUERY_FILES = ["sentinel_query.kql", "splunk_query.spl", "elastic_query.esql"];
 
 let renderedReport = null;
 
@@ -573,7 +565,7 @@ function renderReport(view) {
     facts.push(el("li", {}, el("strong", {}, "Your SOC: "),
       `your SIEM saw ${seen} of ${total} techniques this run executed.`));
   } else {
-    facts.push(el("li", {}, el("strong", {}, "Your SOC: "), "not checked yet; see part 2."));
+    facts.push(el("li", {}, el("strong", {}, "Your SOC: "), "its detection has not been checked yet; see part 2."));
   }
   $("summary-facts").replaceChildren(...facts);
   // With the run view (view.js), its tiles say all of this and more.
@@ -617,59 +609,6 @@ function renderReport(view) {
   const quiet = findings.filter((f) => !open.includes(f)).map((f) => f.ip);
   $("hosts-quiet").textContent = quiet.length ? `No open ports found on: ${quiet.join(", ")}.` : "";
 
-  // Part 2: the user's SIEM (from `dolos compare`), and the sensor as a witness.
-  const soc = rep.soc || null;
-  $("soc-todo").hidden = !!soc;
-  $("soc-box").hidden = !soc;
-  const dir = rep.query_dir || "out";
-  $("soc-queries").textContent = QUERY_FILES.map((q) => `${dir}/${q}`).join(", ");
-  if (soc) {
-    const [seen, total] = socCounts(soc);
-    $("soc-summary").textContent = `Your SIEM saw ${seen} of ${total} techniques this run ` +
-      `executed (${(soc.alerts || []).length} alerts on the Dolos host). Missed: the run did ` +
-      "it and no alert on the Dolos host covers it around that time.";
-    replaceRows($("soc-table").tBodies[0], (soc.techniques || []).map((t) => el("tr", {},
-      el("td", { cls: "mono" }, t.technique),
-      el("td", { cls: "mono" }, (t.actions || []).join(", ")),
-      el("td", {}, t.verdict === "detected"
-        ? badge("seen", "ok") : t.verdict === "missed" ? badge("missed", "bad") : badge(t.verdict, "muted"),
-      t.verdict === "detected" ? ` ${(t.alerts || []).join(", ")}` : ""),
-      el("td", {}, t.todo || "–"))));
-  }
-  const coverage = rep.coverage || [];
-  // Appendix: the Dolos rule pack on Dolos's own sensor.
-  const gaps = coverage.filter((c) => c.gap);
-  $("gaps-summary").textContent = coverage.length
-    ? `The rules caught ${coverage.filter((c) => c.verdict === "detected").length} of ` +
-      `${coverage.length} techniques this run executed.` : "";
-  $("gaps-box").hidden = !gaps.length;
-  replaceRows($("gaps-table").tBodies[0], gaps.map((c) => el("tr", {},
-    el("td", { cls: "mono" }, c.technique),
-    el("td", {}, badge(c.gap, c.gap === "not visible" ? "bad" : "warn")),
-    el("td", {}, c.todo || ""))));
-  replaceRows($("coverage-table").tBodies[0], coverage.map((c) => {
-    const verdict = c.verdict || (c.detected ? "detected" : "blind spot");
-    const [label, kind] = VERDICT[verdict] || [verdict, "muted"];
-    return el("tr", {},
-      el("td", { cls: "mono" }, c.technique),
-      el("td", { cls: "mono" }, (c.actions || []).join(", ")),
-      el("td", { cls: "mono" }, (c.seen_by || []).join(", ") || "–"),
-      el("td", { cls: "mono" }, (c.rules_fired || []).join(", ") || "–"),
-      el("td", {}, badge(label, kind)));
-  }));
-  replaceRows($("rules-table").tBodies[0], (rep.rules || []).map((r) => {
-    let result;
-    if (r.error) result = badge("error", "bad");
-    else if (r.fired) result = badge(`fires (${r.rows})`, "ok");
-    else if (r.telemetry === false) result = badge("no telemetry", "warn");
-    else result = badge("does not fire", "muted");
-    return el("tr", { title: r.error || "" },
-      el("td", {}, r.name),
-      el("td", {}, r.severity),
-      el("td", { cls: "mono" }, (r.techniques || []).join(", ")),
-      el("td", {}, (r.sensor ? "sensor set: " : "") + (r.sentinel || "–")),
-      el("td", {}, result));
-  }));
 }
 
 function render(view) {

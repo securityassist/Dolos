@@ -10,15 +10,36 @@ Security fixes are marked **Security**.
 ### Added
 
 - **The report as one HTML file**: `out/report.html`, written next to `report.md`, with the
-  dashboard's network map, attack graph, ATT&CK matrix, timeline and hunt table. It opens
+  dashboard's network map, attack graph, SOC table, timeline and hunt table. It opens
   without Dolos, loads nothing from elsewhere, and prints on a light page (or to PDF).
   **Download report** in the dashboard saves the same file. `dolos compare` updates it.
 - **Service accounts as a route to close.** After an assumed-breach run, accounts with a service
   principal name are a route of their own (Kerberoasting, high impact) in the work list and the
   attack graph, with an action per account. Dolos still requests no ticket.
 
+- **What your SOC should have seen**: one table in the report and the dashboard, a row per
+  technique the run executed. In plain words what Dolos did, whether it was on the network,
+  whether your SIEM saw it and what to do, with what was missed on top. It replaces the ATT&CK
+  matrix and the separate tables; the technique numbers stay as labels.
+- A bar with the report's sections under the logo. It stays in view and counts what your SOC
+  missed and the routes to close.
+
+### Changed
+
+- **A run no longer needs the Kusto emulator.** Dolos reads its sensor's logs directly, which
+  saves a 4.7 GB image and about 800 MB of memory, and a report no longer fails when Kusto is
+  down. `./dolos up` does not start it any more and says how to remove one that still runs.
+- **The report no longer runs Dolos's own detection rules** on your network: whether those fire
+  says nothing about your SOC. The practice lab and `pta evaluate` still check them, and
+  `dolos compare` still names the rule to import for what your SIEM missed.
+- Decoy places are ranked by what your SIEM missed; before `dolos compare` by how much they catch
+  and how early the intruder came.
+- `sink: sensor` is the new name of `sink: kusto`. The old name keeps working.
+
 ### Fixed
 
+- A step that only showed up in logon logs (Kerberos, Samba) counted as not recorded.
+- On a narrow screen the dashboard was wider than the screen.
 - The dashboard kept a run that ended on its time limit at *Follow-ups*, in red, although its
   report was there. It now shows every phase as done; the reason the run ended stays next to it.
 - A step has the same number everywhere in the report: a refused step now counts in every table.

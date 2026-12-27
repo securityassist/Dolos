@@ -101,7 +101,7 @@ fast enough is yours to decide.
   and give both exports: `pta compare alerts.csv telemetry.csv`.
 - An export without these columns still compares; the chain then shows what it has.
 
-The practice lab cannot measure ingestion: Dolos loads its own telemetry into the local Kusto
-engine after the run, not while it happens. The report's section "When each step showed up in
+The practice lab cannot measure ingestion: Dolos reads its own telemetry after the run, not while
+it happens. The report's section "When each step showed up in
 the logs" gives only how long after a step its first row was stamped. Ingestion delay is
 measured in your SIEM.

@@ -31,6 +31,10 @@ def report_data(path: Path) -> dict[str, Any] | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    if data.get("view") and "soc_rows" not in data["view"]:
+        # Written by an older Dolos: work the view out again from the same report.
+        from pta.detections.evaluate import Report
+        data["view"] = json.loads(Report.from_json(json.dumps(data)).to_json())["view"]
     data["path"] = str(path.with_suffix(".md"))
     data["query_dir"] = str(path.parent)   # where the SIEM queries of the run are
     # The whole report, as text: the page renders it without HTML (no innerHTML).

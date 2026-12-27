@@ -51,7 +51,7 @@ The operator and the authorizer are different people.
    time at any pace: on a CPU, plan for about an hour per /24, up to 12 hours.
 8. **Check the sensor.** `./dolos up` and `./dolos start` warn when Zeek cannot record (it
    cannot write its logs, or the host's address changed since `./dolos init`). A run without
-   a recording sensor still maps the network, but its detection report stays empty.
+   a recording sensor still maps the network, but its report cannot say what was visible on it.
 
 ## During a run
 

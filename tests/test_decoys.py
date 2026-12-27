@@ -105,10 +105,10 @@ def test_the_report_names_its_basis_and_says_dolos_placed_nothing():
                              rules_silent=["smb_share_enum"])]
     report = Report(window=None, rules=[], coverage=cov, run=run())
     text = to_markdown(report)
-    assert "## Where to place a decoy" in text
-    assert "the Dolos rule pack" in text and "Dolos placed nothing" in text
-    section = text.split("## Where to place a decoy")[1].split("\n## ")[0]
-    assert "missed: T1135" in section
-    report.soc = {"missed": [], "techniques": []}
-    assert "The gaps are from your SIEM." in to_markdown(report)
+    assert "## Where to place a decoy" in text and "Dolos placed nothing" in text
+    # Nothing is "missed" before the user's own SIEM was asked.
+    assert "missed: T1135" not in text and "to rank them by what your SIEM missed" in text
+    report.soc = {"missed": ["T1135"], "techniques": []}
+    text = to_markdown(report)
+    assert "missed: T1135" in text and "a gap in your SIEM's detection" in text
     assert '"decoys"' in report.to_json()

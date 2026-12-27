@@ -148,16 +148,21 @@ def cmd_kql(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_report(url: str, detections: str, audit: str, out_dir: str):
-    """Run every detection against Kusto, print the verdicts, write report.md/json."""
+def _evaluate_rules(url: str, detections: str, audit: str):
+    """Run every shipped rule in Kusto against the loaded telemetry."""
+    from pta.detections import evaluate, load_rules
+    from pta.telemetry.kusto import Kusto
+
+    return evaluate(Kusto(url), load_rules(detections), audit)
+
+
+def _write_report(report, out_dir: str):
+    """Print what the report says and write report.md, report.json and report.html."""
     from pathlib import Path
 
     from pta.dashboard.export import write_html
-    from pta.detections import evaluate, load_rules, to_markdown
-    from pta.telemetry.kusto import Kusto
+    from pta.detections import to_markdown
 
-    rules = load_rules(detections)
-    report = evaluate(Kusto(url), rules, audit)
     out = Path(out_dir)
     report.soc = _soc_of(out, report.run.run_id if report.run else None)
 
@@ -176,6 +181,19 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
     else:
         print(f"your SOC: not checked yet; run {out_dir}/sentinel_query.kql (or the .spl / "
               ".esql) in your SIEM, export it, then `dolos compare export.csv`")
+    if report.rules:
+        _print_rules(report)
+
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.md").write_text(to_markdown(report, query_dir=out_dir), encoding="utf-8")
+    (out / "report.json").write_text(report.to_json(), encoding="utf-8")
+    write_html(out / "report.json")
+    print(f"\nwrote {out / 'report.html'} (open or print it), {out / 'report.md'} and "
+          f"{out / 'report.json'}")
+    return report
+
+
+def _print_rules(report) -> None:
     print("\nDolos rule pack on Dolos's own sensor (appendix A; not a verdict on your SOC):")
     for r in report.rules:
         if r.error:
@@ -196,14 +214,6 @@ def _write_report(url: str, detections: str, audit: str, out_dir: str):
             print(f"\nwhere the rule pack falls short ({len(report.gaps)}):")
             for c in report.gaps:
                 print(f"  {c.technique:<11} {c.gap:<18} {c.todo}")
-
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "report.md").write_text(to_markdown(report, query_dir=out_dir), encoding="utf-8")
-    (out / "report.json").write_text(report.to_json(), encoding="utf-8")
-    write_html(out / "report.json")
-    print(f"\nwrote {out / 'report.html'} (open or print it), {out / 'report.md'} and "
-          f"{out / 'report.json'}")
-    return report
 
 
 def _soc_of(out: Path, run_id: str | None) -> dict | None:
@@ -237,7 +247,7 @@ def _add_soc_to_report(out: Path, compare_json: str) -> bool:
 
 def cmd_evaluate(args: argparse.Namespace) -> int:
     """Run every detection against the loaded telemetry; report fires / does not fire."""
-    report = _write_report(args.url, args.detections, args.audit, args.out)
+    report = _write_report(_evaluate_rules(args.url, args.detections, args.audit), args.out)
     if any(r.error for r in report.rules):
         return 1
     missing = [k for k in args.require if not any(r.key == k and r.fired for r in report.rules)]
@@ -542,7 +552,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     if not args.dry_run:
         _write_siem_queries(cfg.audit_path)
-    report = args.report or ("field" if cfg.sink == "kusto" and run_dir else "none")
+    report = args.report or ("field" if cfg.sink != "none" and run_dir else "none")
     if report == "none" or summary.stopped == "operator" or args.dry_run:
         return 0
     try:
@@ -554,8 +564,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         since = (started - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         # The report's telemetry ends where the log marker began: it is not part of the run.
         until = (summary.marker or {}).get("started")
-        _load(args.log_dir or f"out/{report}", report, KUSTO_URL, since=since, until=until)
-        _write_report(KUSTO_URL, args.detections, cfg.audit_path, "out")
+        log_dir = args.log_dir or f"out/{report}"
+        if report == "lab":     # the lab also checks the shipped rules, in Kusto
+            _load(log_dir, report, KUSTO_URL, since=since, until=until)
+            _write_report(_evaluate_rules(KUSTO_URL, args.detections, cfg.audit_path), "out")
+        else:
+            from pta.detections import field_report
+            from pta.telemetry import SOURCE_SETS, normalize
+
+            tables = normalize(log_dir, SOURCE_SETS[report], since=since, until=until).tables
+            _write_report(field_report(tables, cfg.audit_path), "out")
         if run_dir:
             run_dir.update_state(status="finished", report="out/report.md")
     except StopRequested:
@@ -770,7 +788,8 @@ def main(argv: list[str] | None = None) -> int:
     # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.
     p.add_argument("--planner", choices=["scripted", "llm"], help=argparse.SUPPRESS)
     p.add_argument("--report", choices=["none", "lab", "field"],
-                   help="after the run: load telemetry into Kusto and write the report")
+                   help="after the run: read the sensor's logs and write the report "
+                        "(lab: also check the shipped rules, in Kusto)")
     p.add_argument("--report-delay", type=float, default=15.0,
                    help="seconds to let the sensors flush before reporting (default 15)")
     p.add_argument("--log-dir", help="sensor logs for the report (default: out/<report>)")
@@ -840,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="fast, normal, slow or crawl (low and slow); default: the config's")
     p.add_argument("--speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--report", choices=["none", "lab", "field"],
-                   help="report source set (default: field if the config's sink is kusto)")
+                   help="report source set (default: field, unless the config's sink is none)")
     p.add_argument("--assumed-breach", action="store_true",
                    help="enable assumed-breach mode (needs an assumed_breach: block in the config)")
     # Test infrastructure: the scripted planner (no AI) for CI and the scorecard. Hidden.

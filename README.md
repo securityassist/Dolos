@@ -67,10 +67,10 @@ installed on the host, and nothing leaves it.
 ```bash
 git clone https://github.com/securityassist/Dolos.git
 cd Dolos/deploy
-./dolos up        # build and start Dolos and the local Kusto engine
+./dolos up        # build and start Dolos
 ./dolos init      # wizard: scope, exclusions, and who authorized the test
 ./dolos start     # run in the background   (./dolos status to follow, ./dolos stop to abort)
-./dolos approve   # continue past the scan results   (./dolos report for the detections)
+./dolos approve   # continue past the scan results   (./dolos report for the result)
 ```
 
 Prefer a browser? `./dolos dashboard` gives you the same controls in a local web page, with

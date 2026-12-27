@@ -114,7 +114,7 @@ def test_executed_technique_without_a_firing_rule_is_a_blind_spot():
     actions = [{"action": "port_scan", "mitre": ["T1046"]},
                {"action": "smb_list_shares", "mitre": ["T1135"]}]
     cov = coverage(rules, [_result("scan", True), _result("shares", False)], actions)
-    report = Report(window=None, rules=[], coverage=cov)
+    report = Report(window=("a", "b"), rules=[_result("scan", True)], coverage=cov)
     assert report.blind_spots == ["T1135"]
     assert cov[1].rules_silent == ["shares"]
     assert "**not caught**" in to_markdown(report)
@@ -319,12 +319,14 @@ def test_the_report_opens_with_the_work_list_then_the_gaps():
                     run=RunTrace("r", {"kind": "llm", "model": "m"}, [], [], paths=[path]))
     md = to_markdown(report)
     order = [md.index(h) for h in ("## Summary", "# Part 1", "## Close these routes",
-                                   "# Part 2", "## Your SIEM", "## Visible on the network",
+                                   "# Part 2", "## What your SOC should have seen",
                                    "# Appendix", "## A. The Dolos rule pack", "### Rules",
-                                   "## C. Evidence per route", "## Who drove the run")]
+                                   "## B. Evidence per route", "## Who drove the run")]
     assert "Where your detection falls short" not in md
     assert order == sorted(order)
     assert ("**References:** ATT&CK mitigations M1037 Filter Network Traffic. "
             "CIS Controls v8.1 safeguards 4.1.") in md
     assert "1. **HIGH: Passing on a logon**" in md and "10.66.2.12: require SMB signing" in md
-    assert "| T1046 | not visible |" in md and "| T1046 | port_scan | no |" in md
+    assert "| T1046 | not visible |" in md
+    assert ("| Scanned for open ports and services (T1046) | **not seen** | "
+            "not checked yet |") in md

@@ -28,7 +28,7 @@ off most: the places the attacker actually came, picked one at a time.
 ## What your SOC sees
 
 **[Detections](detections.md).** 21 Microsoft Sentinel rules that read your logs through
-ASIM, and Sigma versions for other SIEMs. The page also says where the rule pack falls short,
+ASIM, and Sigma versions for other SIEMs. The page also says how to check them,
 and at what pace the rules go blind.
 
 **[Matching a run with your SIEM](siem-matching.md).** Run one query in your SIEM, export the

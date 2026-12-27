@@ -1,14 +1,16 @@
 """What the dashboard's run view shows: one run, arranged for the SOC and for IT.
 
-Built from the report (run trace, coverage, step visibility, rules), never from the network:
+Built from the report (run trace, coverage, step visibility, SIEM check), never from the network:
 every value here was already in the audit log or the sensor's telemetry. It answers, in order:
 
 - what sits where: every live host, grouped by what it most likely is (from its ports and
   maker: a guess, and the page says so), with what is open and which steps went there;
 - what ran when: every step with its tool's start and end in UTC, the command, the ATT&CK
   technique and tactic, what recorded it and how fast, and the agent's thinking time between;
-- what to do: for the SOC (blind spots, rules that fired without their technique), for IT
-  (exposures, most serious first), and for whoever runs Dolos (how the agent used its time).
+- what the SOC should have seen: per technique in plain words, whether it was on the network,
+  whether the user's own SIEM saw it, and what to do;
+- what to do: for IT (exposures, most serious first), and for whoever runs Dolos (how the
+  agent used its time).
 
 Text from scanned hosts (makers, service names, what a step learned) travels as data; the page
 puts it in as text, never as HTML.
@@ -18,6 +20,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from pta.cage.actions import NO_NETWORK_TRACE
 from pta.cage.policy import PACES
 from pta.detections import decoys
 from pta.planner.observe import _utf8
@@ -49,6 +52,23 @@ TECHNIQUES: dict[str, tuple[str, str, str]] = {
                   "wordpress_enum"),
     "T1602.001": ("Data from Configuration Repository: SNMP (MIB Dump)", "TA0009",
                   "snmp_query"),
+}
+# What each technique means here, in plain words: the first column of the SOC table.
+DID = {
+    "T1018": "Looked for live hosts and domain controllers",
+    "T1046": "Scanned for open ports and services",
+    "T1040": "Listened for device names",
+    "T1135": "Asked servers for their file shares",
+    "T1087.002": "Asked for account names in the domain",
+    "T1201": "Read the domain's password policy",
+    "T1482": "Read which domains trust each other",
+    "T1590": "Read the names in TLS certificates",
+    "T1590.002": "Asked DNS servers for names and zones",
+    "T1595.002": "Read which software servers run",
+    "T1595.003": "Tried well-known paths on web servers",
+    "T1589.002": "Asked a mail server which addresses exist",
+    "T1589.003": "Asked WordPress for its authors",
+    "T1602.001": "Read device information over SNMP",
 }
 
 ADMIN = {22, 23, 3389, 5900, 5985, 5986}
@@ -188,27 +208,48 @@ def techniques(run_steps: list[dict[str, Any]], coverage: list[Any],
         out.append({
             "id": tid, "name": name, "tactic": tactic, "tools": tools,
             "steps": [s["n"] for s in ran], "actions": sorted({str(s["action"]) for s in ran}),
-            "verdict": c.verdict if c else ("not run" if not ran else "not checked"),
-            "rules": list(c.rules_fired) if c else [], "seen_by": list(c.seen_by) if c else [],
-            "todo": c.todo if c else None,
+            "seen_by": list(c.seen_by) if c else [],
             "siem": siem[tid].get("verdict") if tid in siem else None,
             "siem_alerts": list(siem[tid].get("alerts") or []) if tid in siem else [],
         })
     return out
 
 
-def false_alarms(rules: list[Any], run_steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Rules that fired while the run executed none of their techniques: in a SOC, a false
-    positive (they matched other traffic from the Dolos host)."""
-    done = {t for s in run_steps if s["status"] != "refused" for t in s["mitre"]}
-    parents = {t.split(".")[0] for t in done}
+SOC_ORDER = ["missed", "unchecked", "seen", "silent"]
+
+
+def soc_rows(report: Any) -> list[dict[str, Any]]:
+    """What the SOC should have seen: per technique the run executed, was it on the network
+    (Dolos's sensor), did the user's own SIEM see it, and what to do. Missed ones first."""
+    if report.run is None:
+        return []
+    siem = {t.get("technique"): t for t in (report.soc or {}).get("techniques") or []}
+    ran = [s for s in steps(report.run, report.steps) if s["status"] != "refused"]
     out = []
-    for r in rules:
-        claims = set(r.techniques)
-        if r.fired and claims and not claims & done \
-                and not any("." not in c and c in parents for c in claims):
-            out.append({"rule": r.key, "techniques": sorted(claims), "rows": r.rows})
-    return out
+    for c in report.coverage:
+        mine = [s for s in ran if c.technique in s["mitre"]]
+        checked = siem.get(c.technique) or {}
+        network = ("silent" if c.no_trace else "not measured" if c.visible is None
+                   else "seen" if c.visible else "not seen")
+        verdict = ("silent" if c.no_trace else
+                   {"detected": "seen", "missed": "missed"}.get(checked.get("verdict"),
+                                                                 "unchecked"))
+        if verdict == "missed":
+            todo = checked.get("todo") or "Check that a source that records it reaches your SIEM."
+        else:
+            todo = {"seen": "Nothing: your SIEM saw it.",
+                    "silent": "Nothing: " + "; ".join(
+                        NO_NETWORK_TRACE[a] for a in c.actions if a in NO_NETWORK_TRACE) + ".",
+                    "unchecked": "Look for it in your SIEM with the query of this run."}[verdict]
+        out.append({
+            "id": c.technique, "name": TECHNIQUES.get(c.technique, (c.technique, "", ""))[0],
+            "did": DID.get(c.technique, c.technique), "actions": list(c.actions),
+            "steps": [s["n"] for s in mine],
+            "targets": sorted({t for s in mine for t in s["targets"]}),
+            "network": network, "seen_by": list(c.seen_by), "siem": verdict,
+            "alerts": list(checked.get("alerts") or []) if verdict == "seen" else [],
+            "todo": todo[:1].upper() + todo[1:]})
+    return sorted(out, key=lambda r: (SOC_ORDER.index(r["siem"]), min(r["steps"] or [0])))
 
 
 def time_split(run: Any, run_steps: list[dict[str, Any]]) -> dict[str, float]:
@@ -320,7 +361,7 @@ def build(report: Any, missed: set[str]) -> dict[str, Any] | None:
         "source": run.source, "followups_at": run.followups_at, "segments": segments,
         "tactics": TACTICS, "groups": GROUPS, "steps": run_steps, "hosts": host_list,
         "techniques": techniques(run_steps, report.coverage, report.soc),
-        "false_alarms": false_alarms(report.rules, run_steps), "time": split,
+        "soc_rows": soc_rows(report), "time": split,
         "fixes": fixes(host_list, segments), "quality": quality(run, run_steps, split),
         "decoys": decoys.place(run, missed),
     }

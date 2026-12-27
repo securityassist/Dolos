@@ -87,8 +87,8 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
   run and let it work; on a real network, plan for about an hour per /24 (see
   [Big networks](getting-started.md#big-networks)). A GPU only makes it faster. The CPU times are what the models took on 4 cores in our
   lab; the GPU rows are our estimates, as we have not run Dolos on a GPU yet.
-- **Disk** covers the operating system, the Docker images (Ollama alone is about 8.5 GB, the
-  Kusto emulator 4.7 GB) and the model, with room for logs and reports.
+- **Disk** covers the operating system, the Docker images (Ollama alone is about 8.5 GB) and
+  the model, with room for logs and reports.
 - **Memory** is for the whole VM. The model takes most of it: `qwen3.5:9b` used about 7.5 GB
   on a CPU.
 

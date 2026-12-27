@@ -12,9 +12,8 @@ it in this order.
 - **The summary** says what the run found and what to do first.
 - **Part 1: what an intruder learns.** The hosts and services, the network segments, the known
   exploited vulnerabilities, and the routes to close, most impact first.
-- **Part 2: would your SOC have seen it.** Which techniques the run executed, what Dolos's own
-  sensor recorded, and which shipped rules fired on it. This is Dolos's own view. Your SIEM is
-  step 3.
+- **Part 2: would your SOC have seen it.** Which techniques the run executed, and whether
+  each was on the network, as Dolos's own sensor recorded it. Whether your SOC saw it is step 3.
 
 Details: [The report](features/report.md).
 

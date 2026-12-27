@@ -4,8 +4,8 @@ A decoy only works where an intruder comes. A run shows where that is: which seg
 which servers it asked for shares, which web servers it probed, whether it queried DNS or the
 domain. This module turns that into at most three placements, ranked by:
 
-1. what the SOC missed: a decoy there gives an alert where detection falls short. From `dolos
-   compare` when it ran; else from Dolos's own rule pack, and the report says so;
+1. what the SOC missed, from `dolos compare`: a decoy there gives an alert where detection
+   falls short. Before that check only the next two count, and the report says so;
 2. how early the intruder came there: a decoy at step 3 fires before it has learned much;
 3. how much else it catches.
 

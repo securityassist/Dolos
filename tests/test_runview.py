@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pta.detections import runview
-from pta.detections.evaluate import Report, RuleResult, RunTrace, TechniqueCoverage, to_markdown
+from pta.detections.evaluate import Report, RunTrace, TechniqueCoverage, to_markdown
 from pta.detections.visibility import StepVisibility
 
 
@@ -74,15 +74,43 @@ def test_where_the_time_went_adds_up_to_the_run():
     assert split["tools_s"] + split["timeout_s"] + split["idle_s"] == split["run_s"]
 
 
-def test_a_rule_that_fired_without_its_technique_is_a_false_alarm():
+def _covered(technique, action, **kw):
+    return TechniqueCoverage(technique, [action], [], [], tested=False, **kw)
+
+
+def test_the_soc_table_says_where_it_went_wrong_and_puts_missed_first():
     run = _run()
-    steps = runview.steps(run, VIS)
-    rules = [RuleResult("web_scan", "Web scan", "low", ["T1595.003"], True, 1),
-             RuleResult("sweep", "Sweep", "low", ["T1018"], True, 4),
-             RuleResult("udp", "UDP", "low", ["T1046"], False, 0),
-             RuleResult("parent", "Parent", "low", ["T1018"], True, 1)]
-    assert runview.false_alarms(rules, steps) == [
-        {"rule": "web_scan", "techniques": ["T1595.003"], "rows": 1}]
+    run.steps = [{**run.steps[0], "mitre": ["T1018", "T1046", "T1590"]}]
+    cov = [_covered("T1018", "ping_sweep", visible=True, seen_by=["Zeek conn"]),
+           _covered("T1046", "port_scan", visible=False),
+           _covered("T1590", "tls_cert_inspect", visible=True, no_trace=True)]
+    report = Report(window=("a", "b"), rules=[], coverage=cov, run=run, steps=VIS)
+    before = runview.soc_rows(report)
+    assert {r["id"]: (r["network"], r["siem"]) for r in before} == {
+        "T1018": ("seen", "unchecked"), "T1046": ("not seen", "unchecked"),
+        "T1590": ("silent", "silent")}
+    assert all("your SIEM" in r["todo"] for r in before if r["siem"] == "unchecked")
+
+    report.soc = {"missed": ["T1046"], "techniques": [
+        {"technique": "T1018", "verdict": "detected", "alerts": ["Sweep rule"]},
+        {"technique": "T1046", "verdict": "missed", "todo": "import tcp_port_scan"}]}
+    after = runview.soc_rows(report)
+    assert [(r["id"], r["siem"]) for r in after] == [
+        ("T1046", "missed"), ("T1018", "seen"), ("T1590", "silent")]
+    assert after[0]["todo"] == "Import tcp_port_scan" and after[1]["alerts"] == ["Sweep rule"]
+    md = to_markdown(report)
+    assert "Scanned for open ports and services (T1046) | **not seen** | **missed** |" in md
+
+
+def test_every_technique_dolos_can_run_is_said_in_plain_words():
+    assert set(runview.DID) == set(runview.TECHNIQUES)
+
+
+def test_a_run_without_sensor_logs_does_not_call_anything_unseen():
+    report = Report(window=None, rules=[], coverage=[_covered("T1018", "ping_sweep")],
+                    run=_run(), steps=[])
+    assert runview.soc_rows(report)[0]["network"] == "not measured"
+    assert "recorded nothing during the run" in to_markdown(report)
 
 
 def test_the_fix_list_puts_the_serious_ones_first_and_names_the_fragile_device():
@@ -112,8 +140,9 @@ def test_the_view_and_the_hunt_table_come_with_the_report():
     view = runview.build(report, set())
     assert view["time"]["run_s"] == 3600.0 and len(view["steps"]) == 4
     t1018 = next(t for t in view["techniques"] if t["id"] == "T1018")
-    assert t1018["verdict"] == "detected" and t1018["steps"] == [1]
-    assert next(t for t in view["techniques"] if t["id"] == "T1135")["verdict"] == "not run"
+    assert t1018["seen_by"] == ["Zeek conn"] and t1018["steps"] == [1]
+    assert next(t for t in view["techniques"] if t["id"] == "T1135")["steps"] == []
+    assert [r["id"] for r in view["soc_rows"]] == ["T1018"]
     md = to_markdown(report)
     assert "## Find each step in your SIEM" in md
     assert "| 1 | 10:00:00 | 300 s | T1018 | `nmap 10.0.0.0/24` |" in md

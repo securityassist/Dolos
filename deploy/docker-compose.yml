@@ -5,7 +5,8 @@
 #           only touches what config/scope.yaml allows.
 #   zeek    Dolos's own sensor on ZEEK_INTERFACE (config/sensor.env, written by
 #           `./dolos init`): this host's interface, or a SPAN/mirror port to see more.
-#   kusto   local Kusto emulator (127.0.0.1 only) for the detection report.
+#   kusto   optional (profile "rules"): the Kusto emulator (127.0.0.1 only), only to test the
+#           shipped detection rules with `pta evaluate`. A run and its report do not need it.
 #   ollama  optional (`planner: llm`): the local model that picks the follow-ups, on
 #           127.0.0.1:11434 only. `./dolos llm-pull` downloads the model once.
 #
@@ -87,7 +88,9 @@ services:
       - "127.0.0.1:11434:11434"   # this host only, never the network
 
   kusto:
-    # Microsoft's free Kusto emulator: the same KQL engine Sentinel runs detections on.
+    # Microsoft's free Kusto emulator: the same KQL engine Sentinel runs detections on. Not
+    # started by ./dolos up; `docker compose --profile rules up -d kusto` accepts its EULA.
+    profiles: [rules]
     image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest@sha256:6cd47fd87b26fa820e62db2fad1753e8de2d5227f5b839b30a85ad1bab804b17
     environment:
       ACCEPT_EULA: "Y"

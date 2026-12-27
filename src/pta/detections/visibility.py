@@ -14,6 +14,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -123,21 +124,82 @@ def query(sources: list[str], steps: list[dict[str, Any]]) -> str | None:
         "    Table == 'ASimWebSessionLogs', 'http', Table == 'ASimNetworkSessionLogs', 'conn',"
         " 'kerberos')\n"
         "| extend Seen = iff(EventProduct == 'Zeek', strcat('Zeek ', Log), EventProduct)\n"
+        "| extend Dst = iff(Table == 'ASimAuthenticationEventLogs',"
+        " tostring(column_ifexists('TargetIpAddr', '')),"
+        " tostring(column_ifexists('DstIpAddr', '')))\n"
         "| extend K = 1 | join kind=inner (Steps | extend K = 1) on K\n"
         "| where TimeGenerated between (StepStart .. StepEnd)\n"
-        "| where DstIpAddr == Host or (isnotempty(Range) and ipv4_is_in_range(DstIpAddr, Range))"
+        "| where Dst == Host or (isnotempty(Range) and ipv4_is_in_range(Dst, Range))"
         "\n| summarize SeenBy = make_set(Seen, 20), Rows = count(), First = min(TimeGenerated),"
         " Last = max(TimeGenerated) by N")
 
 
-def step_visibility(kusto: Kusto, audit_path: str | Path, run_id: str) -> list[StepVisibility]:
+def _log_name(table: str, row: dict[str, Any]) -> str:
+    """The source that wrote a row, as `query` names it: "Zeek conn", "Samba"."""
+    product = str(row.get("EventProduct") or "")
+    if product != "Zeek":
+        return product
+    return "Zeek " + (str(row.get("EventOriginalType") or "") or {
+        "ASimDnsActivityLogs": "dns", "ASimWebSessionLogs": "http",
+        "ASimNetworkSessionLogs": "conn"}.get(table, "kerberos"))
+
+
+def match(tables: dict[str, list[dict[str, Any]]], sources: list[str],
+          steps: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """What `query` returns, straight from the normalized rows: per step which sources saw it,
+    how many rows, the first and the last. Needs no database."""
+    own = set(sources)
+    rows: list[tuple[datetime, str, str]] = []
+    for table in TABLES:
+        for row in tables.get(table, []):
+            when = _when(row.get("TimeGenerated"))
+            if when and row.get("SrcIpAddr") in own:
+                # A logon row names its target TargetIpAddr, the other tables DstIpAddr.
+                dst = str(row.get("DstIpAddr") or row.get("TargetIpAddr") or "")
+                rows.append((when, dst, _log_name(table, row)))
+    rows.sort(key=lambda r: r[0])
+    times = [r[0] for r in rows]
+    out: dict[int, dict[str, Any]] = {}
+    for s in steps:
+        hosts, ranges = set(), []
+        for target in s["targets"]:
+            try:
+                net = ipaddress.ip_network(target, strict=False)
+            except ValueError:
+                continue
+            if net.num_addresses == 1:
+                hosts.add(str(net.network_address))
+            else:
+                ranges.append(net)
+        hits = [(when, log) for when, dst, log in
+                rows[bisect_left(times, s["start"]):bisect_right(times, s["end"])]
+                if dst in hosts or any(_inside(dst, net) for net in ranges)]
+        if hits:
+            out[s["n"]] = {"SeenBy": sorted({log for _, log in hits}), "Rows": len(hits),
+                           "First": hits[0][0], "Last": hits[-1][0]}
+    return out
+
+
+def _inside(ip: str, net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    try:
+        return ipaddress.ip_address(ip) in net
+    except ValueError:
+        return False
+
+
+def step_visibility(logs: Kusto | dict[str, list[dict[str, Any]]], audit_path: str | Path,
+                    run_id: str) -> list[StepVisibility]:
+    """Per step what recorded it. `logs` is the sensor's normalized rows per table (a run's own
+    report), or a Kusto engine that holds them (`pta evaluate`)."""
     sources, steps = run_steps(audit_path, run_id)
     seen: dict[int, dict[str, Any]] = {}
     # Passive listening sends nothing: other steps' traffic in its time span is not its own.
-    text = query(sources, [s for s in steps if s["action"] not in SENDS_NOTHING])
-    if text:
+    sent = [s for s in steps if s["action"] not in SENDS_NOTHING]
+    if isinstance(logs, dict):
+        seen = match(logs, sources, sent)
+    elif text := query(sources, sent):
         try:
-            for row in kusto.query(text):
+            for row in logs.query(text):
                 seen[int(row["N"])] = row
         except KustoError:
             seen = {}

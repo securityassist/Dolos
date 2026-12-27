@@ -43,7 +43,7 @@ def test_the_planned_sentinel_sink_is_refused():
     # Not built yet: accepting it would suggest telemetry goes to Sentinel.
     with pytest.raises(ValidationError, match="planned, not built"):
         RunConfig(scope=["10.66.2.0/24"], environment="lab", sink="sentinel")
-    for sink in ("kusto", "none"):
+    for sink in ("sensor", "none", "kusto"):
         assert RunConfig(scope=["10.66.2.0/24"], environment="lab", sink=sink).sink == sink
 
 
