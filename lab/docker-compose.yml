@@ -456,7 +456,7 @@ services:
   ollama:
     # The local LLM for `planner: llm` (config/lab-llm.yaml). Started with --profile llm.
     # Internal network only: it cannot reach the internet, and nothing it sees leaves the lab.
-    image: ollama/ollama:0.40.24@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
     profiles: [llm]
     networks:
       lab:
@@ -473,7 +473,7 @@ services:
   ollama-pull:
     # One-off: download the model weights into the shared volume. The only step that uses the
     # internet: make lab-llm-pull (MODEL=qwen3.5:4b by default).
-    image: ollama/ollama:0.40.24@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
     profiles: [llm-pull]
     networks: [models]
     volumes:
