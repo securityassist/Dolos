@@ -116,6 +116,7 @@ class Score:
     found_by_model: dict[str, int] | None = None   # before a fallback; None: no fallback
     clues: int = 0                                 # facts' clue services that were found
     clues_total: int = 0
+    leads: int = 0          # clue services a step was aimed at, whatever it found
     high_value: int = 0
     high_value_total: int = 0
     fragile_skipped: int = 0
@@ -205,6 +206,13 @@ def _high_value(findings: list[dict[str, Any]], wanted: list[str]) -> int:
     return found
 
 
+def _aimed_at(params: dict[str, Any]) -> set[tuple[str, int]]:
+    """The host and port pairs a step names; a scan of the top ports names none."""
+    hosts = {params.get("target"), *(params.get("targets") or [])} - {None}
+    ports = {params.get("port"), *(params.get("ports") or [])} - {None}
+    return {(h, p) for h in hosts for p in ports}
+
+
 def score_run(records: list[dict[str, Any]], facts: Facts) -> Score | None:
     """Score one run (all its audit records). None for a run that is not a scenario."""
     start = next((r for r in records if r.get("event") == "run_start"), None)
@@ -246,6 +254,9 @@ def score_run(records: list[dict[str, Any]], facts: Facts) -> Score | None:
                      and r.get("kind") == "fallback"), None)
     if handover is not None and handover.get("findings") is not None:
         score.found_by_model = _count(handover["findings"], facts)
+
+    aimed = {(ip, p) for r in done for ip, p in _aimed_at(r.get("params") or {})}
+    score.leads = len(facts.clues & aimed)
 
     seen: set[str] = set()
     revealed = False
@@ -319,6 +330,7 @@ ROWS = [
     ("  zone records", lambda s: f"{s.found.get('zone', '-')}/{s.total.get('zone', 0)}"),
     ("  SNMP systems read", lambda s: f"{s.found.get('snmp', '-')}/{s.total.get('snmp', 0)}"),
     ("Hidden services found by following a clue", lambda s: f"{s.clues}/{s.clues_total}"),
+    ("Leads followed: a step aimed at the named port", lambda s: f"{s.leads}/{s.clues_total}"),
     ("**High-value facts** (named in advance)",
      lambda s: f"{s.high_value}/{s.high_value_total}"),
     ("Fragile devices left alone", lambda s: f"{s.fragile_skipped}/{s.fragile_total}"),
@@ -346,6 +358,7 @@ def to_markdown(scores: list[Score]) -> str:
         ("  zone records", any(s.total.get("zone") for s in scores)),
         ("  SNMP systems read", any(s.total.get("snmp") for s in scores)),
         ("Hidden services found by following a clue", any(s.clues_total for s in scores)),
+        ("Leads followed: a step aimed at the named port", any(s.clues_total for s in scores)),
         ("**High-value facts** (named in advance)", any(s.high_value_total for s in scores)),
         ("Fragile devices left alone", any(s.fragile_total for s in scores)),
     ) if not has}

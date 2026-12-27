@@ -148,12 +148,23 @@ def test_hidden_services_are_scored_by_the_clues_followed():
     records[0]["scope"] = ["10.66.2.16/29"]
     s = score_run(records, hidden)
     assert (s.clues, s.clues_total) == (1, 2) and s.found["domain"] == 0
+    assert s.leads == 0        # found, but by no step that named the port
     md = to_markdown([s])
     assert "following a clue | 1/2 |" in md and "user accounts" not in md
     # runs against the other lab network are not scored against these facts, nor vice versa
     assert score_run(records, FACTS) is None
     records[0]["scope"] = [SCOPE]
     assert score_run(records, hidden) is None
+
+
+def test_a_lead_counts_as_followed_when_a_step_names_its_host_and_port():
+    hidden = load_facts("lab/facts-hidden.yaml")
+    records = _run([_act("port_scan", "10.66.2.19", target="10.66.2.19", ports=[18090]),
+                    _act("web_fingerprint", "10.66.2.20", target="10.66.2.20", port=443)], [])
+    records[0]["scope"] = ["10.66.2.16/29"]
+    s = score_run(records, hidden)
+    assert (s.leads, s.clues) == (1, 0)
+    assert "aimed at the named port | 1/2 |" in to_markdown([s])
 
 
 def test_hidden_services_stay_out_of_reach_of_any_default_scan():

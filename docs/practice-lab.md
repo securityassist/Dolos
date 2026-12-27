@@ -11,6 +11,8 @@ Requires Docker with Compose v2.
 | 10.66.2.13 | `dc`: Samba Active Directory domain controller for `dolos.lab` (LDAP, Kerberos, DNS, SMB) | `dc/samba.log`: JSON auth audit with Windows event ids 4624/4625 |
 | 10.66.2.254 / 10.66.3.1 | `router` (`make lab-segments`): forwards to a second segment, drops ping, SSH and RDP towards it | (none) |
 | 10.66.3.10, .11 | `seg-web`, `seg-files` (`make lab-segments`): a web server and a Samba share behind the router | `seg-web/`, `seg-files/` |
+| 10.66.2.253 / 10.66.3.2 | `firewall` (`make lab-firewall`): drops everything towards the management segment, except two ports | (none) |
+| 10.66.2.49 to .53, 10.66.3.20, .21 | `fw-*` (`make lab-firewall`): a small office, and two services behind the firewall | (none) |
 | 10.66.2.100 | `attacker`: `pta` plus the arsenal (nmap, curl, smbclient, rpcclient, httpx, ffuf, ldapsearch, kerbrute, dig) | `audit.jsonl`: the cage's audit log |
 | (attacker's network) | `zeek`: network sensor | `zeek/*.log`: conn, http, dns, ldap, ssh, smb… as JSON |
 | 127.0.0.1:8080 | `kusto`: Kusto emulator with the ASIM tables | (see [Telemetry pipeline](#telemetry-pipeline)) |
@@ -95,6 +97,22 @@ refused or repeated, the printer left alone. With about half the steps it found 
 to four each, so every run reached the one-hour limit after 13 to 16 steps and found one
 share of the two. It is therefore not in the model menu, but any local model can be chosen
 (`./dolos model ministral-3:8b`); with a GPU, its time per step is no longer the limit.
+
+**A fifth scenario: a lead through the firewall.** `make lab-firewall` has an office
+(10.66.2.49 to .53) and a management segment (10.66.3.16/28) behind a firewall. The firewall
+drops everything without an answer, ping included, except two forgotten rules: one port on each
+of two hosts. A sweep therefore finds the segment empty. The intranet's page title names the
+first service behind the firewall, and that service's title names the second. Dolos does not get
+around the firewall: it uses a port that is open, and both segments are in the scope.
+
+The rules were set before measuring, as in the fourth scenario: the same lab and the same 30
+steps for both planners, and a facts file
+([`lab/facts-firewall.yaml`](../lab/facts-firewall.yaml)) that counts every fact and names the
+high-value ones in advance. Tests check that the firewall opens exactly the two named ports, that
+both leads reach the model whole, and that the planner holds no knowledge of this lab. The
+scorecard has a row of its own for a lead that was followed (a step aimed at the named port),
+apart from a service that was found (nmap saw the port open). `PLANNER=scripted make
+lab-firewall` runs the fixed rules, which have no rule for reading a title.
 
 ## Telemetry pipeline
 

@@ -17,8 +17,13 @@ Security fixes are marked **Security**.
   principal name are a route of their own (Kerberoasting, high impact) in the work list and the
   attack graph, with an action per account. Dolos still requests no ticket.
 
+- **`make lab-firewall`**: a practice scenario with a second segment behind a firewall. A sweep
+  finds it empty; only a page title in the office names the way in. The agent scorecard now also
+  counts the leads that were followed.
+
 ### Fixed
 
+- `make lab-down` also stops the containers of the realistic and segments scenarios.
 - The dashboard kept a run that ended on its time limit at *Follow-ups*, in red, although its
   report was there. It now shows every phase as done; the reason the run ended stays next to it.
 - A step has the same number everywhere in the report: a refused step now counts in every table.

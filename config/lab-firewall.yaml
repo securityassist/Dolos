@@ -1,0 +1,25 @@
+# The firewall scenario of the practice lab (make lab-firewall): an office and a management
+# segment behind a firewall that drops everything but two forgotten rules. A sweep finds that
+# segment empty; a page title in the office names the first service in it, and that service
+# names the second. Both planners get the same lab and the same step budget (make passes
+# --max-steps 30), and are scored against lab/facts-firewall.yaml.
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.48/29   # .49-.53: workstations, intranet, files, printer
+  - 10.66.3.16/28   # the management segment, behind the firewall 10.66.2.253
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-27
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: llm        # compare with: make lab-firewall PLANNER=scripted
+llm:
+  model: qwen3.5:9b
+  max_steps: 30
+seed: 42
+max_duration_s: 3600
+audit_path: out/audit.jsonl
+sink: none

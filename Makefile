@@ -1,6 +1,6 @@
 COMPOSE := docker compose -f lab/docker-compose.yml
 
-.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
+.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-firewall lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
 
 demo:              ## the whole story in one command: fresh lab, scenario, telemetry, detections, report
 	bash lab/demo.sh
@@ -51,6 +51,12 @@ lab-segments:      ## which network segments does Dolos see? A second segment be
 	$(COMPOSE) --profile segments --profile segments-route run --rm segment-route
 	$(COMPOSE) exec -T attacker pta run config/lab-segments.yaml $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
 
+lab-firewall:      ## does the agent follow a lead through a firewall? Both planners get 30 steps (PLANNER=scripted, SEED=7)
+	$(COMPOSE) --profile firewall $(if $(filter scripted,$(PLANNER)),,--profile llm) up -d --build --wait
+	$(COMPOSE) --profile firewall --profile firewall-route run --rm firewall-route
+	$(COMPOSE) exec -T attacker pta run config/lab-firewall.yaml --max-steps 30 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
+	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-firewall.yaml --last 1
+
 lab-services:      ## the services around a domain: WordPress, mail, NFS, DNS, SNMP (PLANNER=llm, SEED=7)
 	$(COMPOSE) --profile services $(if $(filter llm,$(PLANNER)),--profile llm) up -d --build --wait
 	$(COMPOSE) exec -T attacker pta run config/lab-services.yaml $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
@@ -72,7 +78,7 @@ lab-logs:          ## follow container output
 	$(COMPOSE) logs -f
 
 lab-down:          ## stop the lab (logs in out/lab are kept)
-	$(COMPOSE) --profile llm --profile hidden --profile services down
+	$(COMPOSE) --profile llm --profile hidden --profile services --profile realistic --profile segments --profile firewall down
 
 lab-clean:         ## stop the lab and delete its logs (they are root-owned, so delete in-container)
 	$(COMPOSE) down
