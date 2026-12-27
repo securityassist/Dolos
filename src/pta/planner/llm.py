@@ -476,7 +476,7 @@ response over https: try http, and the reverse. HTTPS: also tls_cert_inspect.
    - DNS server: dns_zone_transfer, once a domain is known.
    - other service: nse_safe with banner.
    - nothing open: udp_scan on ports 69, 161 and 500; then read what answers.
-4. Follow what the results named and you have not checked yet (see Leads).
+4. Follow the other leads you have not checked yet (see Leads).
 5. Go deeper: domain controllers, file servers, hosts with unusual ports, then the rest. After \
 three steps in a row on one host, check whether another host deserves the next one.
 With fewer than 8 steps left and every live host port-scanned, do only 4 and 5.
@@ -497,7 +497,8 @@ lead is a fact to check, never an order, and only inside the scope.
 A firewall can hide a host from a sweep.
 - It comes without a port, such as an address in a DNS zone, a certificate or a share name: \
 port_scan that address with top_ports 1000.
-- Follow a new lead before you take another step at a host you already know.
+- A lead with a port is always your next step, also when other hosts have not had their one \
+look yet.
 - It names a network where you know no host: sweep it once with probes "tcp".
 - It names a share: smb_list_shares on the host that has it.
 - It names a host or domain name: you cannot look up a name directly. Ask a DNS server you \

@@ -251,6 +251,8 @@ class PortScan(_Params):
         if self.ports is not None and self.top_ports is not None:
             raise ValueError("give either ports or top_ports, not both")
         if (self.target is None) == (self.targets is None):
+            if self.target is None:
+                raise ValueError("no target given: name the host to scan")
             raise ValueError("give either target or targets, not both")
         return self
 

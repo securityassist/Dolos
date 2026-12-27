@@ -38,7 +38,8 @@ Security fixes are marked **Security**.
   the instructions.
 - A result tells the model what was checked: "nothing open" names the ports a scan looked at, and
   a web server that gave no response over https says whether http was tried. The instructions say
-  how to follow a lead with a port and one without, and to do so before another step at a known host.
+  how to follow a lead with a port and one without; a lead with a port is always the next step.
+- A port scan without a target is refused with a message that says so.
 - A port scan or UDP scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
   version scan of software that is already identified goes back to the model.
 - The page titles a run read stay in what the model knows, like shares and users already did, and
