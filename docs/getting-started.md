@@ -205,3 +205,31 @@ To try this without a real network, the practice lab can stand in for one: with 
 running (`make lab-up`), give the wizard `--scope 10.66.2.8/29 --interface pta-lab0`. If the
 lab's Kusto already holds port 8080, start the field one on another port:
 `KUSTO_PORT=8081 ./dolos up` (and keep `KUSTO_PORT` set for the other commands).
+
+## Keeping Dolos up to date
+
+The Dolos code lives in the image that `./dolos up` builds from your checkout. Your
+configuration (`deploy/config/`) and your run output (`deploy/out/`) sit next to it and are
+never part of the image, so an update keeps them.
+
+To move to a newer version:
+
+```bash
+cd Dolos/deploy
+./dolos update
+```
+
+`./dolos update` refuses while a run is active (finish it, or `./dolos stop` it first), then
+pulls the latest code, rebuilds the image, and validates your `config/scope.yaml` against the
+new version. It prints the old and new version and commit. What changed per version is in
+[CHANGELOG.md](../CHANGELOG.md).
+
+By hand it is the same three steps: `git pull` in the checkout, `./dolos up` to rebuild, and
+`./dolos check-config config/scope.yaml`. The config is strict (`extra=forbid`): if a version
+renames or drops a key, `check-config` says so, and the CHANGELOG explains the change.
+
+Only the Python code needs the rebuild; the detection rules in `detections/` are mounted into
+the container, so `git pull` alone updates them. If you run the signed release image
+(`DOLOS_IMAGE=ghcr`), `./dolos update` pulls and verifies the image for the checkout's version
+instead of building locally. On a host with no internet, build the new image elsewhere and move
+it over, or use the signed release image; a local rebuild needs to fetch its base layers.

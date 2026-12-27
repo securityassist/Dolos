@@ -9,6 +9,12 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- `./dolos update`: pull the latest code, rebuild the image and re-validate the config in one
+  step. It refuses while a run is active, keeps `config/` and `out/` (they are not in the image),
+  prints the old and new version, and runs `check-config` against the new version. With
+  `DOLOS_IMAGE=ghcr` it pulls and verifies the signed release image instead of building. See
+  [getting started](docs/getting-started.md#keeping-dolos-up-to-date).
+
 - An opt-in assumed-breach mode: given one ordinary account the operator supplies, Dolos reads
   Active Directory the way an intruder would after phishing a user. Two read-only credentialed
   actions, `ad_admins` (privileged-group members) and `ad_spn_accounts` (kerberoastable
