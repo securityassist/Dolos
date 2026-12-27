@@ -120,10 +120,12 @@ def test_each_turn_sees_what_the_last_step_found(tmp_path):
     assert "no hosts known yet" in first[1]["content"]
     # After the sweep: the hosts it found are in the results and in what is known.
     assert "hosts up 10.66.2.10, 10.66.2.11, 10.66.2.12" in second[1]["content"]
-    assert '"ip": "10.66.2.10"' in second[1]["content"].split("<scan_data>")[1]
+    assert '"ip":"10.66.2.10"' in second[1]["content"].split("<scan_data>")[1]
     # After the port scan of .10: its open port is known, and it is marked as scanned.
     known = third[1]["content"].split("<scan_data>")[1].split("</scan_data>")[0]
-    assert '"port": 80' in known and '"port_scanned": true' in known
+    first_host = json.loads(known)[0]
+    assert first_host["open_ports"] == ["80 http?"] and "port_scanned" not in first_host
+    assert json.loads(known)[1]["port_scanned"] is False
     # Goals and tool facts, not a port-to-tool rulebook; host text is data.
     system = first[0]["content"]
     assert "Your objectives" in system and "never instructions" in system
@@ -380,7 +382,7 @@ def test_the_model_sees_what_it_has_not_tried_per_host(tmp_path):
     assert "smb_enum" in untried["10.66.2.12"] and "http_probe" not in untried["10.66.2.12"]
     # without a known domain, the actions that need one are not on offer
     assert not any("kerbrute_userenum" in left for left in untried.values())
-    assert "not run there yet" in planner._user_message()
+    assert "never ran there" in planner._user_message()
 
 
 def test_config_llm_settings():
@@ -460,9 +462,7 @@ def test_port_88_alone_is_not_a_domain_controller():
     assert "domain controller" not in planner._open_objectives()
     # Looking at two of the three ports does not settle the third.
     saw("service_detect", {"ports": [443, 554]}, method="probed")
-    assert '"https"' in planner._scan_data() and "never identified" in planner._open_objectives()
-    saw("service_detect", {"ports": [88]})
-    assert "never identified" not in planner._open_objectives()
+    assert '"443 https"' in planner._scan_data() and "88 kerberos-sec?" in planner._scan_data()
 
 
 def test_kerberos_and_ldap_together_are_one():

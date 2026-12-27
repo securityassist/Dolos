@@ -278,7 +278,7 @@ def test_kerberos_or_ldap_leads_to_the_other_domain_controller_ports(tmp_path, s
     assert [p.host for p in steps if p.key.startswith("adports:")] == [DC]
 
 
-def test_the_agent_is_told_when_a_dc_s_other_ports_were_never_scanned(tmp_path):
+def test_the_agent_decides_itself_whether_to_scan_a_dc_s_other_ports(tmp_path):
     from test_llm_planner import FakeModel, step
 
     from pta.planner.llm import LlmPlanner
@@ -297,8 +297,7 @@ def test_the_agent_is_told_when_a_dc_s_other_ports_were_never_scanned(tmp_path):
     run_scenario(executor, planner, Pacer(rng), seed=1, max_duration_s=3600,
                  sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
     asked = [q["messages"][1]["content"] for q in model.step_questions()]
-    gap = f"domain controller ports (464, 636, 3268, 3269) were never scanned: {DC}"
-    assert gap not in asked[0]          # nothing known about the DC yet
-    assert gap in asked[1]              # Kerberos and LDAP seen after the top-100 scan
-    assert all(gap not in q for q in asked[2:])   # gone once the model scanned them
+    assert not any("domain controller ports" in q for q in asked)
+    assert "3269 the global catalog" in model.step_questions()[0]["messages"][0]["content"] \
+        .replace("3268 and 3269", "3269")          # the catalog tells it, once
     assert {464, 636, 3268, 3269} <= set(planner.hosts[DC].services)

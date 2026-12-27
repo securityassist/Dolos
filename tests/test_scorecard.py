@@ -178,3 +178,9 @@ def test_hidden_services_stay_out_of_reach_of_any_default_scan():
         pages = [p.read_text() for p in Path("lab/targets/hidden").glob("*.conf")]
         assert any(ip in page and str(port) in page.split("<title>")[1].split("<")[0]
                    for page in pages)
+
+
+def test_connectionless_ldap_reveals_the_domain():
+    from pta.planner.scorecard import _reveals_domain
+    assert _reveals_domain({"action": "cldap_ping", "params": {"target": "192.0.2.5"}})
+    assert not _reveals_domain({"action": "smb_list_shares", "params": {"target": "192.0.2.5"}})

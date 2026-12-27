@@ -31,6 +31,11 @@ Security fixes are marked **Security**.
 
 ### Changed
 
+- The model's message per step is about 40% shorter, with the same facts. On a CPU, reading it took
+  most of the time of a step.
+- What is still open, as shown to the model, is now only what was never covered: networks not
+  swept and hosts not port-scanned. A line that asked for software versions is gone: it outweighed
+  the instructions.
 - A port scan or UDP scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
   version scan of software that is already identified goes back to the model.
 - The page titles a run read stay in what the model knows, like shares and users already did, and
@@ -40,6 +45,7 @@ Security fixes are marked **Security**.
 
 - The model now sees the addresses in a DNS zone transfer, the IP addresses in a certificate and
   the networks SNMP names. Dolos had read them, but showed the model only the names.
+- The agent scorecard no longer calls a domain guessed that `cldap_ping` had just revealed.
 - `make lab-down` also stops the containers of the realistic and segments scenarios.
 - The dashboard kept a run that ended on its time limit at *Follow-ups*, in red, although its
   report was there. It now shows every phase as done; the reason the run ended stays next to it.

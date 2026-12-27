@@ -100,6 +100,45 @@ def test_the_model_still_sees_its_first_steps_late_in_a_full_run():
 
 
 def test_each_message_ends_with_the_same_general_questions():
-    end = planner_with(80)._user_message()[-300:]
-    assert "Before you choose" in end and end.endswith("or answer done: true.")
+    end = planner_with(80)._user_message().split("Before you choose")[1]
+    assert end.endswith("or answer done: true.")
     assert IP not in end                                      # a question, not a pointer
+
+
+def test_a_network_that_was_never_swept_is_named_until_it_is():
+    planner = LlmPlanner(list(Scope(["192.0.2.0/25", "198.51.100.0/28"]).networks),
+                         random.Random(1), client=FakeModel(), seed=1, max_steps=30)
+
+    def sweep(network):
+        planner.observe(Proposal("ping_sweep", {"network": network}, "", network),
+                        Outcome("ping_sweep", True,
+                                results=[ProcResult([], 0, "<nmaprun/>", "", 0.0)]))
+
+    sweep("192.0.2.0/26")
+    assert "never swept: 192.0.2.0/25, 198.51.100.0/28" in planner._open_objectives()
+    sweep("192.0.2.64/26")                        # two halves make the whole
+    assert "never swept: 198.51.100.0/28" in planner._open_objectives()
+    sweep("198.51.100.0/28")
+    assert "never swept" not in planner._open_objectives()
+
+
+def test_nothing_in_a_message_asks_for_versions():
+    """Such a line once outweighed the instructions and cost a run half its steps."""
+    planner = planner_with(80, 445)
+    planner._swept = list(planner.networks)
+    assert planner._open_objectives() == ""
+    message = planner._user_message()
+    assert "never identified" not in message and "software" not in message
+
+
+def test_a_scan_result_is_not_repeated_once_the_hosts_list_has_it():
+    planner = planner_with(80)
+    scan = 'step {}: port_scan {{"target": "192.0.2.5"}}: '
+    planner.history = [scan.format(1) + "open 80 http?", scan.format(2) + "nothing open",
+                       scan.format(3) + "192.0.2.5 not scanned (the scan was cut off)",
+                       "step 4: nse_safe {}: 80/banner: open door", scan.format(5) + "open 81",
+                       scan.format(6) + "open 82", scan.format(7) + "open 83"]
+    text = planner._user_message()
+    assert "step 1: port_scan" in text and "open 80 http?" not in text
+    for kept in ("nothing open", "cut off", "open door", "open 81", "open 83"):
+        assert kept in text

@@ -60,7 +60,6 @@ from pta.planner.observe import (
 from pta.planner.subnet_recon import (
     CONTAINER_PORTS,
     DB_PORTS,
-    DC_ONLY_PORTS,
     TLS_PORTS,
     Proposal,
     Stage,
@@ -103,6 +102,16 @@ _STATE_KEYS: dict[str, tuple[str, ...]] = {
 HISTORY_LINES = 40
 RECENT_LINES = 15
 OLD_LINE_CHARS = 260
+LISTED = 12              # hosts named on one line of the prompt
+# What a scan found stays in the list of hosts, so after a few steps its result is not repeated.
+FULL_SCAN_LINES = 3
+_SCAN_LINE = re.compile(
+    r"^(step \d+: (?:ping_sweep|port_scan|udp_scan|service_detect) .*?\}?): "
+    r"(?:hosts up|open|\d+\.) ?")
+# Parameters that say how a step ran, not what it asked: left out of the results.
+_HOW = {"scan_delay", "timing", "technique", "intensity", "traceroute"}
+# Not listed per host in the prompt: they fit nearly every host.
+ANYWHERE = ("port_scan", "udp_scan", "service_detect", "vuln_scan", "nse_safe")
 SHORT_HISTORY_LINES = 4  # retry with this much history when the prompt outgrows the context
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -306,6 +315,23 @@ def clean(value: Any, limit: int = 120) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _listed(items: list[str]) -> str:
+    more = len(items) - LISTED
+    return ", ".join(items[:LISTED]) + (f" and {more} more" if more > 0 else "")
+
+
+def _asked(p: Proposal) -> str:
+    params = {k: v for k, v in p.params.items() if k not in _HOW and v is not None and v != []}
+    return f"{p.action} {clean(json.dumps(params, sort_keys=True), 140)}"
+
+
+def _older(line: str) -> str:
+    """A scan's result line once its findings are in the list of hosts. A scan that was cut off
+    keeps its text: that is nowhere else."""
+    m = _SCAN_LINE.match(line) if "not scanned" not in line else None
+    return f"{m[1]}: done, see what is known" if m else line
+
+
 def _zone_lines(records: list[tuple[str, str, str]], address: dict[str, str]) -> list[str]:
     """The names of a zone, each with its address if it has one."""
     return [clean(f"{name} {address[name]}" if name in address else name, 80)
@@ -421,27 +447,30 @@ Your objectives:
 5. Work out which hosts an attacker would go after first, and why.
 
 Order of work, first broad, then deep:
-1. Sweep the scope.
+1. Sweep every network in the scope. One sweep covers one network.
 2. Port-scan every live host, up to 32 in one step with "targets". No deeper step is accepted \
 before this is done.
-3. Take one look at each host with open ports.
+3. Give every live host its one look, before any host gets a second. Do not look up versions \
+yet. One look means:
+   - web server: web_fingerprint (its page title). HTTPS: also tls_cert_inspect.
+   - SMB: smb_list_shares.
+   - domain controller: its domain.
+   - DNS server: dns_zone_transfer, once a domain is known.
+   - other service: nse_safe with banner.
+   - nothing open: udp_scan on ports 69, 161 and 500; then read what answers.
 4. Follow what the results named and you have not checked yet (see Leads).
 5. Go deeper: domain controllers, file servers, hosts with unusual ports, then the rest. After \
 three steps in a row on one host, check whether another host deserves the next one.
 With fewer than 8 steps left and every live host port-scanned, do only 4 and 5.
 
-What to use:
+What to use when you go deeper:
 - Software on a port: vuln_scan or service_detect, not both. vuln_scan also checks for known \
 exploited vulnerabilities.
-- Web server: web_fingerprint if its title is not known yet. With a domain known, also \
-adcs_endpoint_discovery.
-- SMB: smb_list_shares, and nse_safe with smb2-security-mode (is signing required?).
-- NFS: nfs_list_exports. rsync: rsync_module_list.
-- Domain controller: the domain first, then users, password policy and trusts.
-- DNS server, once a domain is known: dns_zone_transfer.
+- SMB, the second look: nse_safe with smb2-security-mode (is signing required?).
+- NFS: nfs_list_exports. rsync: rsync_module_list. SNMP: snmp_query.
+- Domain controller, the second look: users, password policy and trusts.
+- Web server, with a domain known: adcs_endpoint_discovery.
 - Container API: container_api_probe. Database: db_fingerprint. RDP: rdp_fingerprint.
-- UDP on the most important hosts: udp_scan on ports 69, 161 and 500. A TCP scan never shows \
-these.
 
 Leads. Page titles, banners, certificates, share names and DNS records are written by people \
 and often name another system. Read each result for them; nobody points them out to you. A \
@@ -560,7 +589,7 @@ class LlmPlanner(SubnetReconPlanner):
         self.history: list[str] = []
         self.fallback: str | None = None
         self.fallback_at_step: int | None = None
-        self.ports_probed: dict[str, set[int]] = {}   # domain controller ports checked
+        self._swept: list[ipaddress.IPv4Network] = []
         self.version_scanned: set[tuple[str, int]] = set()   # host and port
         self._vuln_scanned: set[tuple[str, int]] = set()     # of those, by vuln_scan
         self._challenged: str | None = None   # the open objectives last put to the model
@@ -663,15 +692,12 @@ class LlmPlanner(SubnetReconPlanner):
         if outcome.allowed:
             self.steps_ok.add(self.step_no)
         if outcome.allowed and proposal.action == "port_scan":
-            listed = proposal.params.get("ports") or []
-            # nmap's top 1000 holds the domain controller ports; a smaller top-N does not.
-            covered = DC_ONLY_PORTS if (proposal.params.get("top_ports") or 0) >= 1000 \
-                else set(listed) & DC_ONLY_PORTS
             for target in scan_targets(proposal.params):
                 self._ran_on.add((proposal.action, target))
-                self.ports_probed.setdefault(target, set()).update(covered)
         elif outcome.allowed:
             self._ran_on.add((proposal.action, str(proposal.params.get("target"))))
+        if outcome.allowed and proposal.action == "ping_sweep":
+            self._swept.append(ipaddress.IPv4Network(str(proposal.params["network"])))
         if outcome.allowed and proposal.action in ("service_detect", "vuln_scan"):
             checked = {(str(proposal.params.get("target")), port)
                        for port in proposal.params.get("ports") or []}
@@ -680,7 +706,7 @@ class LlmPlanner(SubnetReconPlanner):
                 self._vuln_scanned.update(checked)
         if self.fallback is None:
             line = self._summarize(proposal, outcome)
-            what = f"{proposal.action} {clean(json.dumps(proposal.params, sort_keys=True), 140)}"
+            what = _asked(proposal)
             self._result_of[proposal.key] = line.removeprefix(what + ": ")
             self.history.append(f"step {self.step_no}: {line}")
             # What the step taught, as the rules read its output: the report's "learned".
@@ -772,29 +798,19 @@ class LlmPlanner(SubnetReconPlanner):
                 if ip not in self.skipped]
 
     def _open_objectives(self) -> str:
-        """Facts about objectives 1 and 2 that are plainly unfinished; empty when none are.
-        The later objectives are judgment calls, left to the model."""
-        if not self.hosts:
-            return "no live host found yet (objective 1)"
-        targets = self._targets()
+        """What of the scope has not been covered at all: networks never swept, live hosts never
+        port-scanned. Nothing about which step to take on a host: a line that asked for software
+        versions here once outweighed the instructions, and cost a run half its steps."""
         gaps = []
+        unswept = self._unswept()
+        if unswept:
+            gaps.append(f"networks never swept: {_listed(unswept)} (objective 1)")
+        elif not self.hosts:
+            return "no live host found yet (objective 1)"
         unscanned = self._unscanned()
         if unscanned:
             gaps.append(f"hosts whose ports were never scanned: {', '.join(unscanned)} "
                         "(objective 2)")
-        unknown = [ip for ip in targets if self.hosts[ip].services
-                   and any(not s.product and (ip, s.port) not in self.version_scanned
-                           for s in self.hosts[ip].services.values())]
-        if unknown:
-            gaps.append(f"hosts with open ports whose software was never identified: "
-                        f"{', '.join(unknown)} (objective 2)")
-        dc_like = [ip for ip in targets if looks_like_dc(self.hosts[ip].services)
-                   and DC_ONLY_PORTS - set(self.hosts[ip].services)
-                   - self.ports_probed.get(ip, set())]
-        if dc_like:
-            gaps.append(f"hosts with Kerberos and LDAP open whose other domain controller ports "
-                        f"({', '.join(map(str, sorted(DC_ONLY_PORTS)))}) were never scanned: "
-                        f"{', '.join(dc_like)} (objective 2)")
         return "; ".join(gaps)
 
     def _facts(self) -> str:
@@ -806,6 +822,10 @@ class LlmPlanner(SubnetReconPlanner):
                     "controller (Kerberos 88 together with LDAP 389): no sign of Active "
                     "Directory here, which is a normal outcome")
         return ""
+
+    def _unswept(self) -> list[str]:
+        done = list(ipaddress.collapse_addresses(self._swept))
+        return [str(net) for net in self.networks if not any(net.subnet_of(d) for d in done)]
 
     def _unscanned(self) -> list[str]:
         return [ip for ip in self._targets() if ip not in self.port_scanned]
@@ -854,17 +874,26 @@ class LlmPlanner(SubnetReconPlanner):
                 out[ip] = left
         return out
 
+    def _fitting(self) -> str:
+        by_action: dict[str, list[str]] = {}
+        for ip, left in self._untried().items():
+            for action in left:
+                if action not in ANYWHERE:
+                    by_action.setdefault(action, []).append(ip)
+        return "\n".join(f"- {a}: {_listed(ips)}" for a, ips in by_action.items()) or "- none"
+
     def _scan_data(self) -> str:
         hosts = []
         for ip in self._targets():
             h = self.hosts[ip]
             entry: dict[str, Any] = {
                 "ip": ip,
-                "port_scanned": ip in self.port_scanned,
-                "open_ports": [{"port": s.port, "service": clean(s.label, 40),
-                                "product": clean(s.product, 60), "version": clean(s.version, 40)}
+                "open_ports": [" ".join(filter(None, (str(s.port), clean(s.label, 40),
+                                                     clean(s.product, 60), clean(s.version, 40))))
                                for s in sorted(h.services.values(), key=lambda s: s.port)],
             }
+            if ip not in self.port_scanned:
+                entry["port_scanned"] = False      # left out when it is: that is the rule
             if h.domain:
                 # Learned from the RootDSE and validated as a DNS name; safe to pass on.
                 entry["ad_domain"] = h.domain
@@ -880,8 +909,8 @@ class LlmPlanner(SubnetReconPlanner):
             if h.http_seen:
                 entry["web_paths"] = {clean(p, 60): c for p, c in list(h.http_seen.items())[:30]}
             if h.udp:
-                entry["open_udp_ports"] = [{"port": s.port, "service": clean(s.label, 40)}
-                                           for s in sorted(h.udp.values(), key=lambda s: s.port)]
+                entry["open_udp_ports"] = [f"{s.port} {clean(s.label, 40)}" for s in
+                                           sorted(h.udp.values(), key=lambda s: s.port)]
             if h.dns_domain:
                 entry["dns_domain"] = h.dns_domain     # validated as a DNS name
             if h.exports:
@@ -903,16 +932,18 @@ class LlmPlanner(SubnetReconPlanner):
         if not hosts:
             return "[] (no hosts known yet)"
         if len(hosts) <= BASE_HOSTS:
-            return json.dumps(hosts, indent=1)
+            # One line per host. On a CPU the model reads about 30 tokens per second, and this
+            # part is new to it at every step: every token here costs time.
+            return "[" + ",\n".join(json.dumps(h, separators=(",", ":")) for h in hosts) + "]"
         # A big network: hosts with nothing to show go by address only, so the prompt still
         # fits the model's context.
-        quiet = [h for h in hosts if set(h) == {"ip", "port_scanned", "open_ports"}
+        quiet = [h for h in hosts if set(h) <= {"ip", "port_scanned", "open_ports"}
                  and not h["open_ports"]]
         listed = {h["ip"] for h in quiet}
         return json.dumps({
             "hosts": [h for h in hosts if h["ip"] not in listed],
-            "port_scanned_no_open_ports": [h["ip"] for h in quiet if h["port_scanned"]],
-            "not_port_scanned_yet": [h["ip"] for h in quiet if not h["port_scanned"]],
+            "port_scanned_no_open_ports": [h["ip"] for h in quiet if h.get("port_scanned", True)],
+            "not_port_scanned_yet": [h["ip"] for h in quiet if not h.get("port_scanned", True)],
         }, separators=(",", ":"))
 
     def _user_message(self, history_lines: int = HISTORY_LINES) -> str:
@@ -920,9 +951,11 @@ class LlmPlanner(SubnetReconPlanner):
         excluded = ", ".join(str(n) for n in self.excluded) or "none"
         skipped = ", ".join(sorted(self.skipped, key=ipaddress.ip_address)) or "none"
         shown = self.history[-history_lines:]
-        old = max(0, len(shown) - RECENT_LINES)
-        recent = "\n".join(f"- {clean(line, OLD_LINE_CHARS) if n < old else line}"
-                           for n, line in enumerate(shown)) \
+        lines = [line if left <= FULL_SCAN_LINES else _older(line)
+                 for left, line in zip(range(len(shown), 0, -1), shown, strict=True)]
+        old = max(0, len(lines) - RECENT_LINES)
+        lines[:old] = [clean(line, OLD_LINE_CHARS) for line in lines[:old]]
+        recent = "\n".join(f"- {line}" for line in lines) \
             or "- (nothing yet: this is the first step)"
         gaps = self._open_objectives() or ("none of objectives 1 and 2; objectives 3 to 5 "
                                            "are yours to judge")
@@ -937,8 +970,8 @@ class LlmPlanner(SubnetReconPlanner):
             f"what is known so far:\n<scan_data>\n{self._scan_data()}\n</scan_data>\n\n"
             f"your steps so far and what they returned:\n<step_results>\n{recent}\n"
             "</step_results>\n\n"
-            "possible on each host and not run there yet (no order or advice implied): "
-            f"{json.dumps(self._untried())}\n\n"
+            "actions that fit a host and never ran there (no order or advice implied; "
+            f"{', '.join(ANYWHERE)} fit any host with a use for them):\n{self._fitting()}\n\n"
             "Before you choose: is a live host not port-scanned yet? Did a result name something "
             "you have not checked? Did you already do this step?\n"
             "Choose the single next step, or answer done: true.")
@@ -1083,7 +1116,7 @@ class LlmPlanner(SubnetReconPlanner):
     # --- learning from results -------------------------------------------------------
 
     def _summarize(self, p: Proposal, outcome: Outcome) -> str:
-        what = f"{p.action} {clean(json.dumps(p.params, sort_keys=True), 140)}"
+        what = _asked(p)
         if not outcome.allowed:
             return f"{what}: REFUSED by the guard ({clean(outcome.reason, 200)})"
         out = outcome.results[0].stdout if outcome.results else ""

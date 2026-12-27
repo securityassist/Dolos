@@ -162,7 +162,8 @@ def _reveals_domain(record: dict[str, Any]) -> bool:
         return bool({"ldap-rootdse", "smtp-commands"} & set(params.get("scripts") or []))
     if record.get("action") == "ldap_query":
         return params.get("query", "rootdse") == "rootdse"
-    return False
+    # Connectionless LDAP names the domain too, as Windows clients ask for it.
+    return record.get("action") == "cldap_ping"
 
 
 def _count(findings: list[dict[str, Any]], facts: Facts) -> dict[str, int]:
