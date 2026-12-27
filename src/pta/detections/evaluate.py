@@ -455,6 +455,7 @@ GOAL_OF_ACTION = {
 _EVENT = {
     "done": "said it was done",
     "done_challenged": "said it was done while objectives were open; was asked again",
+    "repaired": "gave a step with conflicting parameters; Dolos kept the more specific one",
     "unusable": "gave an answer that could not be a step",
     "fallback": "handed over to the scripted planner",
 }

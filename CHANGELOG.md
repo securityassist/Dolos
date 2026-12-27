@@ -21,6 +21,16 @@ Security fixes are marked **Security**.
   finds it empty; only a page title in the office names the way in. The agent scorecard now also
   counts the leads that were followed.
 
+- **Fuller standing instructions for the model**: what to always check on any network, how to
+  read a result for other systems it names, and what to be sharp on. They are general: nothing in
+  them comes from a practice lab. See [Local LLM planner](docs/llm-planner.md#the-models-instructions).
+
+### Changed
+
+- A port scan with both `ports` and `top_ports` is no longer refused: `ports` wins. A repeated
+  version scan of software that is already identified goes back to the model.
+- The page titles a run read stay in what the model knows, like shares and users already did.
+
 ### Fixed
 
 - `make lab-down` also stops the containers of the realistic and segments scenarios.

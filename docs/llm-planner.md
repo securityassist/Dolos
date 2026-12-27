@@ -68,6 +68,21 @@ Dolos turned away), and near the end it tried SMB on the web server, which has n
 took 36 minutes on 4 CPU cores. If a model gets stuck, the scripted planner takes over; the
 report tells you which planner chose each step.
 
+## The model's instructions
+
+The model gets the same fixed instructions on every network, as you would brief a triage agent:
+its goals, what to always check, how to read a result, and what to be sharp on. They are general
+on purpose. They hold no address, port or name of any network, and tests check that they name
+nothing from the practice labs. You can read the whole text as `SYSTEM_PROMPT` in
+[`llm.py`](../src/pta/planner/llm.py).
+
+Dolos does not point out what a result means. If a page title names another server, the model has
+to notice it, remember it and decide to follow it. What is found that way is the model's own work.
+
+Two small things save it a wasted turn. A port scan with both `ports` and `top_ports` runs with
+`ports` only (the audit log records it as `repaired`), and a version scan of software that is
+already identified goes back to the model.
+
 ## Choosing a model
 
 You choose the model, to match the machine you give it. `./dolos init` looks at the memory, CPU

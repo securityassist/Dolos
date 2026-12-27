@@ -159,6 +159,7 @@ class HostState:
     shares: list[tuple[str, str]] = field(default_factory=list)
     domain: str | None = None          # learned from the LDAP RootDSE
     tech: list[str] = field(default_factory=list)   # learned from web_fingerprint
+    titles: dict[int, str] = field(default_factory=dict)   # web port -> its page title
     users: list[str] = field(default_factory=list)   # learned from SMB/LDAP/Kerberos/SMTP/WordPress
     udp: dict[int, Service] = field(default_factory=dict)
     dns_domain: str | None = None      # learned from a service's own host name (mail banner)
@@ -949,6 +950,8 @@ class SubnetReconPlanner:
     def _after_web_fingerprint(self, p: Proposal, outcome: Outcome) -> bool:
         host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
         info = parse_httpx(outcome.results[0].stdout if outcome.results else "")
+        if info.get("title"):
+            host.titles[p.params.get("port", 80)] = str(info["title"])[:200]
         tech = info.get("tech") or []
         if isinstance(tech, list):
             host.tech = [str(t) for t in tech]
