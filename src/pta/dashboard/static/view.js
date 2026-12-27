@@ -85,9 +85,11 @@
     5900: "VNC", 5985: "WinRM", 8008: "Cast", 8009: "Cast", 8080: "HTTP", 8443: "HTTPS",
     9100: "Print", 49152: "UPnP",
   };
-  const PORT_CLASS = (p) => ([22, 23, 3389, 5900, 5985, 5986].includes(p) ? "admin"
+  // 49152 next to the Windows RPC mapper (135) is RPC, not UPnP.
+  const isRpc = (p, all) => p === 49152 && all.includes(135);
+  const PORT_CLASS = (p, all) => ([22, 23, 3389, 5900, 5985, 5986].includes(p) ? "admin"
     : [111, 139, 445, 2049].includes(p) ? "share"
-      : [1900, 5000, 49152].includes(p) ? "upnp" : p === 554 ? "video" : "other");
+      : [1900, 5000, 49152].includes(p) && !isRpc(p, all) ? "upnp" : p === 554 ? "video" : "other");
 
   const add = (node, ...kids) => node.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
   const badge = ([level, icon, label]) => h("span", { cls: `rv-badge rv-st-${level}` }, `${icon} ${label}`);
@@ -290,7 +292,7 @@
         svg.append(sv("text", { x, y: TOP + 6, class: "rv-t-group" }, `${group} (${list.length})`));
         let cy = TOP + 16;
         for (const hst of list.filter((v) => v.ports.length)) {
-          const chips = hst.ports.map((p) => ({ p, cls: PORT_CLASS(p), name: PORT_NAME[p] || "" }));
+          const chips = hst.ports.map((p) => ({ p, cls: PORT_CLASS(p, hst.ports), name: isRpc(p, hst.ports) ? "RPC" : PORT_NAME[p] || "" }));
           const extra = onHost(hst);
           const hgt = 56 + Math.ceil(chips.length / 2) * 20 + extra.length * 22;
           const g = sv("g", { class: "rv-card" });

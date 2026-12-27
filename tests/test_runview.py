@@ -125,6 +125,17 @@ def test_the_fix_list_puts_the_serious_ones_first_and_names_the_fragile_device()
     assert "Separate the 3 smart devices" in titles
 
 
+def test_port_49152_is_upnp_on_a_device_and_rpc_on_windows():
+    def titles(ports):
+        host = {"ip": "10.0.0.9", "kind": "unknown", "group": "Unknown", "ports": ports,
+                "udp_ports": [], "vulns": [], "skipped": False}
+        return " ".join(f["title"] for f in runview.fixes([host], []))
+
+    assert "UPnP" in titles([80, 49152]) and "UPnP" in titles([135, 5000])
+    assert "UPnP" not in titles([88, 135, 389, 445, 49152])
+    assert runview.port_class(49152, [135, 49152]) == "other"
+
+
 def test_a_maker_name_mangled_by_nmap_is_shown_whole():
     run = _run()
     host = runview.hosts(run, runview.steps(run, VIS))[0]

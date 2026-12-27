@@ -38,6 +38,7 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- The fix list no longer tells you to turn off UPnP on a Windows server: port 49152 is RPC there.
 - A step that only showed up in logon logs (Kerberos, Samba) counted as not recorded.
 - On a narrow screen the dashboard was wider than the screen.
 - The dashboard kept a run that ended on its time limit at *Follow-ups*, in red, although its

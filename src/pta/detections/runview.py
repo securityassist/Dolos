@@ -109,12 +109,18 @@ def classify(f: dict[str, Any]) -> tuple[str, str]:
     return "Unknown", "unknown"
 
 
-def port_class(port: int) -> str:
+def upnp_ports(ports: list[int]) -> list[int]:
+    """Open ports that are likely UPnP. Not 49152 on a host with the Windows RPC mapper (135):
+    there it is the first of the ports Windows hands out to RPC services."""
+    return [p for p in ports if p in UPNP and not (p == 49152 and 135 in ports)]
+
+
+def port_class(port: int, ports: list[int]) -> str:
     if port in ADMIN:
         return "admin"
     if port in SHARE:
         return "share"
-    if port in UPNP:
+    if port in upnp_ports(ports):
         return "upnp"
     if port in VIDEO:
         return "video"
@@ -190,7 +196,7 @@ def hosts(run: Any, run_steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "vendor": _utf8(f["vendor"]) if f.get("vendor") else None, "group": group, "kind": kind,
             "ports": ports, "udp_ports": list(f.get("udp_ports") or []),
             "services": f.get("services") or {}, "skipped": bool(f.get("skipped")),
-            "classes": sorted({port_class(p) for p in ports}),
+            "classes": sorted({port_class(p, ports) for p in ports}),
             "vulns": [v for v in f.get("vulns") or [] if v.get("outcome") == "vulnerable"],
             "steps": [s["n"] for s in run_steps if s["status"] != "refused" and ip in s["targets"]],
         })
@@ -298,7 +304,7 @@ def fixes(host_list: list[dict[str, Any]], segments: list[dict[str, Any]]) -> li
                         "why": f"SMB/NFS (port {', '.join(map(str, share))}) answers every "
                                "device. Turn off SMB1 and guest access; export NFS to named "
                                "hosts only."})
-        if [p for p in h["ports"] if p in UPNP]:
+        if upnp_ports(h["ports"]):
             out.append({"level": "warning", "host": h["ip"],
                         "title": f"Turn off UPnP on {h['ip']} · {h['kind']}, if nothing needs it",
                         "why": "UPnP lets devices open ports on the router by themselves."})
