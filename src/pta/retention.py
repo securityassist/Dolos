@@ -45,6 +45,11 @@ def plan_purge(root: str | Path, days: int, now: float | None = None) -> PurgePl
             continue
         if path.stat().st_mtime < cutoff:
             plan.files.append(path)
+    # An audit log and its head file go together: a head without its log would stop a new run.
+    for path in list(plan.files):
+        head = path.with_name(path.name + ".head")
+        if head.is_file() and not head.is_symlink() and head not in plan.files:
+            plan.files.append(head)
     return plan
 
 

@@ -80,7 +80,8 @@ def test_each_rule_knows_the_pace_at_which_it_goes_blind():
     assert axfr.threshold is None and axfr.blind_s is None
     # every counting rule keeps its threshold as a `let` at the top, where the analysis reads it
     for rule in RULES.values():
-        if rule.key not in {"dns_zone_transfer", "smb_null_session", "adcs_endpoint_discovery",
+        if rule.key not in {"dns_zone_transfer", "smb_null_session", "ldap_simple_bind",
+                            "adcs_endpoint_discovery",
                             "domain_trust_enum", "ldap_anonymous_rootdse",
                             "nfs_export_enumeration", "password_policy_discovery",
                             "snmp_default_community", "web_sensitive_file_probe"}:

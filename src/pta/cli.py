@@ -8,9 +8,17 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from pta import __version__
-from pta.cage import REGISTRY, AuditLog, CageExecutor, registry_fingerprint, verify_chain
+from pta.cage import (
+    REGISTRY,
+    AuditError,
+    AuditLog,
+    CageExecutor,
+    registry_fingerprint,
+    verify_chain,
+)
 from pta.cage.executor import ProcResult, interruptible_runner, subprocess_runner
 from pta.cage.policy import PACES
 from pta.config import RunConfig, load_config
@@ -58,16 +66,26 @@ def _sensor_dir(cfg: RunConfig) -> Path:
     return Path("out") / ("lab" if cfg.environment == "lab" else "field") / "zeek"
 
 
+def _breach_credential(cfg: RunConfig, args: argparse.Namespace) -> tuple[Any, str]:
+    """(credential, problem) for --assumed-breach. The account only ever comes from the config
+    block, so its checks (acknowledged, the named domain controllers, the CA) cannot be skipped."""
+    if not args.assumed_breach:
+        return None, ""
+    credential = cfg.build_credential()
+    if credential is None:
+        return None, ("--assumed-breach needs an `assumed_breach:` block in the config "
+                      "(see docs/features/assumed-breach.md)")
+    problem = None if args.dry_run else credential.file_problem()
+    return (None, f"assumed-breach mode: {problem}") if problem else (credential, "")
+
+
 def cmd_exec(args: argparse.Namespace) -> int:
     """Send one proposal through the cage. Handy for testing the boundary by hand."""
     cfg = load_config(args.config)
-    credential = None
-    if getattr(args, "bind", None) or getattr(args, "password_file", None):
-        from pta.cage.credentialed import Credential
-        if not (args.bind and args.password_file):
-            print("assumed breach needs both --bind and --password-file", file=sys.stderr)
-            return 2
-        credential = Credential(bind_dn=args.bind, password_file=args.password_file)
+    credential, problem = _breach_credential(cfg, args)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
     executor = CageExecutor(
         cfg.build_scope(),
         AuditLog(cfg.audit_path),
@@ -410,18 +428,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     kev = vulns.load(vulns.path_for(args.config))
     # Assumed-breach mode is opt-in at launch, not just in the config: it runs only when the
     # explicit flag is given (set by `dolos assumedbreach`), even if the config has the block.
-    credential = None
-    if args.assumed_breach:
-        credential = cfg.build_credential()
-        if credential is None:
-            print("--assumed-breach needs an `assumed_breach:` block in the config "
-                  "(bind, password_file)", file=sys.stderr)
-            return 2
-        if not args.dry_run and not Path(credential.password_file).is_file():
-            print(f"assumed-breach mode: password file not found: {credential.password_file}",
-                  file=sys.stderr)
-            return 2
-    elif cfg.assumed_breach is not None:
+    credential, problem = _breach_credential(cfg, args)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    if credential is None and cfg.assumed_breach is not None:
         print("note: the config has an assumed_breach: block, but this run is credential-free; "
               "start it with `dolos assumedbreach` (or pta run --assumed-breach) to enable it",
               flush=True)
@@ -731,9 +742,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action")
     p.add_argument("params", help='JSON, e.g. \'{"target": "10.66.2.10", "top_ports": 20}\'')
     p.add_argument("--dry-run", action="store_true", help="print argv instead of running")
-    # Assumed-breach mode: run a credentialed read-only AD action with one supplied account.
-    p.add_argument("--bind", help="assumed-breach bind identity (UPN or DN)")
-    p.add_argument("--password-file", help="file holding only that account's password")
+    p.add_argument("--assumed-breach", action="store_true",
+                   help="allow the credentialed AD reads, with the account in the config's "
+                        "assumed_breach: block")
     p.set_defaults(func=cmd_exec)
 
     p = sub.add_parser("run", help="run a recon scenario through the cage")
@@ -923,7 +934,11 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_compare)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except AuditError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

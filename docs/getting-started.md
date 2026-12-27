@@ -220,16 +220,21 @@ cd Dolos/deploy
 ```
 
 `./dolos update` refuses while a run is active (finish it, or `./dolos stop` it first), then
-pulls the latest code, rebuilds the image, and validates your `config/scope.yaml` against the
-new version. It prints the old and new version and commit. What changed per version is in
-[CHANGELOG.md](../CHANGELOG.md).
+moves the checkout to the newest release, rebuilds the image, and validates your
+`config/scope.yaml` against the new version. It prints the old and new version and commit. What
+changed per version is in [CHANGELOG.md](../CHANGELOG.md).
 
-By hand it is the same three steps: `git pull` in the checkout, `./dolos up` to rebuild, and
-`./dolos check-config config/scope.yaml`. The config is strict (`extra=forbid`): if a version
-renames or drops a key, `check-config` says so, and the CHANGELOG explains the change.
+It never moves to unreleased code by itself. `./dolos update --main` does: the latest code from
+`main`, built here, without a signed image. If your checkout is already newer than the latest
+release, `./dolos update` says so and changes nothing.
+
+By hand it is the same three steps: `git fetch --tags` and `git merge --ff-only vX.Y.Z` in the
+checkout, `./dolos up` to rebuild, and `check-config`. The config is strict (`extra=forbid`): if a
+version renames or drops a key, `check-config` says so, and the CHANGELOG explains the change.
 
 Only the Python code needs the rebuild; the detection rules in `detections/` are mounted into
-the container, so `git pull` alone updates them. If you run the signed release image
-(`DOLOS_IMAGE=ghcr`), `./dolos update` pulls and verifies the image for the checkout's version
-instead of building locally. On a host with no internet, build the new image elsewhere and move
+the container, so a newer checkout alone updates them. With the signed release image
+(`DOLOS_IMAGE=ghcr`), `./dolos update` pulls and verifies that release's image instead of building
+locally. Dolos refuses that image when the checkout is not exactly that release: it would be older
+than the code next to it. On a host with no internet, build the new image elsewhere and move
 it over, or use the signed release image; a local rebuild needs to fetch its base layers.

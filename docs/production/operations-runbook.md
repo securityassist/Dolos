@@ -98,7 +98,7 @@ window closes, or when the authorization period ends.
 |---|---|
 | A host misbehaves during a run | `./dolos stop`. Note the time; the audit log shows which action ran against which host at that moment (`ts`, `targets`, `argv`). Inform the system owner and the authorizer. Add the host to `exclude` before the next run. |
 | The SOC sees an alert from another address in the window | Treat it as real. Dolos only sends from its own host (the audit log's `source_ips`). |
-| The audit log fails `verify-audit` | Treat it as a security incident on the Dolos host. Keep the file; compare it with the copy in your SIEM. |
+| The audit log fails `verify-audit` | Treat it as a security incident on the Dolos host. Keep the file; compare it with the copy in your SIEM. Dolos refuses to start on such a log: move it and its `.head` file elsewhere as evidence, then start with a new log. |
 | The Dolos host is suspected compromised | Stop Dolos (`docker compose down`), isolate the host, follow your incident process. `out/` holds a map of the network's weak spots. |
 | A security flaw in Dolos itself | Report it as described in [SECURITY.md](../../SECURITY.md). |
 

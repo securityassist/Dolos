@@ -138,6 +138,19 @@ class Proposal:
         return self.stage == "discovery"
 
 
+def scan_covered(outcome: Outcome, asked: list[str]) -> set[str]:
+    """The hosts every scan of a port_scan step finished. The step is two scans: the one asked
+    for and the cage's short check of the fragile ports. Each is judged on its own: one that was
+    stopped at its time limit (or failed) covered only the hosts in its output. So a finished
+    fragile-port check never makes a cut-off port scan look complete, or the reverse; the other
+    hosts are not "no open ports", they are not scanned yet."""
+    covered = set(asked) if outcome.results else set()
+    for r in outcome.results:
+        if r.returncode != 0 or not nmap_finished(r.stdout):
+            covered &= {scan.ip for scan in parse_nmap_xml(r.stdout)}
+    return covered
+
+
 @dataclass
 class HostState:
     ip: str
@@ -558,15 +571,11 @@ class SubnetReconPlanner:
                     by_ip[scan.ip].open_ports.update(scan.open_ports)
                 else:
                     by_ip[scan.ip] = scan
-        # A scan stopped at its time limit (or that failed) covered only the hosts it
-        # finished: the others are not "no open ports", they are not scanned yet.
-        complete = bool(outcome.results) and all(
-            r.returncode == 0 and nmap_finished(r.stdout) for r in outcome.results)
+        covered = scan_covered(outcome, asked)
         found = False
         for ip in asked:     # only the hosts the step asked for, whatever the output says
-            if not complete and ip not in by_ip:
-                continue
-            self.port_scanned.add(ip)
+            if ip in covered:
+                self.port_scanned.add(ip)
             if ip in by_ip:
                 found = self._ports_found(ip, by_ip[ip]) or found
         return found

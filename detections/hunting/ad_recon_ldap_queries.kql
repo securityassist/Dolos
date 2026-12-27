@@ -1,0 +1,19 @@
+// Dolos - LDAP searches for privileged groups or service accounts (T1069.002, T1087.002)
+//
+// For Windows domain controllers with Microsoft Defender for Identity. Run it in advanced
+// hunting, or in Sentinel if the Defender XDR connector streams IdentityQueryEvents.
+//
+// NOT TESTED by Dolos: the practice lab has no Defender for Identity. Start an assumed-breach run,
+// then check that this query returns its two searches before you make it an alert. If it returns
+// nothing, Defender for Identity may not record these searches, or not over LDAPS.
+//
+// adminCount=1 finds the protected groups and accounts; servicePrincipalName=* the accounts
+// that can be kerberoasted. Management tools ask for these too: exclude those by address.
+let KnownSources = dynamic([]);
+IdentityQueryEvents
+| where Timestamp > ago(1d)
+| where Query has "adminCount" or Query has "servicePrincipalName"
+| where IPAddress !in (KnownSources)
+| summarize Searches = count(), Queries = make_set(Query, 10),
+    FirstSeen = min(Timestamp), LastSeen = max(Timestamp)
+    by IPAddress, AccountUpn, DestinationDeviceName

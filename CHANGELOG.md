@@ -9,27 +9,24 @@ Security fixes are marked **Security**.
 
 ### Added
 
-- `./dolos update`: pull the latest code, rebuild the image and re-validate the config in one
-  step. It refuses while a run is active, keeps `config/` and `out/` (they are not in the image),
-  prints the old and new version, and runs `check-config` against the new version. With
-  `DOLOS_IMAGE=ghcr` it pulls and verifies the signed release image instead of building. See
+- `./dolos update`: move to the newest release, rebuild the image and re-validate the config in
+  one step. It refuses while a run is active and keeps `config/` and `out/`. `--main` takes the
+  latest unreleased code instead. With `DOLOS_IMAGE=ghcr` it pulls and verifies the signed release
+  image, and refuses it when the checkout is not exactly that release. See
   [getting started](docs/getting-started.md#keeping-dolos-up-to-date).
-
-- An opt-in assumed-breach mode: given one ordinary account the operator supplies, Dolos reads
-  Active Directory the way an intruder would after phishing a user. Two read-only credentialed
-  actions, `ad_admins` (privileged-group members) and `ad_spn_accounts` (kerberoastable
-  accounts), run against the domain controllers a run found, after discovery, like the marker.
-  This is the single exception to "Dolos uses no credentials"; it is off by default. The actions
-  live in a separate registry, so the default set of 35 and its fingerprint are unchanged. The
-  password is read from a file by `ldapsearch -y`, so it never reaches a command line, the
-  planner, the model, the audit log or the report; only the bind identity is logged. In this
-  mode the log marker also logs on as a non-existent name (`<marker>@<domain>` over LDAP to the
-  domain controllers, and the bare `<marker>` over SMB to the SMB servers), so the authentication
-  logs record it (event 4625, "no such user") without locking out any account. The mode is opt-in
-  at launch: `dolos assumedbreach` (or `pta run --assumed-breach`); a plain run stays
-  credential-free even with the config block present. Config block `assumed_breach` (bind,
-  password_file, acknowledged); production and test require `acknowledged: true`. The report
-  gains an "Assumed breach" section. See [assumed breach](docs/features/assumed-breach.md).
+- An opt-in assumed-breach mode, the single exception to "Dolos uses no credentials": given one
+  ordinary account, Dolos reads Active Directory the way an intruder would after phishing a user.
+  Two read-only actions in a separate registry, `ad_admins` (privileged-group members) and
+  `ad_spn_accounts` (accounts with a service principal name), so the default set of 35 and its
+  fingerprint are unchanged. Start it with `./dolos assumedbreach`; a plain run stays
+  credential-free. Config block `assumed_breach`: the account, its password file, the domain, the
+  domain controllers and their CA; production and test require `acknowledged: true`. The password
+  only goes to those domain controllers, over TLS with a verified certificate, and never to a
+  command line, the model, the audit log or the report. One refused logon ends its use. The log
+  marker also sends one failed logon as a name that does not exist, over LDAP and SMB. See
+  [assumed breach](docs/features/assumed-breach.md).
+- A detection rule for it, `ldap_simple_bind` (22 rules now), and an untested hunting query for
+  Defender for Identity, `detections/hunting/ad_recon_ldap_queries.kql`.
 - A log marker: at the end of a run that ended on its own, Dolos sends one harmless, unique
   string (`dolos` plus the run's id) as one GET to at most 5 web servers and one non-recursive
   A query to at most 2 DNS servers it found, so the SOC can search its SIEM for it and see which
@@ -54,6 +51,13 @@ Security fixes are marked **Security**.
   the technique, the command, the target and what Dolos's sensor logged.
 
 ### Fixed
+
+- A port scan stopped at its time limit no longer counts as finished because the short
+  fragile-port check after it did finish. Each scan is judged on its own, and the model is told
+  which hosts were not scanned.
+- A new run refuses to continue an audit log that does not match its head file. Before, it wrote a
+  new head, and `verify-audit` then called a log with removed lines intact. A log without a head
+  file (from an older version) is continued, with a permanent note in the log.
 
 - verify-audit now sees an edited last line and lines cut off the end. The last line has no
   successor to carry its hash, so the documentation promised more than the chain could check.

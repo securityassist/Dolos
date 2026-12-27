@@ -957,7 +957,9 @@ def _marker_markdown(report: Report) -> list[str]:
     dns = [f"{x['target']} (A {m['marker']}.{x['domain']})"
            for x in m.get("dns") or [] if x.get("allowed")]
     ldap = [f"{x['target']} (failed logon as {x['login_name']})"
-            for x in m.get("ldap") or [] if x.get("allowed")]
+            for x in m.get("ldap") or [] if x.get("allowed") and x.get("reached", True)]
+    lost = [x["target"] for x in m.get("ldap") or []
+            if x.get("allowed") and not x.get("reached", True)]
     smb = [f"{x['target']} (failed logon as {x['login_name']})"
            for x in m.get("smb") or [] if x.get("allowed")]
     lines += [f"After the last step Dolos sent one harmless, unique string, `{m['marker']}`, so "
@@ -970,13 +972,17 @@ def _marker_markdown(report: Report) -> list[str]:
     if dns:
         lines.append(f"- **DNS (one query each, no recursion):** {', '.join(dns)}")
     if ldap:
-        lines.append(f"- **LDAP (one failed logon each, no password):** {', '.join(ldap)}. "
+        lines.append(f"- **LDAP (one failed logon each, random password):** {', '.join(ldap)}. "
                      "The name does not exist, so no account is locked out; look for it in your "
                      "authentication log (a failed logon, status \"no such user\").")
     if smb:
-        lines.append(f"- **SMB (one failed logon each, no password):** {', '.join(smb)}. "
+        lines.append(f"- **SMB (one failed logon each, random password):** {', '.join(smb)}. "
                      "Look for it in your Windows or Samba authentication log (event 4625, "
                      "status \"no such user\").")
+    if lost:
+        lines.append(f"- **LDAP, not delivered:** {', '.join(lost)}. The server gave no failed "
+                     "logon (no connection, a certificate that was not accepted, or another "
+                     "answer), so do not expect the marker in its log.")
     refused = [x for x in requests if not x.get("allowed")]
     if refused:
         why = [_cell(f"{x['target']}: {x.get('reason')}", 120) for x in refused]
@@ -1001,9 +1007,19 @@ def _breach_markdown(report: Report) -> list[str]:
              "ordinary account you supplied, and read Active Directory the way an intruder would "
              "after phishing a single user. Read-only; no password is in this report or the audit "
              "log. A successful logon is a sign-in event (4624) and the reads are what the "
-             "directory logs and Defender for Identity see.", ""]
+             "directory logs and Defender for Identity can see.", ""]
+    failed = [r for r in b.get("reads") or [] if r.get("status") not in (None, "ok")]
+    for r in failed:
+        lines.append(f"- **{r['action']} on {r['target']}: {r['status']}.** "
+                     f"{_cell(r.get('detail') or '', 240)}")
+    if any(r["status"] == "logon refused" for r in failed):
+        lines.append("- Dolos stopped after this one refused logon, so it cannot lock the "
+                     "account out. Check the account name and the password file.")
+    if failed:
+        lines.append("")
     if b.get("reason"):
-        return lines + [f"Nothing read: {b['reason']}.", ""]
+        return lines + ["**Nothing was read.** This says nothing about what the account could "
+                        f"read: {_cell(b['reason'], 300)}", ""]
     admins = b.get("admins") or []
     spn = b.get("spn_accounts") or []
     if admins:
@@ -1022,8 +1038,8 @@ def _breach_markdown(report: Report) -> list[str]:
             lines.append(f"| {_cell(a.get('account', '?'), 40)} | {names} |")
         lines.append("")
     if not admins and not spn:
-        lines += ["The reads ran, but returned nothing to list. The account may be too limited, "
-                  "or the directory is empty of these objects.", ""]
+        lines += ["The logon worked and the reads ran, but returned nothing to list. "
+                  "The account may be too limited, or the directory is empty of these objects.", ""]
     lines += ["Close the route by reducing privileged-group membership and by giving service "
               "accounts long, random passwords (or group managed service accounts), so a stolen "
               "account reads little and a kerberoastable ticket cannot be cracked.", ""]

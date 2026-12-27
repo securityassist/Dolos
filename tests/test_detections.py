@@ -283,7 +283,7 @@ def test_default_set_runs_on_an_endpoint_heavy_sentinel_and_the_rest_is_the_sens
 
     sensor = {r.key for r in RULES if r.sensor}
     default = {r.key for r in RULES if not r.sensor}
-    assert len(RULES) == 21 and len(sensor) == 12
+    assert len(RULES) == 22 and len(sensor) == 12
     assert default == set(SENTINEL_SOURCE)          # every default rule names its source
     assert {r.key for r in load_rules("detections", sensor=False)} == default
     for r in RULES:

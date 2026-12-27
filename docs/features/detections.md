@@ -1,18 +1,18 @@
 # Detections
 
-Dolos ships 21 Microsoft Sentinel scheduled analytics rules, one per file, in the format of the
+Dolos ships 22 Microsoft Sentinel scheduled analytics rules, one per file, in the format of the
 Azure-Sentinel repository, so each can be imported into Sentinel as it is. They read the logs
 you already collect, through Sentinel's ASIM parsers (see below), so it does not matter which
 product recorded the recon. The rules come in two sets:
 
-- **The default set**, [`detections/`](../../detections): 9 rules that an endpoint-heavy Sentinel
+- **The default set**, [`detections/`](../../detections): 10 rules that an endpoint-heavy Sentinel
   can feed with Defender for Endpoint, Defender for Identity, and Windows or Linux logs.
 - **The sensor set**, [`detections/sensor/`](../../detections/sensor): 12 rules that need a network
   sensor or a web server log of their own. Import them only if you have such a source. Where
   you have none, a [canary or decoy](#where-no-log-source-can-see-it-deception) catches the
   same recon better than a rule could.
 
-By log type: 11 rules read network sessions, 4 web requests, 3 DNS queries, 2 authentication
+By log type: 11 rules read network sessions, 4 web requests, 3 DNS queries, 3 authentication
 events, and 1 combines all four. The report shows for each rule which Sentinel source can carry
 it ("In Sentinel" in the rules table).
 
@@ -24,6 +24,7 @@ it ("In Sentinel" in the rules table).
 | [`host_discovery_sweep`](../../detections/host_discovery_sweep.yaml) | Low | T1018 | ICMP echo to ≥ 3 hosts (lab threshold; raise it for real networks) | Firewall logs that record ICMP; Defender for Endpoint does not |
 | [`kerberos_user_enumeration`](../../detections/kerberos_user_enumeration.yaml) | Medium | T1087.002 | Kerberos AS requests for ≥ 5 distinct names from one source | DC events 4768/4771; Defender for Identity alerts on it too |
 | [`smb_null_session`](../../detections/smb_null_session.yaml) | Medium | T1135 | SMB logon without a password (Samba auth audit) | Samba's audit log; on Windows file servers, Defender for Identity's SMB reconnaissance alert |
+| [`ldap_simple_bind`](../../detections/ldap_simple_bind.yaml) | Low | T1069.002, T1087.002 | A named account logged on over an LDAP simple bind (Samba auth audit) | Defender for Identity on Windows domain controllers; see the [hunting query](../../detections/hunting/ad_recon_ldap_queries.kql) |
 | [`dns_zone_transfer`](../../detections/dns_zone_transfer.yaml) | Medium | T1590.002 | An AXFR or IXFR request from a host that is not a known secondary | Windows DNS server logs; Defender for Identity alerts on it too |
 | [`ad_srv_record_enumeration`](../../detections/ad_srv_record_enumeration.yaml) | Medium | T1018 | ≥ 8 distinct SRV lookups from one source, including DC locator records | Windows DNS server logs |
 | [`reverse_dns_sweep`](../../detections/reverse_dns_sweep.yaml) | Low | T1590.002 | PTR queries for ≥ 8 distinct addresses within 5 minutes (lab threshold) | Windows DNS server logs |

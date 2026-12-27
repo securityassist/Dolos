@@ -68,6 +68,7 @@ from pta.planner.subnet_recon import (
     _extras,
     _is_web,
     looks_like_dc,
+    scan_covered,
     scan_targets,
 )
 from pta.planner.summary import grounded
@@ -1079,8 +1080,12 @@ class LlmPlanner(SubnetReconPlanner):
         hosts = parse_nmap_xml(out)
         if p.action == "port_scan" and p.params.get("targets"):
             found = {h.ip: h for h in hosts}
+            covered = scan_covered(outcome, scan_targets(p.params))
             parts = []
             for ip in scan_targets(p.params):
+                if ip not in covered and not (ip in found and found[ip].open_ports):
+                    parts.append(f"{ip} not scanned (the scan was cut off)")
+                    continue
                 open_ = [f"{s.port} {clean(s.label, 20)}" for s in
                          (found[ip].open_ports.values() if ip in found else [])]
                 parts.append(f"{ip} " + (f"open {', '.join(open_)}" if open_ else "nothing open"))

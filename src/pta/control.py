@@ -140,6 +140,11 @@ def start_checked(
     blocked = cfg.build_policy().blocked()
     if blocked:
         raise ControlError(f"not starting: {blocked}")
+    from pta.cage.audit import AuditError, continue_from
+    try:
+        continue_from(cfg.audit_path)
+    except AuditError as exc:
+        raise ControlError(str(exc)) from exc
     if not 0.1 <= speed <= 20:
         raise ControlError("speed must be between 0.1 and 20")
     run_args = ["--speed", str(speed)]
@@ -165,7 +170,10 @@ def start_checked(
     if assumed_breach:
         if cfg.assumed_breach is None:
             raise ControlError("assumed-breach mode needs an `assumed_breach:` block in the "
-                               "config (bind, password_file)")
+                               "config (see docs/features/assumed-breach.md)")
+        problem = cfg.build_credential().file_problem()
+        if problem:
+            raise ControlError(f"assumed-breach mode: {problem}")
         run_args += ["--assumed-breach"]
     return start(config, run_dir, run_args), cfg
 

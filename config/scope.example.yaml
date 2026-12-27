@@ -89,5 +89,9 @@ sink: kusto
 # Leave it out to keep Dolos credential-free. See docs/features/assumed-breach.md.
 # assumed_breach:
 #   bind: svc-recon@corp.example        # a UPN or an LDAP DN; use the least-privileged account
-#   password_file: /run/secrets/recon.pw  # a file holding only the password, read with -y
+#   password_file: config/recon.pw      # only the password, no line break (printf '%s', not echo)
+#   domain: corp.example
+#   domain_controllers:                 # the only servers the account is used on
+#     - {host: dc01.corp.example, ip: 10.0.0.10}   # the name in its certificate
+#   ca_file: config/dc-ca.pem           # PEM: the CA that signed their LDAPS certificates
 #   acknowledged: true                  # required: the engagement explicitly permits logged-on reads

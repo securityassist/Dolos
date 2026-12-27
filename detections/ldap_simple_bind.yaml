@@ -1,0 +1,44 @@
+id: 3b1f0c52-7a0e-4d53-9c1b-6f0f3c7a9e21
+name: Dolos - Account logon over an LDAP simple bind
+description: |
+  A named account logged on to a domain controller with an LDAP simple bind. Domain-joined
+  Windows clients use Kerberos or NTLM for LDAP. A simple bind comes from an application, or from
+  a tool that reads the directory with a stolen user name and password, which is how recon of
+  privileged groups and service accounts starts after phishing.
+  The rule sees the logon, not what was read. Put the applications that are known to bind this
+  way in `KnownSources`. Reads `passwordType` and `authDescription` from Samba's authentication
+  audit (`auth_json_audit`); for Windows domain controllers, see detections/hunting/.
+severity: Low
+requiredDataConnectors:
+  - connectorId: Samba
+    dataTypes:
+      - ASimAuthenticationEventLogs
+queryFrequency: 5m
+queryPeriod: 15m
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques:
+  - T1069.002
+  - T1087.002
+query: |
+  let KnownSources = dynamic([]);   // addresses of applications that bind this way
+  _Im_Authentication()
+  | where EventResult == "Success" and LogonProtocol == "LDAP"
+  | where tostring(AdditionalFields.authDescription) startswith "simple bind"
+  | where isnotempty(TargetUsername) and TargetUsername !has "ANONYMOUS LOGON"
+  | where SrcIpAddr !in (KnownSources)
+  | summarize Logons = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+      by SrcIpAddr, TargetIpAddr, TargetHostname, TargetUsername
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIpAddr
+  - entityType: Account
+    fieldMappings:
+      - identifier: FullName
+        columnName: TargetUsername
+version: 1.0.0
+kind: Scheduled

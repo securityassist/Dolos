@@ -2,8 +2,8 @@
 when the operator supplied one account (config `assumed_breach`).
 
 It runs after discovery, like the log marker, so the ordinary AI-driven run is unchanged and
-credential-free. For each domain controller this run found, with the AD domain it learned, it
-reads two things with the supplied account:
+credential-free. It logs on to the domain controllers the operator named in the config, never
+to a host the run found, and reads two things with the supplied account:
 
 - the members of the privileged groups (ad_admins): who an attacker would try to become;
 - the accounts that carry a service principal name (ad_spn_accounts): which are kerberoastable.
@@ -13,14 +13,19 @@ is a logon event (4624) and the LDAP reads are what Defender for Identity and th
 logs see. The password is never sent to the planner, the model or the audit log; only the bind
 identity is. The follow-up failed-logon marker (planner/marker.py) is sent separately.
 
-Nothing here guesses, sprays or harvests a password, requests a Kerberos ticket, or writes. The
-targets come only from this run's findings; no model chooses them.
+The first domain controller that answers is enough: they hold the same directory, and every
+extra logon is one more. The first refused logon ends it (the cage then refuses the account for
+the rest of the run), so a wrong password costs one failed attempt, not a lockout. Every read
+carries its outcome, so a failed logon is never reported as an empty directory.
+
+Nothing here guesses, sprays or harvests a password, requests a Kerberos ticket, or writes. No
+model chooses a target.
 """
 from __future__ import annotations
 
 from typing import Any
 
-from pta.planner import marker
+from pta.cage.credentialed import LOGGED_ON, NO_CONNECTION
 
 # The actions this pass runs, in order, against each domain controller.
 ACTIONS = ("ad_admins", "ad_spn_accounts")
@@ -78,42 +83,48 @@ _PARSE = {"ad_admins": ("admins", _parse_admins),
           "ad_spn_accounts": ("spn_accounts", _parse_spn)}
 
 
+def _outcome(res: Any) -> tuple[str, str]:
+    """(status, detail) of one ldapsearch: ok, partial, no connection or logon refused."""
+    lines = [x.strip() for x in (res.stderr or "").splitlines() if x.strip()]
+    said = " ".join(lines)[:200]
+    if res.returncode == 0:
+        return "ok", ""
+    if res.returncode in LOGGED_ON:
+        return "partial", f"the search ended early (LDAP result {res.returncode}): {said}"
+    if res.returncode in NO_CONNECTION:
+        return "no connection", ("no LDAPS connection, or its certificate was not accepted "
+                                 f"(wrong CA or name): {said}")
+    return "logon refused", said or f"LDAP result {res.returncode}"
+
+
 def run(executor: Any, planner: Any) -> dict[str, Any]:
-    """Run the credentialed reads against the domain controllers this run found, and record
+    """Run the credentialed reads against the configured domain controllers, and record
     `breach_result`. The cage still checks scope, window and the policy on every read."""
-    cred = getattr(executor, "credential", None)
+    cred = executor.credential
     result: dict[str, Any] = {
-        "bind_identity": getattr(cred, "bind_dn", None),
-        "domain": None, "dcs": [], "reads": [], "admins": [], "spn_accounts": [],
+        "bind_identity": cred.bind_dn, "domain": cred.domain,
+        "dcs": [dc.ip for dc in cred.dcs], "reads": [], "admins": [], "spn_accounts": [],
         "reason": "",
     }
-    dcs = marker.ldap_targets(planner)
-    _, _, domain = marker.targets(planner)
-    result["domain"] = domain
-    result["dcs"] = list(dcs)
-    if not dcs:
-        result["reason"] = "no domain controller found in this run: nothing read"
-        executor.audit.record("breach_result", **result)
-        return result
-    if not domain:
-        result["reason"] = "a domain controller was found, but no AD domain name: the reads " \
-                           "need the domain, so nothing was read"
-        executor.audit.record("breach_result", **result)
-        return result
-
-    for ip in dcs:
+    for dc in cred.dcs:
+        status = ""
         for action in ACTIONS:
-            out = executor.execute(action, {"target": ip, "domain": domain})
-            record = {"action": action, "target": ip, "allowed": out.allowed,
-                      "reason": out.reason}
-            result["reads"].append(record)
-            if not out.allowed or not out.results:
-                continue
+            out = executor.execute(action, {"target": dc.ip, "domain": cred.domain})
+            if out.allowed and out.results:
+                status, detail = _outcome(out.results[0])
+            else:
+                status, detail = "refused by the cage", out.reason
+            result["reads"].append({"action": action, "target": dc.ip, "allowed": out.allowed,
+                                    "reason": out.reason, "status": status, "detail": detail})
+            if status not in ("ok", "partial"):
+                break
             key, parse = _PARSE[action]
-            stdout = out.results[0].stdout or ""
-            for item in parse(stdout):
-                result[key].append({"dc": ip, **item})
-    if not any(r["allowed"] for r in result["reads"]):
-        result["reason"] = "every credentialed read was refused by the cage"
+            for item in parse(out.results[0].stdout or ""):
+                result[key].append({"dc": dc.ip, **item})
+        if status in ("ok", "partial", "logon refused"):
+            break
+    if not any(r["status"] in ("ok", "partial") for r in result["reads"]):
+        last = result["reads"][-1]
+        result["reason"] = f"{last['target']}: {last['status']}: {last['detail']}"
     executor.audit.record("breach_result", **result)
     return result

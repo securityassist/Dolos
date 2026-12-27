@@ -53,7 +53,9 @@ _PROD = {
                       "valid_until": "2026-02-01"},
     "window": {"days": ["mon"], "start": "19:00", "end": "07:00"},
 }
-_BREACH = {"bind": "svc-recon@dolos.lab", "password_file": "/run/secrets/recon.pw"}
+_BREACH = {"bind": "svc-recon@dolos.lab", "password_file": "config/recon.pw",
+           "domain": "dolos.lab", "ca_file": "config/dc-ca.pem",
+           "domain_controllers": [{"host": "dc.dolos.lab", "ip": "10.66.2.13"}]}
 
 
 def test_assumed_breach_needs_an_acknowledgement_in_production():
@@ -70,10 +72,28 @@ def test_build_credential_is_none_by_default_and_set_in_the_mode():
                                     "assumed_breach": _BREACH})
     cred = cfg.build_credential()
     assert cred.bind_dn == "svc-recon@dolos.lab"
-    assert cred.password_file == "/run/secrets/recon.pw"
+    assert cred.password_file == "config/recon.pw"
 
 
 def test_lab_assumed_breach_needs_no_acknowledgement():
     cfg = RunConfig.model_validate({"scope": ["10.66.2.0/24"], "environment": "lab",
                                     "assumed_breach": _BREACH})
     assert cfg.assumed_breach.acknowledged is False   # not required in the lab
+
+
+@pytest.mark.parametrize("missing", ["domain", "domain_controllers", "ca_file"])
+def test_assumed_breach_needs_its_servers_and_their_ca(missing):
+    block = {k: v for k, v in _BREACH.items() if k != missing}
+    with pytest.raises(ValidationError, match=missing):
+        RunConfig.model_validate({"scope": ["10.66.2.0/24"], "environment": "lab",
+                                  "assumed_breach": block})
+
+
+@pytest.mark.parametrize("dc", [{"host": "dc.dolos.lab", "ip": "10.66.3.13"},    # out of scope
+                                {"host": "dc.dolos.lab", "ip": "10.66.2.20"},    # excluded
+                                {"host": "10.66.2.13", "ip": "10.66.2.13"}])     # no name
+def test_a_domain_controller_must_be_a_name_inside_the_scope(dc):
+    with pytest.raises(ValidationError, match="scope|exclu|qualified"):
+        RunConfig.model_validate({"scope": ["10.66.2.0/24"], "exclude": ["10.66.2.20"],
+                                  "environment": "lab",
+                                  "assumed_breach": {**_BREACH, "domain_controllers": [dc]}})

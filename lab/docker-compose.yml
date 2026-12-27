@@ -105,6 +105,7 @@ services:
     networks:
       lab:
         ipv4_address: 10.66.2.13
+        aliases: [dc.dolos.lab]   # the name in its certificate (assumed-breach mode)
     volumes:
       - ../out/lab/dc:/var/log/samba
     healthcheck:

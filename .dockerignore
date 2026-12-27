@@ -6,3 +6,7 @@ out
 .pytest_cache
 .ruff_cache
 config/scope.yaml
+config/*.pw
+config/*.pem
+deploy/config
+deploy/out

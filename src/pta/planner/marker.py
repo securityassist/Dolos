@@ -10,15 +10,16 @@ what this run found, in a fixed order; no planner or model chooses them or the v
 - dns: one A query for <marker>.<domain>, without recursion, to at most MAX_DNS DNS servers,
   for a domain this run learned from a host inside the scope;
 - ldap: in assumed-breach mode only, one failed logon as <marker>@<domain> (a name that does
-  not exist) to at most MAX_LDAP domain controllers, so the marker appears in the
-  authentication log as the name that was tried;
-- smb: in assumed-breach mode only, one failed SMB logon as the bare <marker> name (no
-  password) to at most MAX_SMB SMB servers, so the marker appears in the Windows/Samba
-  authentication log (event 4625, "no such user").
+  not exist) to at most MAX_LDAP of the configured domain controllers, so the marker appears in
+  the authentication log as the name that was tried;
+- smb: in assumed-breach mode only, one failed SMB logon as the bare <marker> name to at most
+  MAX_SMB SMB servers, so the marker appears in the Windows/Samba authentication log (event
+  4625, "no such user").
 
-The ldap and smb markers log on; no password is sent and no real account is touched, so nothing
-is locked out. Finding the marker in a table proves that this one log source works. Not finding
-it is a hint, not proof, and a web marker says nothing about SMB, LDAP or Windows logs.
+The ldap and smb markers send a random throwaway password, never the supplied one, and no real
+account is touched, so nothing is locked out. Finding the marker in a table proves that this one
+log source works. Not finding it is a hint, not proof, and a web marker says nothing about SMB,
+LDAP or Windows logs.
 """
 from __future__ import annotations
 
@@ -34,7 +35,6 @@ MAX_DNS = 2
 MAX_LDAP = 2
 MAX_SMB = 2
 DNS_PORT = 53
-LDAP_PORTS = {389, 636, 3268, 3269}
 SMB_PORTS = {139, 445}
 WEB_PORTS = {80, 443, 8000, 8080, 8443, 8888}
 
@@ -70,14 +70,6 @@ def targets(planner: Any) -> tuple[list[tuple[str, int, str]], list[str], str | 
     return web[:MAX_WEB], dns[:MAX_DNS], (domains[0] if domains else None)
 
 
-def ldap_targets(planner: Any) -> list[str]:
-    """The domain controllers this run found (an LDAP port open), in address order."""
-    skipped = set(getattr(planner, "skipped", set()))
-    hosts = {ip: h for ip, h in planner.hosts.items() if ip not in skipped}
-    return [ip for ip in sorted(hosts, key=_ip_key)
-            if LDAP_PORTS & set(hosts[ip].services)][:MAX_LDAP]
-
-
 def smb_targets(planner: Any) -> list[str]:
     """The SMB servers this run found (port 139 or 445 open), in address order."""
     skipped = set(getattr(planner, "skipped", set()))
@@ -98,21 +90,17 @@ def send(executor: CageExecutor, planner: Any, *, enabled: bool, stopped: str) -
                               "domain": None, "started": None, "reason": ""}
     # In assumed-breach mode the marker also logs on, over LDAP and SMB, so the SOC can see
     # whether the domain controller's and the file server's authentication logs reach the SIEM.
-    in_breach = getattr(executor, "credential", None) is not None
-    ldap = ldap_targets(planner) if in_breach else []
-    smb = smb_targets(planner) if in_breach else []
+    cred = getattr(executor, "credential", None)
+    ldap = [dc.ip for dc in cred.dcs][:MAX_LDAP] if cred else []
+    smb = smb_targets(planner) if cred else []
     if not enabled:
         result["reason"] = "turned off in the configuration (log_marker: false)"
     else:
         web, dns, domain = targets(planner)
         result["domain"] = domain
-        if (dns or ldap) and not domain:
-            if ldap:
-                result["note"] = "a domain controller was found, but no domain name: no LDAP " \
-                                 "marker"
-            elif dns:
-                result["note"] = "a DNS server was found, but no domain: no DNS marker"
-            dns, ldap = [], []
+        if dns and not domain:
+            result["note"] = "a DNS server was found, but no domain: no DNS marker"
+            dns = []
         if not web and not dns and not ldap and not smb:
             result["reason"] = "no web, DNS, LDAP or SMB server found in this run: nothing sent"
         else:
@@ -126,9 +114,12 @@ def send(executor: CageExecutor, planner: Any, *, enabled: bool, stopped: str) -
                 result["dns"].append({"target": ip, "domain": domain,
                                       "allowed": out.allowed, "reason": out.reason})
             for ip in ldap:
-                out = executor.send_marker("ldap", ip, domain=domain)
-                result["ldap"].append({"target": ip, "login_name": f"{marker}@{domain}",
-                                       "allowed": out.allowed, "reason": out.reason})
+                out = executor.send_marker("ldap", ip, domain=cred.domain)
+                # 49, invalid credentials, is the answer it is after: only that logon failed.
+                reached = out.allowed and any(r.returncode == 49 for r in out.results)
+                result["ldap"].append({"target": ip, "login_name": f"{marker}@{cred.domain}",
+                                       "allowed": out.allowed, "reason": out.reason,
+                                       "reached": reached})
             for ip in smb:
                 out = executor.send_marker("smb", ip)
                 result["smb"].append({"target": ip, "login_name": marker,

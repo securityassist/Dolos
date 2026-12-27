@@ -18,7 +18,8 @@
 #                      [--siem sentinel|splunk|elastic]
 #   ./dolos compare F  compare the export of that query with what the run did
 #                      [more files: an Elastic telemetry export, for the chain]
-#   ./dolos update     pull the latest Dolos and rebuild; keeps config/ and out/
+#   ./dolos update     move to the newest release and rebuild; keeps config/ and out/
+#                      [--main: the latest unreleased code instead]
 #   ./dolos update-cve fetch the list of known exploited vulnerabilities for vuln_scan
 #                      (asks first)  [--from NVD.json KEV.json: files fetched elsewhere]
 #   ./dolos logs       follow the run's output
@@ -112,6 +113,14 @@ GHCR=ghcr.io/securityassist/dolos
 resolve_ghcr_image() {
   local version ref digest pinned
   version="$(sed -n 's/^version = "\(.*\)"$/\1/p' ../pyproject.toml)"
+  # Between releases the version in the checkout is still the last release's: its image is older
+  # than this code and misses its fixes. Only use the image on exactly the release's commit.
+  if git -C .. rev-parse --git-dir >/dev/null 2>&1 \
+      && [ "$(git -C .. rev-parse HEAD)" != "$(git -C .. rev-parse -q --verify "refs/tags/v$version^{commit}")" ]; then
+    echo "this checkout is not release v$version, so its signed image does not match this code;" >&2
+    echo "check out a release tag (./dolos update), or build locally: unset DOLOS_IMAGE" >&2
+    return 1
+  fi
   ref="$GHCR:$version"
   digest="$(docker buildx imagetools inspect "$ref" 2>/dev/null | awk '/^Digest:/ {print $2; exit}')"
   if [ -z "$digest" ]; then
@@ -278,8 +287,17 @@ case "$cmd" in
     in_dolos pta compare "${files[@]}" "$@"
     ;;
   update)
-    # Update Dolos to the latest code and rebuild the image. Config (config/) and run output
+    # Move to the newest release tag (or with --main the latest code) and rebuild. Config (config/) and run output
     # (out/) are not in the image and are kept. Refuses while a run is active.
+    target=release
+    case "${1:-}" in
+      "") ;;
+      --main) target=main ;;
+      *) echo "usage: ./dolos update [--main]" >&2; exit 1 ;;
+    esac
+    if [ "$target" = main ] && [ "${DOLOS_IMAGE:-local}" = ghcr ]; then
+      echo "--main has no signed image: unset DOLOS_IMAGE to build it here" >&2; exit 1
+    fi
     if ! git -C .. rev-parse --git-dir >/dev/null 2>&1; then
       echo "this is not a git checkout; update it the way you installed it" >&2; exit 1
     fi
@@ -295,7 +313,22 @@ case "$cmd" in
     before="$(git -C .. rev-parse --short HEAD 2>/dev/null)"
     vbefore="$(sed -n 's/^version = "\(.*\)"$/\1/p' ../pyproject.toml)"
     echo "updating the checkout..."
-    git -C .. pull --ff-only || { echo "git pull failed (diverged history?); resolve it by hand" >&2; exit 1; }
+    git -C .. fetch --quiet --tags origin main || { echo "git fetch failed" >&2; exit 1; }
+    if [ "$target" = main ]; then
+      ref=origin/main
+      echo "note: main is unreleased code, not a signed release" >&2
+    else
+      # Release tags only (vX.Y.Z), highest version first.
+      ref="$(git -C .. tag -l 'v*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !n++')"
+      [ -n "$ref" ] || { echo "no release tag found" >&2; exit 1; }
+      if [ "$before" != "$(git -C .. rev-parse --short "$ref^{commit}")" ] \
+          && git -C .. merge-base --is-ancestor "$ref" HEAD; then
+        echo "this checkout is already newer than the latest release ($ref): nothing to update." >&2
+        echo "For the latest unreleased code: ./dolos update --main" >&2
+        exit 0
+      fi
+    fi
+    git -C .. merge --quiet --ff-only "$ref" || { echo "cannot fast-forward to $ref (diverged history?); resolve it by hand" >&2; exit 1; }
     after="$(git -C .. rev-parse --short HEAD)"
     vafter="$(sed -n 's/^version = "\(.*\)"$/\1/p' ../pyproject.toml)"
     if [ "$before" = "$after" ]; then

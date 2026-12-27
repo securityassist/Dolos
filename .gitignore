@@ -9,3 +9,8 @@ deploy/out/
 deploy/config/scope.yaml
 deploy/config/sensor.env
 deploy/config/cve/
+# the assumed-breach password and CA certificate
+config/*.pw
+config/*.pem
+deploy/config/*.pw
+deploy/config/*.pem

@@ -84,3 +84,35 @@ def test_a_plc_outside_the_top_ports_is_recognized(tmp_path):
     assert out.fragile_hosts == ["10.66.2.20"]
     follow = ex.execute("service_detect", {"target": "10.66.2.20", "ports": [502]})
     assert not follow.allowed and "excluded" in follow.reason
+
+
+def two_scans(main: tuple[str, int], fragile: tuple[str, int]) -> SubnetReconPlanner:
+    """What the cage really returns: the scan asked for, then its fragile-port check."""
+    planner = SubnetReconPlanner([NET], random.Random(1))
+    p = Proposal("port_scan", {"targets": ["10.66.2.10", "10.66.2.11", "10.66.2.12"]},
+                 "scan", "ports", stage="scan")
+    planner.observe(p, Outcome("port_scan", True, results=[
+        ProcResult(["nmap"], code, out, "", 1.0) for out, code in (main, fragile)]))
+    return planner
+
+
+ALL = HEAD + host("10.66.2.10") + host("10.66.2.11") + host("10.66.2.12") + "</nmaprun>\n"
+FIRST = HEAD + host("10.66.2.10", 80) + "<host><status state="
+
+
+def test_a_finished_fragile_check_does_not_complete_a_cut_off_scan():
+    planner = two_scans((FIRST, -1), (ALL, 0))
+    assert planner.port_scanned == {"10.66.2.10"}
+    assert 80 in planner.hosts["10.66.2.10"].services
+
+
+def test_a_scan_that_gave_nothing_covers_no_host():
+    assert two_scans(("", -1), (ALL, 0)).port_scanned == set()
+
+
+def test_a_cut_off_fragile_check_leaves_the_rest_unscanned_too():
+    assert two_scans((ALL, 0), (FIRST, -1)).port_scanned == {"10.66.2.10"}
+
+
+def test_two_finished_scans_cover_every_host():
+    assert len(two_scans((ALL, 0), (ALL, 0)).port_scanned) == 3

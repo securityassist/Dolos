@@ -34,6 +34,8 @@ from pta.cage.actions import (
 from pta.cage.audit import AuditLog
 from pta.cage.credentialed import (
     CREDENTIALED_REGISTRY,
+    LOGGED_ON,
+    NO_CONNECTION,
     Credential,
     build_ldap_marker,
     credentialed_fingerprint,
@@ -115,6 +117,15 @@ def local_source_ips(networks: list[ipaddress.IPv4Network]) -> list[str]:
         if ip not in found and ip != "0.0.0.0":  # noqa: S104 - a value compared, not bound
             found.append(ip)
     return found
+
+
+def resolve_host(name: str) -> set[str]:
+    """The IPv4 addresses this host gives a name (hosts file or its resolver)."""
+    try:
+        found = socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return set()
+    return {str(info[4][0]) for info in found}
 
 
 def subprocess_runner(argv: list[str], timeout_s: float) -> ProcResult:
@@ -211,6 +222,7 @@ class CageExecutor:
         sensor_dir: str | os.PathLike[str] | None = None,
         kev: Any = None,
         credential: Credential | None = None,
+        resolve: Callable[[str], set[str]] = resolve_host,
     ):
         self.scope = scope
         # The list of known exploited vulnerabilities (planner/vulns.KevList), read once,
@@ -234,6 +246,8 @@ class CageExecutor:
         # The assumed-breach account, or None (the default mode). When set, the credentialed
         # actions are available; the password is never logged, only the bind identity.
         self.credential = credential
+        self.resolve = resolve
+        self.logon_refused = False   # a refused logon ends the use of the account for this run
 
     # One marker request may take this long: curl gives up after 5 s, dig after 3 s.
     MARKER_TIMEOUT_S = 10.0
@@ -279,7 +293,24 @@ class CageExecutor:
         if self.credential is None:
             return {}
         return {"assumed_breach": True, "bind_identity": self.credential.bind_dn,
+                "domain_controllers": [f"{dc.host} ({dc.ip})" for dc in self.credential.dcs],
                 "credentialed_sha256": credentialed_fingerprint()}
+
+    def _dc_problem(self, target: str, domain: str | None) -> str | None:
+        """Why a logon may not go to this address, or None. Only the domain controllers the
+        operator named, and only while the name still leads to the address the scope check
+        approved: ldapsearch connects by name, for the certificate check."""
+        cred = self.credential
+        host = cred.dc_host(target) if cred else None
+        if cred is None or host is None:
+            return f"{target} is not a configured domain controller (assumed_breach)"
+        if (domain or "").lower() != cred.domain.lower():
+            return f"{domain} is not the configured domain (assumed_breach)"
+        found = self.resolve(host)
+        if found != {target}:
+            return (f"{host} resolves to {', '.join(sorted(found)) or 'nothing'} on this host, "
+                    f"not to {target}: fix DNS or add it to /etc/hosts")
+        return None
 
     def _policy_record(self) -> dict[str, Any]:
         p = self.policy
@@ -447,8 +478,16 @@ class CageExecutor:
             return self._deny(action, raw_params, f"a {model.kind} marker needs the "
                               "assumed-breach credential", note, thought)
         if action == MARKER_ACTION and model.kind == "ldap":
-            argvs = build_ldap_marker(model.target, model.domain, model.marker)
+            problem = self._dc_problem(model.target, model.domain)
+            if problem:
+                return self._deny(action, raw_params, problem, note, thought)
+            argvs = build_ldap_marker(model.target, model.marker, self.credential)
         elif credentialed:
+            problem = "an earlier logon was refused: the account is not used again, so it " \
+                      "cannot be locked out" if self.logon_refused \
+                else self._dc_problem(model.target, model.domain)
+            if problem:
+                return self._deny(action, raw_params, problem, note, thought)
             argvs = spec.build(model, self.credential)
         else:
             argvs = spec.build(model)
@@ -488,12 +527,18 @@ class CageExecutor:
             interrupted = True
             raise
         finally:
+            codes = {r.returncode for r in outcome.results}
+            if credentialed and codes - LOGGED_ON - NO_CONNECTION:
+                self.logon_refused = True
+            # Without a logon nothing was read: not a technique the SOC could have seen.
+            executed = not credentialed or bool(codes & LOGGED_ON) \
+                or any("dn:" in (r.stdout or "") for r in outcome.results)
             self.audit.record(
                 self._event(action),
                 action=action,
                 params=model.model_dump(),
                 allowed=True,
-                mitre=list(spec.mitre),
+                mitre=list(spec.mitre) if executed else [],
                 targets=model.scope_targets(),
                 **({"planner_note": note} if note else {}),
                 **({"thought": thought} if thought else {}),

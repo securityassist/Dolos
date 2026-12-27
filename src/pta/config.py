@@ -8,14 +8,16 @@ tries to add e.g. `allowed_tools:` fails loudly instead of being silently ignore
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from pta.cage.actions import _DOMAIN
 from pta.cage.policy import MAX_RUN_S, PACES, WEEKDAYS, Policy, Window
-from pta.cage.scope import Scope, parse_exclusion
+from pta.cage.scope import Scope, ScopeError, parse_exclusion
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 # The longest an authorization may run before someone has to confirm it again.
@@ -142,6 +144,28 @@ class Segments(BaseModel):
         return self
 
 
+class DomainControllerSettings(BaseModel):
+    """One server the assumed-breach account may log on to."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    host: str       # the name in its certificate, e.g. dc01.corp.example
+    ip: str         # its address, inside the scope
+
+    @field_validator("host")
+    @classmethod
+    def _host_valid(cls, v: str) -> str:
+        if not _DOMAIN.fullmatch(v):
+            raise ValueError("host must be a lowercase, fully qualified name such as "
+                             "dc01.corp.example")
+        return v
+
+    @field_validator("ip")
+    @classmethod
+    def _ip_valid(cls, v: str) -> str:
+        return str(ipaddress.IPv4Address(v))
+
+
 class AssumedBreach(BaseModel):
     """Opt-in: authenticated, read-only Active Directory reconnaissance with one ordinary
     account the operator supplies. This is the single exception to "Dolos never uses
@@ -151,6 +175,9 @@ class AssumedBreach(BaseModel):
     holding only the account's password; the cage hands it to ldapsearch with -y, so the
     password never reaches a command line or the audit log. The bind identity is logged.
 
+    The password only goes to the `domain_controllers` listed here, never to a host a run
+    found, and only over TLS with a certificate that `ca_file` vouches for.
+
     In production and test the engagement must explicitly permit this: `acknowledged: true`
     confirms that logged-on reads with this account are in scope."""
 
@@ -158,12 +185,25 @@ class AssumedBreach(BaseModel):
 
     bind: str = Field(min_length=3, max_length=256)        # UPN (user@domain) or an LDAP DN
     password_file: str = Field(min_length=1, max_length=4096)
+    domain: str                                            # the AD domain, e.g. corp.example
+    domain_controllers: list[DomainControllerSettings] = Field(min_length=1, max_length=4)
+    ca_file: str = Field(min_length=1, max_length=4096)    # PEM: the CA of their certificates
     acknowledged: bool = False
 
-    def build(self) -> object:
-        from pta.cage.credentialed import Credential
+    @field_validator("domain")
+    @classmethod
+    def _domain_valid(cls, v: str) -> str:
+        if not _DOMAIN.fullmatch(v):
+            raise ValueError("domain must be a lowercase DNS name such as corp.example")
+        return v
 
-        return Credential(bind_dn=self.bind, password_file=self.password_file)
+    def build(self) -> object:
+        from pta.cage.credentialed import Credential, DomainController
+
+        return Credential(bind_dn=self.bind, password_file=self.password_file,
+                          ca_file=self.ca_file, domain=self.domain,
+                          dcs=tuple(DomainController(d.host, d.ip)
+                                    for d in self.domain_controllers))
 
 
 class RunConfig(BaseModel):
@@ -242,6 +282,16 @@ class RunConfig(BaseModel):
         for net in scope.networks:
             if any(net.subnet_of(ex) for ex in scope.excluded):
                 raise ValueError(f"scope {net} is entirely excluded")
+        return self
+
+    @model_validator(mode="after")
+    def _domain_controllers_in_scope(self) -> RunConfig:
+        scope = self.build_scope()
+        for dc in self.assumed_breach.domain_controllers if self.assumed_breach else []:
+            try:
+                scope.check_host(dc.ip)
+            except ScopeError as exc:
+                raise ValueError(f"assumed_breach domain controller {dc.host}: {exc}") from exc
         return self
 
     @model_validator(mode="after")

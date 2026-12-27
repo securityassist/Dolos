@@ -15,6 +15,7 @@ import inspect
 import ipaddress
 import json
 import re
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -964,11 +965,11 @@ def build_log_marker(p: LogMarker) -> list[list[str]]:
         return [["dig", f"@{p.target}", "+norecurse", "+tries=1", "+time=3", "+nocookie",
                  "A", f"{p.marker}.{p.domain}"]]
     if p.kind == "smb":
-        # One SMB logon as the bare marker name with an empty password (the "%" with nothing
-        # after it). The name does not exist, so the server answers "no such user" and logs a
-        # failed logon (Windows 4625) with the marker as the user: a searchable token in the SMB
-        # authentication log. No real password is sent and no real account can be locked out.
-        return [["smbclient", "-L", f"//{p.target}", "-U", f"{p.marker}%"]]
+        # One SMB logon as the bare marker name with a random throwaway password (an empty one
+        # can turn into an anonymous logon). The name does not exist, so the server answers "no
+        # such user" and logs a failed logon (Windows 4625) with the marker as the user: a
+        # searchable token in the SMB authentication log. No real account can be locked out.
+        return [["smbclient", "-L", f"//{p.target}", "-U", f"{p.marker}%{secrets.token_hex(12)}"]]
     # ldap: the authenticated channel, built in the credentialed module (it needs the bind
     # account). The executor supplies the argv, so this is never reached for kind == "ldap".
     raise ValueError("the ldap marker is built with the assumed-breach credential")

@@ -314,3 +314,51 @@ def test_a_later_run_continues_the_chain_and_the_head(tmp_path):
     AuditLog(path).record("action", n=3)
     ok, msg = verify_chain(path)
     assert ok and "4 records" in msg
+
+
+def test_a_new_run_refuses_a_log_that_was_cut_off(tmp_path):
+    from pta.cage import AuditError
+
+    path = _three_records(tmp_path)
+    head = (tmp_path / "audit.jsonl.head").read_text()
+    path.write_text("\n".join(path.read_text().splitlines()[:2]) + "\n")
+    with pytest.raises(AuditError, match="2 records, its head says 3"):
+        AuditLog(path)
+    # the evidence is untouched, so verify-audit still sees it
+    assert (tmp_path / "audit.jsonl.head").read_text() == head
+    assert not verify_chain(path)[0]
+
+
+def test_a_new_run_refuses_an_edited_or_deleted_log(tmp_path):
+    from pta.cage import AuditError
+
+    path = _three_records(tmp_path)
+    whole = path.read_text()
+    path.write_text(whole.replace('"n": 2', '"n": 9'))
+    with pytest.raises(AuditError, match="last line"):
+        AuditLog(path)
+    path.write_text(whole.replace('"n": 0', '"n": 9'))
+    with pytest.raises(AuditError, match="line 2"):
+        AuditLog(path)
+    path.unlink()
+    with pytest.raises(AuditError, match="0 records"):
+        AuditLog(path)
+
+
+def test_a_log_continued_without_its_head_says_so_for_good(tmp_path):
+    path = _three_records(tmp_path)
+    (tmp_path / "audit.jsonl.head").unlink()
+    AuditLog(path).record("run_start")
+    ok, msg = verify_chain(path)
+    assert ok and "record 4: continued without a head file" in msg
+
+
+def test_a_crash_between_log_and_head_does_not_block_the_next_run(tmp_path):
+    path = _three_records(tmp_path)
+    head = tmp_path / "audit.jsonl.head"
+    old = head.read_text()
+    AuditLog(path).record("action", n=3)
+    head.write_text(old)
+    AuditLog(path).record("run_start")
+    ok, msg = verify_chain(path)
+    assert ok and "not in the head file" in msg
