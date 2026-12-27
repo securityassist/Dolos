@@ -7,6 +7,17 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
+### Upgrading from 1.1.0
+
+- 1.1.0 has no `./dolos update` yet. With no run active, in the checkout: `git fetch --tags`,
+  `git merge --ff-only v1.2.0`, then `cd deploy && ./dolos up`. After that, `./dolos update` does it.
+- A config with `sink: sentinel` is refused: set `kusto` or `none`. The value never did anything.
+- The log marker is on by default: at the end of a run it sends a few extra web and DNS requests.
+  `log_marker: false` turns it off.
+- An existing audit log is continued, with a note in it that it had no head file until now.
+
 ### Added
 
 - `./dolos update`: move to the newest release, rebuild the image and re-validate the config in
@@ -37,7 +48,6 @@ Security fixes are marked **Security**.
   `log_marker` (default true).
 - `compare.md` says for each missed technique whether the export shows log rows around its
   steps: check the rule, check log collection, or cannot tell.
-
 - The dashboard's report card is laid out for the SOC and for IT: summary tiles with next steps
   for each; a network map of what sits where (segments, Dolos's position, hosts grouped by what
   they most likely are, open ports by risk, the proposed decoys); the attacker's route; an
@@ -49,87 +59,6 @@ Security fixes are marked **Security**.
   log and the sensor), with the page's strict policy unchanged.
 - The report's part 2 has *Find each step in your SIEM*: per step the UTC time, the duration,
   the technique, the command, the target and what Dolos's sensor logged.
-
-### Fixed
-
-- A port scan stopped at its time limit no longer counts as finished because the short
-  fragile-port check after it did finish. Each scan is judged on its own, and the model is told
-  which hosts were not scanned.
-- A new run refuses to continue an audit log that does not match its head file. Before, it wrote a
-  new head, and `verify-audit` then called a log with removed lines intact. A log without a head
-  file (from an older version) is continued, with a permanent note in the log.
-
-- verify-audit now sees an edited last line and lines cut off the end. The last line has no
-  successor to carry its hash, so the documentation promised more than the chain could check.
-  The audit log now keeps a head file with the record count and the last hash; verify-audit
-  compares it and prints the head, to record outside the host.
-- slow and crawl now hold for every action. Many actions had a fixed -T3 and no delay in their
-  command line, the web wordlist scan stayed at 50 requests a second, and Kerberos user
-  enumeration sent its names in a burst. The cage now applies the pace to those too. With the
-  local model, the pause at crawl was only 40 to 200 seconds; it now waits out the pace's
-  pause after the model has chosen.
-- compare no longer counts an alert for a sibling technique as a detection. An alert for
-  T1595.003 (wordlist scanning) counted for a T1595.002 step (vulnerability scanning) when the
-  times overlapped, which could hide a blind spot. Only the same technique or its parent or
-  child counts now.
-- Internal addresses no longer leak through DNS. No nmap command used -n, so nmap looked up
-  the name of every host it found through this host's resolver, which may be a public one; the
-  lookups also added DNS noise to the measurement. The cage now adds -n to every nmap command.
-  Only reverse_dns_sweep resolves, and only at the DNS server it names.
-- The fragile-device guard now recognizes a PLC that answers only on Modbus (502), S7 (102) or
-  EtherNet/IP (44818). These ports are not in nmap's top ports, so such a device got follow-
-  ups. Every TCP port scan now also checks the fragile ports it would not cover, with the same
-  targets, timing and delay.
-- A port scan stopped at its time limit no longer counts as "no open ports". nmap writes each
-  host when it is done, so the hosts it finished are kept, and the fragile-device guard reads
-  them too. The other targets stay not port-scanned, and the report lists them as such instead
-  of under "No open ports found on".
-- Makers with non-ASCII names ("BSH Hausgeräte", full-width punctuation) are no longer mangled:
-  nmap writes them byte by byte.
-- The decoy section no longer says "three places" when the run gave fewer.
-
-### Changed
-
-- `sink: sentinel` is refused. The Sentinel sink is planned, not built, so the config no
-  longer accepts a value that does nothing.
-- `docs/features/siem-matching.md` covers the log marker, `marker_search.kql` and what
-  `compare.md` says per missed technique.
-- New page `docs/after-your-first-run.md`: read the report, close routes, ask your SIEM, fix
-  the gap and test again with the same seed.
-- Every pace may run up to 12 hours. The pace sets how a run moves, no longer how long it may
-  take; in production the scan window still ends a run. `./dolos init` proposes an hour per
-  256 addresses in scope.
-- The model's step budget grows on a big network: beyond 30 live hosts, by
-  `llm.extra_steps_per_10_hosts` (default 2) per 10 hosts, up to `llm.step_cap` (default 120).
-  Beyond 30 live hosts, the prompt lists hosts with nothing to show by address only, so it
-  still fits the model's context. The getting started guide has a section on big networks.
-
-- The README is a short front page. The rest of the documentation moved to `docs/`: a getting
-  started guide, how Dolos works, the local LLM planner, the practice lab, production
-  safeguards, and one page per feature under `docs/features/`, with an index in
-  `docs/README.md`. A test checks every link and anchor in the README and the docs.
-
-- `dolos init` asks whether the network is production or test first. Production keeps the
-  default gateway out of reach as before; a test network now leaves it in scope, as it is one
-  of an intruder's first targets. The scan window follows right after that question.
-- The report is rebuilt around two questions: part 1, what an intruder learns (routes to
-  close, a new table of every host with its maker and the software on each port, network
-  segments), and part 2, whether your SOC saw it (the `dolos compare` result, or the three
-  steps to get it). Dolos's own sensor is shown as a witness ("visible on the network"), not
-  as a verdict. The checks of the shipped rule pack, their pace and the timeline move to an
-  appendix; "Where your detection falls short" is now "Where the rule pack falls short".
-- `dolos compare` fills in part 2 of the same run's report. The dashboard shows the report as
-  its first card once a run has ended, in the same order.
-- The audit log's `run_end` findings carry the software per port, the maker of the network
-  card and whether the host was skipped.
-- README: a demo GIF of the dashboard in Quick start, recorded from a scripted run in the
-  practice lab (`lab/record_demo.py` re-records it); "Sovereign by design" moved up under
-  "Why", and "Maturity and limitations" under "How it works".
-- `./dolos` treats a GitHub CLI without `gh attestation` (before 2.49) as absent when it
-  verifies the release image, instead of reporting a failed check.
-
-### Added
-
 - The report names the three places where a decoy pays off most (*Where to place a decoy*,
   part 2, and `decoys` in `report.json`): a host on an unused address, a share, a web path, a
   DNS record or a honeytoken account, only where the run went, never on a fragile or excluded
@@ -166,8 +95,80 @@ Security fixes are marked **Security**.
   at any hour, and allows nmap timing up to `-T4`.
 - `llm.num_ctx` sets the model's context window (default 16384 tokens, was a fixed 8192).
 
+### Changed
+
+- `sink: sentinel` is refused. The Sentinel sink is planned, not built, so the config no
+  longer accepts a value that does nothing.
+- `docs/features/siem-matching.md` covers the log marker, `marker_search.kql` and what
+  `compare.md` says per missed technique.
+- New page `docs/after-your-first-run.md`: read the report, close routes, ask your SIEM, fix
+  the gap and test again with the same seed.
+- Every pace may run up to 12 hours. The pace sets how a run moves, no longer how long it may
+  take; in production the scan window still ends a run. `./dolos init` proposes an hour per
+  256 addresses in scope.
+- The model's step budget grows on a big network: beyond 30 live hosts, by
+  `llm.extra_steps_per_10_hosts` (default 2) per 10 hosts, up to `llm.step_cap` (default 120).
+  Beyond 30 live hosts, the prompt lists hosts with nothing to show by address only, so it
+  still fits the model's context. The getting started guide has a section on big networks.
+- The README is a short front page. The rest of the documentation moved to `docs/`: a getting
+  started guide, how Dolos works, the local LLM planner, the practice lab, production
+  safeguards, and one page per feature under `docs/features/`, with an index in
+  `docs/README.md`. A test checks every link and anchor in the README and the docs.
+- `dolos init` asks whether the network is production or test first. Production keeps the
+  default gateway out of reach as before; a test network now leaves it in scope, as it is one
+  of an intruder's first targets. The scan window follows right after that question.
+- The report is rebuilt around two questions: part 1, what an intruder learns (routes to
+  close, a new table of every host with its maker and the software on each port, network
+  segments), and part 2, whether your SOC saw it (the `dolos compare` result, or the three
+  steps to get it). Dolos's own sensor is shown as a witness ("visible on the network"), not
+  as a verdict. The checks of the shipped rule pack, their pace and the timeline move to an
+  appendix; "Where your detection falls short" is now "Where the rule pack falls short".
+- `dolos compare` fills in part 2 of the same run's report. The dashboard shows the report as
+  its first card once a run has ended, in the same order.
+- The audit log's `run_end` findings carry the software per port, the maker of the network
+  card and whether the host was skipped.
+- README: a demo GIF of the dashboard in Quick start, recorded from a scripted run in the
+  practice lab (`lab/record_demo.py` re-records it); "Sovereign by design" moved up under
+  "Why", and "Maturity and limitations" under "How it works".
+- `./dolos` treats a GitHub CLI without `gh attestation` (before 2.49) as absent when it
+  verifies the release image, instead of reporting a failed check.
+
 ### Fixed
 
+- A port scan stopped at its time limit no longer counts as finished because the short
+  fragile-port check after it did finish. Each scan is judged on its own, and the model is told
+  which hosts were not scanned.
+- A new run refuses to continue an audit log that does not match its head file. Before, it wrote a
+  new head, and `verify-audit` then called a log with removed lines intact. A log without a head
+  file (from an older version) is continued, with a permanent note in the log.
+- verify-audit now sees an edited last line and lines cut off the end. The last line has no
+  successor to carry its hash, so the documentation promised more than the chain could check.
+  The audit log now keeps a head file with the record count and the last hash; verify-audit
+  compares it and prints the head, to record outside the host.
+- slow and crawl now hold for every action. Many actions had a fixed -T3 and no delay in their
+  command line, the web wordlist scan stayed at 50 requests a second, and Kerberos user
+  enumeration sent its names in a burst. The cage now applies the pace to those too. With the
+  local model, the pause at crawl was only 40 to 200 seconds; it now waits out the pace's
+  pause after the model has chosen.
+- compare no longer counts an alert for a sibling technique as a detection. An alert for
+  T1595.003 (wordlist scanning) counted for a T1595.002 step (vulnerability scanning) when the
+  times overlapped, which could hide a blind spot. Only the same technique or its parent or
+  child counts now.
+- Internal addresses no longer leak through DNS. No nmap command used -n, so nmap looked up
+  the name of every host it found through this host's resolver, which may be a public one; the
+  lookups also added DNS noise to the measurement. The cage now adds -n to every nmap command.
+  Only reverse_dns_sweep resolves, and only at the DNS server it names.
+- The fragile-device guard now recognizes a PLC that answers only on Modbus (502), S7 (102) or
+  EtherNet/IP (44818). These ports are not in nmap's top ports, so such a device got follow-
+  ups. Every TCP port scan now also checks the fragile ports it would not cover, with the same
+  targets, timing and delay.
+- A port scan stopped at its time limit no longer counts as "no open ports". nmap writes each
+  host when it is done, so the hosts it finished are kept, and the fragile-device guard reads
+  them too. The other targets stay not port-scanned, and the report lists them as such instead
+  of under "No open ports found on".
+- Makers with non-ASCII names ("BSH Hausgeräte", full-width punctuation) are no longer mangled:
+  nmap writes them byte by byte.
+- The decoy section no longer says "three places" when the run gave fewer.
 - A step the model chose after the time limit ran out no longer runs: the deadline is checked
   again once the model has answered.
 - A sweep of a whole network that forgets the configured exclusions is no longer refused: the
@@ -355,6 +356,7 @@ The first public release.
 - Dolos's own Zeek sensor records only traffic to or from the Dolos host, so it never logs
   other users' connections. Run output is readable by its owner only.
 
-[Unreleased]: https://github.com/securityassist/Dolos/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/securityassist/Dolos/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/securityassist/Dolos/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/securityassist/Dolos/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/securityassist/Dolos/releases/tag/v1.0.0
