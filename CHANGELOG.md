@@ -31,6 +31,8 @@ Security fixes are marked **Security**.
   read a result for other systems it names, examples of how to think, and what to be sharp on. They are general: nothing in
   them comes from a practice lab. See [Local LLM planner](docs/llm-planner.md#the-models-instructions).
 
+- **Measured results** in the README: the local model against the fixed rules in the company lab,
+  three runs each. The results of older versions and labs are gone from the documentation.
 - **`make lab-company`**: a practice scenario of one complete small company, with a domain and a
   server segment behind a firewall. Page titles, a share name, a certificate, a DNS zone and SNMP
   each name a service that no sweep finds.

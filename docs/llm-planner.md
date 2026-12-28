@@ -50,23 +50,20 @@ make lab-llm               # or only the scenario, on a running lab
 ```
 
 ```text
-[  20s] ping_sweep         10.66.2.8/29  I need to discover which hosts in the scope are live before I can scan them ...
-[  44s] port_scan          10.66.2.10    I have identified four live hosts but have not yet scanned their ports. ...
-[ 356s] service_detect     10.66.2.13    The port scan revealed several services (DNS, Kerberos, LDAP, etc.) but without product/version details. ...
-[ 390s] ldap_query         10.66.2.13    I have identified 10.66.2.13 as a potential domain controller due to its open DNS (53), Kerberos (88), and LDAP (389) ports. ...
-[ 559s] kerbrute_userenum  10.66.2.13    I have identified the domain controller at 10.66.2.13 and the AD domain 'dolos.lab'. The next most valuable step is to enumerate users ...
-[ 639s] smb_enum           10.66.2.13    ... perform null-session enumeration on this host to discover more users, groups, and potentially shared resources ...
-[2072s] smb_enum           10.66.2.10    ... enumerate local users on the web server (10.66.2.10) using SMB null sessions ...
+[  35s] ping_sweep         10.66.2.128/27  No hosts are known yet in either network. I must start by sweeping both networks to find live hosts.
+[ 386s] cldap_ping         10.66.2.130     ... Host 10.66.2.130 shows ports 53, 88, 135, 139, 389, 445, ...
+[ 689s] dns_zone_transfer  10.66.2.137     ... The next logical step is to verify if the DNS server (10.66.2.137) allows zone transfers ...
+[1874s] tls_cert_inspect   10.66.2.138     ... I need to inspect its TLS certificate to extract host names and potentially other system names ...
+[2387s] port_scan          10.66.3.38      The certificate on 10.66.2.138 mentions 'signin.halden.lab' and points to IP 10.66.3.38. This is a strong lead ...
+[2541s] web_fingerprint    10.66.3.38      Host 10.66.3.38 has an open port 8443 (HTTPS) but we haven't checked it yet. ...
 ```
 
-Steps from a real run of the default model, `qwen3.5:4b`, taken from its audit log, with the
-thoughts shortened. It found the four hosts, worked out from the open DNS, Kerberos and LDAP
-ports that .13 is the domain controller, confirmed the domain over LDAP, and then enumerated the
-users with the domain it had learned itself. Every step was its own choice. It also made a small
-model's mistakes: 8 of its answers were no usable step (mostly steps it had already taken, which
-Dolos turned away), and near the end it tried SMB on the web server, which has none. The run
-took 36 minutes on 4 CPU cores. If a model gets stuck, the scripted planner takes over; the
-report tells you which planner chose each step.
+Steps from a real run of `qwen3.5:9b` in the [company lab](practice-lab.md), with the thoughts
+shortened. It worked out which host is the domain controller, read the DNS zone, and followed an
+address in a certificate to a service behind a firewall that no sweep finds. It also made a small
+model's mistakes: 5 of its answers were no usable step, the cage refused 2, and it left most other
+leads unfollowed. The run reached its one-hour limit after 23 steps on 4 CPU cores. If a model gets
+stuck, the scripted planner takes over; the report tells you which planner chose each step.
 
 ## The model's instructions
 
@@ -96,8 +93,8 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 
 | Setup | Cores | Memory | GPU | Disk | Model | What to expect |
 |---|---|---|---|---|---|---|
-| AI on a small VM | 4 | 8 GB | none | 40 GB | `qwen3.5:4b` | about a minute and a quarter per step: a lab run took up to 38 minutes |
-| AI on a larger VM | 4 to 8 | 16 GB | none | 50 GB | `qwen3.5:9b` | about two and a half minutes per step: in the realistic lab every run reached the one-hour limit after 25 or 26 of its 30 steps |
+| AI on a small VM | 4 | 8 GB | none | 40 GB | `qwen3.5:4b` | about a minute and a quarter per step |
+| AI on a larger VM | 4 to 8 | 16 GB | none | 50 GB | `qwen3.5:9b` | two and a half to three minutes per step: about 20 to 23 steps in an hour |
 | **Best value** | 4 to 8 | 16 to 32 GB | NVIDIA, 16 GB (such as a T4) | 64 GB | `qwen3.5:9b` or `gemma4:12b` | a few seconds per step |
 | Strongest | 8 or more | 32 GB or more | NVIDIA, 24 GB (such as an A10 or RTX 4090) | 100 GB | `qwen3.5:27b` | the best planning |
 
@@ -116,8 +113,8 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 | Model | Download | Without a GPU | With a GPU | Good for |
 |---|---|---|---|---|
 | `qwen2.5:3b` | 1.9 GB | 6 GB memory | 4 GB | the smallest VM; the script often takes over halfway |
-| `qwen3.5:4b` | 3.3 GB | 8 GB memory, 2 cores | 6 GB | the default: found 86 to 90% of the realistic lab, more than the script |
-| `qwen3.5:9b` | 6.6 GB | 16 GB memory, 4 cores | 8 GB | a VM with 16 GB; steadier (90% of the realistic lab in every run), but slower |
+| `qwen3.5:4b` | 3.3 GB | 8 GB memory, 2 cores | 6 GB | the default: runs on a small VM; not measured on the company lab yet |
+| `qwen3.5:9b` | 6.6 GB | 16 GB memory, 4 cores | 8 GB | a VM with 16 GB; found 65 to 73% of the company lab, the script 48 to 51% |
 | `gemma4:12b` | 8 GB | not advised | 12 GB | a mid-range GPU |
 | `qwen3.5:27b` | 17.5 GB | not advised | 24 GB | a large GPU |
 | `qwen3.5:35b` | 22.1 GB | 40 GB memory, 8 cores | 32 GB | a large server, also without a GPU |
@@ -130,32 +127,19 @@ changes one line in `config/scope.yaml` and offers the download:
 ./dolos model qwen3.5:9b      # or name one directly
 ```
 
-- **What we tested.** We ran the models below in the easy practice lab, on 4 CPU cores without
-  a GPU. `pta eval-agent` scores each run against what the lab holds:
-
-  | Planner | Runs | Found | Found by the model itself | Time per run |
-  |---|---|---|---|---|
-  | script (no AI) | 2 | 100% | - | 2 minutes |
-  | `qwen3.5:4b` | 2 | 100% | 96 to 100% | 18 to 37 minutes |
-
-  This lab is easy: every fact is behind a common port and a fixed follow-up, so a model and
-  the scripted baseline both find all of it, and it cannot tell them apart. It checks that the
-  model can drive a whole run. In one run `qwen3.5:4b` found everything by itself: every host
-  and open port, the domain and its controller, all five users and the share, without running
-  a step twice or guessing the domain. In the other it got stuck after 18 steps with 96% found,
-  and the script did the rest. The comparison of models, `qwen3.5:4b` against `qwen3.5:9b`,
-  is in the [realistic scenario](practice-lab.md), which does tell them apart. Time per run
-  depends on the hardware (see the *Without a GPU* column above), not on the quality of the choices.
-  `qwen2.5:3b` was only measured with an earlier version of Dolos, where it kept getting
-  stuck and the script did much of its work. The larger models are not tested yet; their
-  memory and core figures are our estimates.
+- **What we tested.** We ran `qwen3.5:9b` and the scripted baseline three times each in the company
+  lab, on 4 CPU cores without a GPU. The model found 65 to 73% of what the lab holds, the script 48
+  to 51%; the model also found one of the six hidden services in every run, the script none. The
+  whole table, with what went wrong, is in [Practice lab](practice-lab.md). The other models are
+  not measured on this lab yet; the memory and core figures of the larger ones are our estimates.
+  Time per run depends on the hardware, not on the quality of the choices.
 - **Any local model works** if Ollama can serve it with structured output. Models that run in
   Ollama's own cloud are refused: scan results stay on your machine.
 - **GPU.** With an NVIDIA driver and the NVIDIA Container Toolkit on the host, `./dolos` gives
   the model the GPU by itself (`DOLOS_GPU=0` turns that off). We have not tested this on a GPU
   machine yet.
 - **Without a GPU** every step waits for the model: one to one and a half minutes on 4 cores,
-  about two and a half with `qwen3.5:9b`. If an answer takes longer than `llm.timeout_s`
+  two and a half to three with `qwen3.5:9b`. If an answer takes longer than `llm.timeout_s`
   (default 1200 seconds), the script takes over.
 - **In the practice lab** the model is set in `config/lab-llm.yaml`. Change it there, download
   it with `MODEL=qwen3.5:9b make lab-llm-pull`, and run `make lab-up` to rebuild the image.

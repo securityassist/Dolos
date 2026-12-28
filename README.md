@@ -105,6 +105,23 @@ deployment guide.
 
 All features are listed in the [features overview](docs/features/README.md).
 
+## Measured results
+
+In our [practice lab](docs/practice-lab.md) of one small company, with a second segment behind a
+firewall, the local model finds more than fixed rules do. Three runs each, on 4 CPU cores without a
+GPU:
+
+| | Fixed rules (no AI) | `qwen3.5:9b` |
+|---|---|---|
+| Found of what the lab holds | 48 to 51% | 65 to 73% |
+| Domain, shares and DNS zone | none | all, in every run |
+| Hidden services behind the firewall | 0 of 6 | 1 of 6 |
+| Time per run | 2 to 3 minutes | about an hour (the time limit) |
+
+The model still misses most hidden services. We also used this lab to improve it, so expect other
+numbers on your own network. All figures, the weak ones included, are in
+[Practice lab](docs/practice-lab.md).
+
 ## Documentation
 
 | Section | What is in it |

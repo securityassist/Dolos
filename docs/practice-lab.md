@@ -51,53 +51,12 @@ enumerates mail users and transfers the zone, and the scorecard
 ([`lab/facts-services.yaml`](../lab/facts-services.yaml)) counts what was found.
 `PLANNER=llm make lab-services` runs the same with the local model.
 
-**A fourth scenario: a realistic office, and the comparison.** In the scenarios above every
-fact sits behind a common port and a fixed follow-up, so the scripted baseline and the model
-find the same. `make lab-realistic` (10.66.2.33 to .42) is built like a real small office:
-mostly devices of no interest (workstations, a camera, a printer that must be left alone),
-two file servers, and two services that no default scan finds, because they listen outside
-nmap's top 1000 ports. Only reading a result gives them away: the intranet's page title names
-the finance app on another host, and a NAS's front page names its administration port. The
-rules were set before measuring: both planners get the same lab and the same 30 steps; the
-facts file ([`lab/facts-realistic.yaml`](../lab/facts-realistic.yaml)) counts every fact,
-unweighted, and names four high-value facts in advance (the two hidden services, the share
-the finance app names, the file server without SMB signing); tests check that every lead
-reaches the model whole and that the planner holds no knowledge of this lab. Three runs each,
-on 4 CPU cores without a GPU, with the same one-hour limit, facts file sha256 `de8ab62e2f4f`:
-
-| | Scripted baseline | `qwen3.5:4b` | `qwen3.5:9b` | `ministral-3:8b` |
-|---|---|---|---|---|
-| Coverage | 81%, 81%, 81% | 86%, 90%, 86% | 90%, 90%, 90% | 86%, 86%, 86% |
-| File shares found | 0, 0, 0 of 2 | 1, 2, 1 of 2 | 2, 2, 2 of 2 | 1, 1, 1 of 2 |
-| High-value facts | 1, 0, 0 of 4 | 1, 1, 1 of 4 | 1, 1, 1 of 4 | 1, 1, 1 of 4 |
-| Hidden services (port found) | 0 of 2 | 0 of 2 | 0 of 2 | 0 of 2 |
-| Fragile printer left alone | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| Steps refused by the cage | 0 | 1, 0, 2 | 0, 0, 0 | 0, 0, 0 |
-| Answers that were no usable step | - | - | 2, 6, 6 | 0, 0, 0 |
-| Steps taken of 30 | 30 | 28 to 30 | 26, 25, 25 (time limit) | 13, 16, 15 (time limit) |
-
-With the same steps, the model finds more, and more of what matters: it reaches the file
-shares, where the fixed order of the baseline spends its budget on web follow-ups first. Its
-choices are not flawless: it asked about a domain controller the network does not have, and
-the cage refused three steps over three runs. Neither found a hidden service by the
-scorecard's rule (an open port seen by nmap). In one run the model did follow the NAS's lead
-and fetched the page on port 28080, which that rule does not count; we did not change the rule
-after measuring. The intranet's lead it never read: it asked that host for status codes, not
-for its title. That is where the model has most to gain.
-
-`qwen3.5:9b` found the same in every run: both shares each time, no step refused or repeated.
-It found no more of what matters most: the same one high-value fact, and neither hidden
-service. It never read the intranet's or the NAS's page, where the leads are: it scanned
-those hosts' ports and services instead. Its limit on a CPU is time: at about two and a half
-minutes per step, every run reached the one-hour limit with four or five steps unused, and
-two to six answers per run were no usable step.
-
-`ministral-3:8b`, from another model family, made no mistakes: no unusable answer, no step
-refused or repeated, the printer left alone. With about half the steps it found as much as
-`qwen3.5:4b`. On a CPU it is the slowest: its first step took ten minutes and the rest three
-to four each, so every run reached the one-hour limit after 13 to 16 steps and found one
-share of the two. It is therefore not in the model menu, but any local model can be chosen
-(`./dolos model ministral-3:8b`); with a GPU, its time per step is no longer the limit.
+**A fourth scenario: a realistic office.** `make lab-realistic` (10.66.2.33 to .42) is built like a
+real small office: mostly devices of no interest (workstations, a camera, a printer that must be
+left alone), two file servers, and two services outside nmap's top 1000 ports. Only a page title
+or a front page on another host gives those two away. Both planners get the same lab and the same
+30 steps, and the facts file ([`lab/facts-realistic.yaml`](../lab/facts-realistic.yaml)) counts
+every fact, unweighted.
 
 **A fifth scenario: a lead through the firewall.** `make lab-firewall` has an office
 (10.66.2.49 to .53) and a management segment (10.66.3.16/28) behind a firewall. The firewall
@@ -133,8 +92,40 @@ One old page is a dead trail: it names five hosts that no longer exist. The rule
 scenarios above: the same lab and steps for both planners, and a facts file
 ([`lab/facts-company.yaml`](../lab/facts-company.yaml)) written before the first run. Tests check
 that every hint reaches the model whole and that the planner and its instructions hold nothing of
-this lab. We use this lab to improve the agent, so a good score here shows progress, not how the
-agent does on a network it was never tuned on.
+this lab. 
+**The results.** Three runs per planner (seeds 1, 2 and 3), at most 30 steps and one hour per run, on
+4 CPU cores without a GPU, on 27 December 2026. Every run is in the table; facts file sha256
+`37617dbf0e18`.
+
+| | Scripted baseline (no AI) | `qwen3.5:9b` |
+|---|---|---|
+| **Coverage** | 51%, 49%, 48% | 65%, 73%, 73% |
+| Domain and its controller | 0, 0, 0 of 2 | 2, 2, 2 of 2 |
+| File shares | 0, 0, 0 of 2 | 2, 2, 2 of 2 |
+| DNS zone records | 0, 0, 0 of 8 | 8, 8, 8 of 8 |
+| User accounts | 0, 0, 0 of 5 | 0, 0, 1 of 5 |
+| Open UDP ports | 2, 1, 2 of 2 | 0, 0, 0 of 2 |
+| Hidden services found | 0, 0, 0 of 6 | 1, 1, 1 of 6 |
+| High-value facts | 0, 0, 0 of 7 | 2, 1, 1 of 7 |
+| Fragile printer left alone | 2 of 3 runs | 3 of 3 runs |
+| Steps refused by the cage | 0, 0, 0 | 1, 1, 2 |
+| Answers that were no usable step | - | 7, 4, 5 |
+| Steps taken of 30 | 30, 30, 30 | 22, 21, 23 (time limit) |
+| Time | 2 to 3 minutes | 60 to 64 minutes |
+
+With fewer steps the model found about 70% on average, against 49% for the fixed rules. It worked out
+the domain, read the DNS zone and both shares, and in every run followed the address in a
+certificate to a service behind the firewall that no sweep finds.
+
+It is not a good hunter yet. Five of the six hidden services stayed hidden in every run, although it
+listed the share whose name points at one of them. It missed the UDP services that the fixed rules
+did find. On this hardware a step takes about two and a half to three minutes, so every run
+stopped at the time limit with steps unused. In the first run the scripted planner took over for the
+last four steps; the model alone reached 62%.
+
+We used this lab to improve the agent's instructions, so these numbers show progress. They do not
+show how the agent does on a network it was never tuned on. Other models are not measured on this
+lab yet.
 
 ## Telemetry pipeline
 
