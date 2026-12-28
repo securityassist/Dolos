@@ -22,7 +22,7 @@ from typing import Any
 
 from pta.cage.actions import NO_NETWORK_TRACE
 from pta.cage.policy import PACES
-from pta.detections import decoys
+from pta.detections import decoys, netmap
 from pta.planner.observe import _utf8
 
 TACTICS = {"TA0043": "Reconnaissance", "TA0007": "Discovery", "TA0009": "Collection"}
@@ -278,11 +278,13 @@ def fixes(host_list: list[dict[str, Any]], segments: list[dict[str, Any]]) -> li
             cves = ", ".join(c.get("id", "") for c in (v.get("cves") or [])[:3])
             out.append({"level": "critical", "host": h["ip"],
                         "title": f"Update the software on port {v.get('port')} of {h['ip']}",
+                        "do": f"Update the software on port {v.get('port')}",
                         "why": f"A known exploited vulnerability matches its version ({cves})."})
     smart = [h for h in host_list if h["group"] in ("Smart home / IoT", "Cameras", "Media")]
     if len(segments) == 1 and len(smart) >= 3:
         out.append({"level": "serious", "host": "",
                     "title": f"Separate the {len(smart)} smart devices, cameras and TVs",
+                    "do": f"Separate the {len(smart)} smart devices, cameras and TVs",
                     "why": f"They share {segments[0].get('network')} with everything else, with "
                            "no filtering between them. A guest or IoT network (VLAN) keeps a "
                            "compromised plug or camera away from your files."})
@@ -293,6 +295,7 @@ def fixes(host_list: list[dict[str, Any]], segments: list[dict[str, Any]]) -> li
                         "remote management")
             out.append({"level": "serious", "host": h["ip"],
                         "title": f"Limit remote login on {h['ip']} · {h['kind']}",
+                        "do": "Limit remote login",
                         "why": f"Port {', '.join(map(str, admin))} ({what}) answers every device "
                                "on the network. Allow it from the admin's machine only, or turn "
                                "it off."})
@@ -301,22 +304,26 @@ def fixes(host_list: list[dict[str, Any]], segments: list[dict[str, Any]]) -> li
         if share:
             out.append({"level": "warning", "host": h["ip"],
                         "title": f"Check file sharing on {h['ip']} · {h['kind']}",
+                        "do": "Check file sharing",
                         "why": f"SMB/NFS (port {', '.join(map(str, share))}) answers every "
                                "device. Turn off SMB1 and guest access; export NFS to named "
                                "hosts only."})
         if upnp_ports(h["ports"]):
             out.append({"level": "warning", "host": h["ip"],
                         "title": f"Turn off UPnP on {h['ip']} · {h['kind']}, if nothing needs it",
+                        "do": "Turn off UPnP, if nothing needs it",
                         "why": "UPnP lets devices open ports on the router by themselves."})
         if [p for p in h["ports"] if p in VIDEO]:
             out.append({"level": "warning", "host": h["ip"],
                         "title": f"Check the video stream of {h['ip']} · {h['kind']}",
+                        "do": "Check the video stream",
                         "why": "RTSP (554) is open: make sure it asks for a password and the "
                                "firmware is current."})
     for h in host_list:
         if h["skipped"]:
             out.append({"level": "note", "host": h["ip"],
                         "title": f"{h['ip']} · {h['kind']}: fragile, and reachable by everyone",
+                        "do": "Shield this fragile device",
                         "why": "Dolos left it alone after the first scan. A printer rarely needs "
                                "to be reachable from smart devices."})
     return out
@@ -363,6 +370,12 @@ def build(report: Any, missed: set[str]) -> dict[str, Any] | None:
     host_list = hosts(run, run_steps)
     segments = list((run.network or {}).get("segments") or [])
     split = time_split(run, run_steps)
+    paths = run.paths or []
+    findings = {str(f.get("ip")): f for f in run.findings}
+    records = netmap.records(run_steps)
+    for h in host_list:
+        h["label"] = netmap.label(h, findings[h["ip"]], run_steps, records)
+        h["found"] = netmap.badges(h, findings[h["ip"]], paths)
     return {
         "source": run.source, "followups_at": run.followups_at, "segments": segments,
         "tactics": TACTICS, "groups": GROUPS, "steps": run_steps, "hosts": host_list,
@@ -370,4 +383,6 @@ def build(report: Any, missed: set[str]) -> dict[str, Any] | None:
         "soc_rows": soc_rows(report), "time": split,
         "fixes": fixes(host_list, segments), "quality": quality(run, run_steps, split),
         "decoys": decoys.place(run, missed),
+        "named": netmap.named(run, run_steps, set(findings), segments),
+        "route_steps": netmap.route_steps(paths, run_steps),
     }

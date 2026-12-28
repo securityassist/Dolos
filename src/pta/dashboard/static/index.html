@@ -10,179 +10,118 @@
   <script src="/view.js" defer></script>
 </head>
 <body>
-  <div class="headwrap">
-  <header class="topbar">
-    <div class="brand">
+  <header class="band">
+    <div class="wrap band-in">
       <img src="/logo.png" alt="Dolos" class="logo">
-      <span class="tagline mono">attack like red. defend like blue. <span class="purple">think purple.</span></span>
+      <nav id="nav" class="nav" hidden aria-label="Report sections">
+        <a href="#network">Network</a>
+        <a href="#seen">Seen or missed</a>
+        <a href="#routes">Routes</a>
+        <a href="#fix">Fix</a>
+        <a href="#decoys">Decoys</a>
+        <a href="#run">About</a>
+        <!-- live:start -->
+        <a href="#config-card">New run</a>
+        <!-- live:end -->
+      </nav>
+      <div class="band-right">
+        <span id="run-label" class="band-run"></span>
+        <!-- live:start -->
+        <span id="status-pill" class="pill pill-idle">connecting</span>
+        <button id="stop-btn" class="btn btn-danger" hidden>Emergency stop</button>
+        <!-- live:end -->
+        <button id="theme-btn" class="theme-btn" type="button">Dark</button>
+      </div>
     </div>
-    <!-- live:start -->
-    <div class="topbar-right">
-      <span id="status-pill" class="pill pill-idle">connecting</span>
-      <button id="stop-btn" class="btn btn-danger" hidden>Emergency stop</button>
-    </div>
-    <!-- live:end -->
   </header>
-  <nav id="rv-nav" class="rv-nav rv-only" hidden aria-label="Report sections">
-    <a href="#rv-overview-sec">Overview</a>
-    <a href="#rv-network-sec">Network</a>
-    <a href="#rv-soc-sec">SOC <span id="rv-nav-soc" class="rv-count" hidden></span></a>
-    <a href="#rv-fix-sec">Fix <span id="rv-nav-fix" class="rv-count" hidden></span></a>
-    <a href="#rv-quality-sec">Run</a>
-  </nav>
-  </div>
 
   <main>
     <!-- live:start -->
-    <div id="banner" class="banner" hidden></div>
+    <div class="wrap"><div id="banner" class="banner" hidden></div></div>
     <!-- live:end -->
 
-    <section class="card" id="report-card" hidden>
-      <div class="card-head">
-        <h2>Report</h2>
-        <span id="report-meta" class="muted mono"></span>
+    <div id="report" hidden>
+      <div class="wrap"><p id="view-error" class="banner" hidden></p></div>
+      <div id="view" hidden>
+        <section id="network" class="wrap first">
+          <div class="head">
+            <h1>Network map</h1>
+            <div id="map-legend" class="legend"></div>
+          </div>
+          <div class="scroll"><div id="map" class="map"></div></div>
+          <div id="picked" class="picked" aria-live="polite"></div>
+        </section>
+
+        <section class="wrap facts-sec">
+          <dl id="facts" class="facts"></dl>
+          <figure class="logs">
+            <figcaption>
+              <h2>What showed up in the logs, and when</h2>
+              <p id="logs-lead" class="lead"></p>
+              <div id="logs-legend" class="legend"></div>
+            </figcaption>
+            <div class="scroll"><div id="logs" class="logs-plot" role="group"></div></div>
+            <p id="logs-note" class="lead mute"></p>
+          </figure>
+        </section>
+
+        <section id="seen" class="wrap">
+          <h2>Seen or missed</h2>
+          <p id="seen-lead" class="lead mute"></p>
+          <p id="seen-warn" class="banner" hidden></p>
+          <div>
+            <div class="two hd"><div>The intruder</div><div>UTC</div><div>Your SOC</div></div>
+            <div id="seen-rows"></div>
+          </div>
+          <div id="compare" class="compare"></div>
+        </section>
+
+        <section id="routes" class="wrap">
+          <h2 id="routes-title">Routes to close</h2>
+          <p id="routes-lead" class="lead mute"></p>
+          <div id="routes-box">
+            <div class="two hd"><div>What is open</div><div>Host</div><div>How to close it</div></div>
+            <div id="routes-rows"></div>
+          </div>
+        </section>
+
+        <section id="fix" class="wrap">
+          <h2>Fix list for IT</h2>
+          <p id="fix-lead" class="lead mute"></p>
+          <div class="scroll"><table class="fix">
+            <thead><tr><th scope="col">Priority</th><th scope="col">Host</th><th scope="col">Do this</th><th scope="col">Because</th></tr></thead>
+            <tbody id="fix-rows"></tbody>
+          </table></div>
+        </section>
+
+        <section id="decoys" class="wrap">
+          <h2>Where to place a decoy</h2>
+          <p class="lead mute">No legitimate user touches a decoy, so any touch is an alert you can
+            trust. These are places this intruder came. Dolos placed nothing.</p>
+          <div id="decoys-rows" class="three"></div>
+        </section>
+
+        <section id="run" class="wrap">
+          <h2>About this run</h2>
+          <div id="run-cols" class="three small3"></div>
+        </section>
+      </div>
+
+      <section class="wrap end">
         <!-- live:start -->
-        <button id="save-btn" class="btn btn-quiet" type="button">Download report</button>
+        <button id="save-btn" class="btn btn-primary" type="button">Download report</button>
         <!-- live:end -->
-      </div>
-      <p id="report-planner" class="planner-line"></p>
-      <p id="rv-meta" class="rv-meta rv-only" hidden></p>
-      <p id="rv-error" class="banner" hidden></p>
-      <h3 id="rv-overview-sec">Summary</h3>
-      <div class="rv-only" hidden>
-        <div id="rv-tiles" class="rv-tiles"></div>
-        <div class="rv-two">
-          <div class="rv-panel"><h5><span class="rv-who">SOC</span>Next steps</h5><ol id="rv-todo-soc"></ol></div>
-          <div class="rv-panel"><h5><span class="rv-who">IT</span>Next steps</h5><ol id="rv-todo-it"></ol></div>
-        </div>
-      </div>
-      <ul id="summary-facts"></ul>
-      <div id="summary-box" hidden>
-        <p id="summary-note" class="muted small"></p>
-        <ol id="summary"></ol>
-      </div>
-
-      <h3 id="rv-network-sec" class="part">Part 1: what an intruder learns</h3>
-      <div id="rv-map-sec" class="rv-only" hidden>
-        <h4>Network map: what sits where</h4>
-        <p id="rv-map-lead" class="muted small"></p>
-        <div id="rv-map-legend" class="rv-legend"></div>
-        <div class="rv-scroll"><svg id="rv-map" class="rv-map" role="img" aria-label="Network map"></svg></div>
-        <h4>The attacker's route</h4>
-        <p class="muted small">Which host the agent turned to, step by step. Click a step, or a
-          device on the map, to see it on the timeline and in the hunt table.</p>
-        <div id="rv-route" class="rv-route"></div>
-      </div>
-      <div id="graph-box" hidden>
-        <h4>Attack graph</h4>
-        <p class="muted small">From Dolos, an attacker on this network without an account, to the
-          hosts with a weakness and what a route there gives. Click a line or a box, or tab to it
-          and press Enter, for the evidence and how to close it.
-          <span class="legend"><span class="key key-vulnerable"></span>known exploited CVE
-          <span class="key key-possible"></span>possibly vulnerable
-          <span class="key key-misconfig"></span>misconfiguration</span></p>
-        <div class="graph-wrap">
-          <div id="graph" class="graph" role="group" aria-label="Attack graph"></div>
-          <aside id="graph-panel" class="graph-panel" aria-live="polite">
-            <p class="muted small">Pick a line or a box.</p>
-          </aside>
-        </div>
-        <p id="graph-note" class="muted small"></p>
-      </div>
-      <details id="hosts-box" hidden>
-        <summary><h4 class="inline">Hosts and services, as a table</h4></summary>
-        <p class="muted small">What each live host showed to anyone on this network, without
-          logging in. A name with "?" is a guess from the port number.</p>
-        <div class="table-wrap">
-          <table id="report-hosts-table">
-            <thead><tr><th>Host</th><th>Maker</th><th>Open ports and software</th><th>Notes</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p id="hosts-quiet" class="muted small"></p>
-      </details>
-
-      <h3 id="rv-soc-sec" class="part">Part 2: would your SOC have seen it</h3>
-      <div class="rv-only" hidden>
-        <h4>What your SOC should have seen</h4>
-        <div id="rv-soc-result" class="rv-result"></div>
-        <p id="rv-soc-warn" class="rv-note" hidden></p>
-        <div id="rv-soc" class="rv-soc"></div>
-        <p class="muted small">"On the network" is what Dolos's own sensor (Zeek, on this host)
-          recorded: a witness, not a verdict. Open a row for the time, the command and the target
-          to search for.</p>
-      </div>
-      <div id="rv-timeline-sec" class="rv-only" hidden>
-        <h4>Timeline (UTC)</h4>
-        <p class="muted small">Each step as a bar from when its tool started to when it ended,
-          coloured by ATT&amp;CK tactic. The dotted line before it is the agent thinking, when
-          nothing goes over the network. Times in UTC, as in your SIEM. Hover for the command.</p>
-        <div class="rv-panel">
-          <div class="muted small">Where the run's time went</div>
-          <div id="rv-timebar" class="rv-bar"></div>
-          <div id="rv-timebar-legend" class="rv-legend"></div>
-        </div>
-        <div id="rv-tl-legend" class="rv-legend"></div>
-        <div class="rv-scroll"><svg id="rv-gantt" role="img" aria-label="Timeline of the run's steps"></svg></div>
-      </div>
-      <div id="rv-hunt-sec" class="rv-only" hidden>
-        <h4>SOC hunt: find each step in your own logs</h4>
-        <p id="rv-hunt-lead" class="muted small"></p>
-        <div id="rv-filters" class="rv-filters"></div>
-        <div class="table-wrap"><table id="rv-hunt" class="rv-hunt"></table></div>
-        <details class="rv-kql-box">
-          <summary>Sentinel query for this run (KQL)</summary>
-          <span id="rv-kql-copy"></span>
-          <pre id="rv-kql" class="rv-kql mono"></pre>
-          <p class="muted small">Run it in Sentinel, under Logs; export the result as CSV, then
-            <span class="mono">./dolos compare export.csv</span>. The Splunk and Elastic versions
-            are next to the report.</p>
+        <details id="full-report-box" hidden>
+          <summary><span class="t">Full report as text</span></summary>
+          <p class="mute">The whole of <span id="full-report-path" class="m"></span>: the evidence per
+            route with its references, the network segments and every step.</p>
+          <div id="full-report" class="full-report"></div>
         </details>
-      </div>
-
-      <h3 id="rv-fix-sec" class="part">Part 3: what to do</h3>
-      <div id="paths-box">
-        <h4>Close these routes</h4>
-        <p class="muted small">Most impact first: high gives an attacker accounts or the domain,
-          medium data or a foothold, low information. Dolos tested none of it; the report holds
-          the evidence and the assumptions.</p>
-        <ol id="paths" class="worklist"></ol>
-        <p id="paths-none" class="muted" hidden>No route follows from what this run saw. That
-          does not prove there is none.</p>
-      </div>
-      <div class="rv-only" hidden>
-        <div id="rv-decoys-sec">
-          <h4>Where to place a decoy</h4>
-          <p class="muted small">Something new that no legitimate user touches, so any touch is an
-            alert you can trust, at the places this run's intruder actually came. At most three;
-            advice only: Dolos placed nothing. Dashed on the map.</p>
-          <div id="rv-decoys" class="rv-decoys"></div>
-        </div>
-        <div id="rv-fixlist-sec">
-          <h4>Fix list for IT</h4>
-          <p class="muted small">From this run's own results. Dolos logged in nowhere and exploited
-            nothing: these are exposures, not proven weaknesses.</p>
-          <ol id="rv-fix" class="rv-fix"></ol>
-        </div>
-        <div id="rv-quality-sec">
-          <h4>Run quality</h4>
-          <p class="muted small">How the agent used its time: for whoever runs Dolos, not for the
-            SOC.</p>
-          <ul id="rv-quality" class="rv-quality"></ul>
-        </div>
-      </div>
-
-      <details id="full-report-box" hidden>
-        <summary><h3 class="inline">Full report</h3></summary>
-        <p class="muted small">The whole of <span id="full-report-path" class="mono"></span>: the
-          evidence per route with its references, the network segments, the timeline and who
-          drove the run.</p>
-        <div id="full-report" class="full-report"></div>
-      </details>
-    </section>
+      </section>
+    </div>
 
     <!-- live:start -->
-    <section class="card" id="config-card">
+    <section class="card wrap" id="config-card">
       <div class="card-head">
         <h2>Configuration</h2>
         <span id="config-path" class="muted mono"></span>
@@ -204,7 +143,7 @@
       <p class="muted small">The scope can only be changed with <span class="mono">dolos init</span> or in the config file.</p>
     </section>
 
-    <section class="card" id="run-card">
+    <section class="card wrap" id="run-card">
       <div class="card-head">
         <h2>Run</h2>
         <span id="run-meta" class="muted mono"></span>
@@ -230,7 +169,7 @@
       <p id="steps-empty" class="empty">No steps yet. Start a run to see the planner work.</p>
     </section>
 
-    <section class="card" id="results-card" hidden>
+    <section class="card wrap" id="results-card" hidden>
       <div class="card-head">
         <h2>Scan results</h2>
         <span id="results-meta" class="muted"></span>
@@ -254,7 +193,7 @@
     </section>
 
 
-    <section class="card">
+    <section class="card wrap">
       <details>
         <summary><h2 class="inline">Run log</h2></summary>
         <pre id="log" class="log"></pre>
@@ -263,11 +202,6 @@
     <!-- live:end -->
   </main>
 
-  <footer class="footer">
-    <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h1zm2 0h6V7a3 3 0 0 0-6 0v3z"/></svg>
-    <span>Runs locally. Nothing leaves this host.</span>
-    <span class="sep">·</span>
-    <span>Dolos by Security Assist</span>
-  </footer>
+  <footer class="wrap"><p class="foot">Runs locally. Nothing leaves this host. Dolos by Security Assist.</p></footer>
 </body>
 </html>

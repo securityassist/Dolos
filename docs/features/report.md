@@ -1,8 +1,8 @@
 # The report
 
 The report is a work list, not a description. It answers two questions, in this order.
-`out/report.md` and the dashboard (where it is the first card once a run has ended) show the
-same parts:
+These are the parts of `out/report.md`. [The dashboard](dashboard.md) shows the same results as a
+page, with a network map and a time line:
 
 - **Summary:** how many hosts were found, how many routes to close, and whether your SOC saw
   the run (or that this is not checked yet).

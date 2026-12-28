@@ -4,53 +4,40 @@ While Dolos is up, it serves a local web page ([screenshot](../getting-started.m
 the configuration and who authorized it, a start button with a choice of pace, the run's
 steps as they happen (each with its goal, the steps it builds on, the model's own reasoning
 and what it expected, or marked as scripted), the scan results with a tick box per host for
-the approval, the report with who drove the run and its summary, the **full report**
-(the whole `report.md`, opened under the summary), and an emergency-stop button that is always
-in view while a run is active. CLI and dashboard work
+the approval, the report, and an emergency-stop button that is always in view while a run is
+active. CLI and dashboard work
 on the same run and can be mixed; closing the dashboard does not stop a run.
 
-Once a run has ended, the report starts with an **attack graph**: Dolos (an attacker on the
-network without an account) on the left, the hosts with a weakness in the middle, and what a
-route there gives on the right (accounts or the domain, a foothold, data, information). Each
-line from Dolos to a host is labelled with its weakness: a known exploited CVE (red), a
-possibly vulnerable version (orange, dashed, and no route until it is confirmed) or a
-misconfiguration such as "SMB signing not required" (purple). Click a line or a box, or tab
-to it and press Enter, for the evidence, the assumptions and how to close it. The graph is
-drawn from the same routes as the report, which has it as text under *Routes at a glance*. It
-shows the network level that unauthenticated recon can see; it does not read Active
-Directory's permissions.
+Once a run has ended, its report is at the top of the page. Red is the intruder and what it found
+open, blue is your defence. A bar with the logo takes you to each part:
 
-**Download report** saves the report card as one HTML file, the same as `out/report.html`. It
-opens in any browser without Dolos and loads nothing from elsewhere, so you can hand it over or
-print it (to paper or PDF, on a light page, without the query and the full text report). It holds
-addresses, account names and weaknesses of your network: share it as you would `report.md`.
+- **Network:** a map of what sits where. Each segment is a line with its live hosts under it,
+  grouped by what they most likely are (a guess from ports, maker and answers), with their open
+  ports. A red label is where a route starts, a blue one is a proposed decoy. Addresses that a
+  result only named (a page title, a share name, a certificate, SNMP, a DNS zone) are drawn in
+  outline: that is where an intruder would look next. Click a host for what Dolos did there.
+- **What showed up in the logs, and when:** every step on a UTC time line, sorted by how many rows
+  it left in Dolos's own sensor. Red steps found an open route. It shows which steps a SOC
+  sees easily and which it has to look for.
+- **Seen or missed:** a row per technique. On the left what the intruder did, on the right whether
+  it was on the network and whether your SIEM saw it. Open a row for the exact commands and times.
+  Until you run `./dolos compare`, it says *SIEM not checked*, with the steps to fill it in and a
+  button that copies the Sentinel query. After it, what was missed comes first, with what to do.
+- **Routes:** what is open, on which host, and how to close it. Most impact first.
+- **Fix:** the work list for IT, most serious first.
+- **Decoys:** at most three places for a decoy, and what to alert on.
+- **About:** the scope, who drove the run, and what went wrong in it. The whole `report.md` is under it
+  as text, with the evidence and references per route and the hunt table per step.
 
-A bar under the logo takes you to each part (**Overview**, **Network**, **SOC**, **Fix**, **Run**). It
-stays in view, lights up where you are, and counts what your SOC missed (or what is not checked
-yet) and the routes to close. The report card is laid out for the people who act on it:
+The page is light. **Dark** in the bar switches it, and your browser remembers the choice.
 
-- **Summary:** tiles (live hosts, routes to close, known exploited vulnerabilities, whether your
-  SIEM saw the run, decoy places, where the run's time went) and two short lists of
-  next steps, one for the SOC and one for IT.
-- **Part 1, what an intruder learns:** a **network map** of what sits where: each segment as a
-  line, Dolos's own position, what was never touched, and every live host grouped by what it
-  most likely is (from its ports and maker: a guess, and the page says so), with its open ports
-  coloured by risk and the proposed decoys drawn dashed. Below it the **attacker's route**, step
-  by step, then the attack graph.
-- **Part 2, would your SOC have seen it:** the result on top, then a row per technique the run
-  executed: what Dolos did in plain words, whether it was on the network, whether your SOC saw it,
-  and what to do. Missed ones come first. Open a row for the time, the command and the target.
-  Before `compare` it is a checklist, with a button that copies the run's Sentinel query.
-  A **timeline** in UTC shows each tool's start and end, coloured by tactic, with the
-  agent's thinking time between steps. The **SOC hunt** table gives per step the time, the
-  exact command (with a copy button), the target, the technique and what Dolos's sensor logged,
-  filterable by tactic or text, with the run's Sentinel query underneath.
-- **Part 3, what to do:** the routes to close, the decoy places, a fix list for
-  IT (most serious first) and the run's quality (time-outs, refused steps, where the agent kept returning).
+Everything is built from the audit log and the sensor's telemetry of that run. If the sensor
+recorded nothing, the page says so, because it then cannot tell what was visible.
 
-Clicking a host on the map or a step anywhere highlights it on the map, the route, the
-timeline and in the hunt table. Everything is built from the audit log and the sensor's
-telemetry of that run; nothing is fetched from elsewhere.
+**Download report** saves the report as one HTML file, the same as `out/report.html`. It opens in
+any browser without Dolos and loads nothing from elsewhere, so you can hand it over or print it
+(to paper or PDF, always light, without the text report). It holds addresses, account names and
+weaknesses of your network: share it as you would `report.md`.
 
 `./dolos dashboard` shows the link. The token in it stays the same, so you can keep the link;
 `./dolos dashboard --new-link` replaces it, and the old one stops at once. Treat the link like a

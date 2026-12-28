@@ -1,4 +1,4 @@
-"""The report as one HTML file: the dashboard's report card, to keep, mail or print.
+"""The report as one HTML file: the dashboard's report, to keep, mail or print.
 
 It is built from the same page, script and styles as the dashboard, so both always look the
 same. Everything is inside the file: it opens without Dolos and loads nothing from elsewhere.
@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 REPORT_MAX_CHARS = 1_000_000   # the full report shown in the page, at most
+FONTS = ("archivo.woff2", "plex-mono-400.woff2", "plex-mono-500.woff2")
 
 _LIVE = re.compile(r"[ \t]*<!-- live:start -->.*?<!-- live:end -->\n?", re.DOTALL)
 _HEAD_ASSETS = re.compile(r'[ \t]*<(?:link rel="(?:icon|stylesheet)"[^>]*>|script src="[^"]*" '
@@ -31,7 +32,7 @@ def report_data(path: Path) -> dict[str, Any] | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return None
-    if data.get("view") and "soc_rows" not in data["view"]:
+    if data.get("view") and "named" not in data["view"]:
         # Written by an older Dolos: work the view out again from the same report.
         from pta.detections.evaluate import Report
         data["view"] = json.loads(Report.from_json(json.dumps(data)).to_json())["view"]
@@ -61,14 +62,18 @@ def _hash(text: str) -> str:
 
 
 def to_html(data: dict[str, Any]) -> str:
-    """The report card as a page of its own."""
+    """The report as a page of its own."""
     css = _static("app.css").decode()
+    for name in FONTS:
+        css = css.replace(f'"/{name}"', '"data:font/woff2;base64,'
+                          + base64.b64encode(_static(name)).decode() + '"')
     scripts = [_static("view.js").decode(), _static("app.js").decode()]
     # "<" as an escape: no text in the data can close the script tag or open another.
     block = json.dumps(data, default=str).replace("<", "\\u003c")
     logo = "data:image/png;base64," + base64.b64encode(_static("logo.png")).decode()
     policy = (f"default-src 'none'; script-src {' '.join(_hash(s) for s in scripts)}; "
-              f"style-src {_hash(css)}; img-src data:; base-uri 'none'; form-action 'none'")
+              f"style-src {_hash(css)}; img-src data:; font-src data:; "
+              "base-uri 'none'; form-action 'none'")
     run_id = re.sub(r"[^0-9a-zA-Z-]", "", str((data.get("run") or {}).get("run_id") or ""))
 
     page = _LIVE.sub("", _static("index.html").decode())

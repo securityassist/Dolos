@@ -172,6 +172,38 @@ def test_the_page_never_renders_data_as_html():
     assert not re.search(r"<script>|\son[a-z]+=|https?://", html), "inline script or remote asset"
 
 
+def test_the_page_is_light_unless_the_reader_chose_dark():
+    css = (STATIC / "app.css").read_text()
+    assert "prefers-color-scheme" not in css + (STATIC / "app.js").read_text()
+    assert "--bg: #ffffff" in css.split(":root.dark")[0]
+    assert "<html lang=\"en\">" in (STATIC / "index.html").read_text()   # no class set
+
+
+def test_the_fonts_come_from_dolos_itself(dash, tmp_path):
+    from pta.dashboard.export import FONTS, _static, write_html
+
+    port, _ = dash
+    css = _static("app.css").decode()
+    assert sorted(re.findall(r'url\("/([^"]+)"\)', css)) == sorted(FONTS)
+    for name in FONTS:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", f"/{name}")
+        res = conn.getresponse()
+        assert (res.status, res.getheader("Content-Type")) == (200, "font/woff2")
+        assert res.read()[:4] == b"wOF2"
+        assert "font-src 'self'" in res.getheader("Content-Security-Policy")
+    _write_report(tmp_path / "out")
+    page = write_html(tmp_path / "out" / "report.json").read_text()
+    assert page.count("data:font/woff2;base64,") == len(FONTS) and 'url("/' not in page
+
+
+def test_every_element_the_scripts_ask_for_is_on_the_page():
+    ids = set(re.findall(r'\bid="([^"]+)"', (STATIC / "index.html").read_text()))
+    for name in ("app.js", "view.js"):
+        asked = set(re.findall(r'(?:\$|byId)\("([^"]+)"\)', (STATIC / name).read_text()))
+        assert asked - ids - {"report-data"} == set(), name
+
+
 def test_a_report_from_an_earlier_run_is_not_shown(dash):
     port, dashboard = dash
     Path("out").mkdir()

@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 
 from pta import control
 from pta.config import load_config
-from pta.dashboard.export import report_data, to_html
+from pta.dashboard.export import FONTS, report_data, to_html
 
 MAX_BODY = 16 * 1024
 STATIC = {
@@ -43,10 +43,12 @@ STATIC = {
     "/view.js": ("view.js", "text/javascript; charset=utf-8"),
     "/logo.png": ("logo.png", "image/png"),
     "/mark.png": ("mark.png", "image/png"),
+    **{f"/{name}": (name, "font/woff2") for name in FONTS},
 }
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "font-src 'self'; "
         "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",

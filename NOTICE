@@ -10,3 +10,6 @@ registered trademark of The MITRE Corporation; ATT&CK content is used under MITR
 use (https://attack.mitre.org/resources/legal-and-branding/terms-of-use/). CIS Controls
 safeguards are cited by number only; the CIS Controls are a product of the Center for Internet
 Security.
+
+The dashboard ships the fonts Archivo and IBM Plex Mono, both under the SIL Open Font License 1.1
+(see src/pta/dashboard/static/fonts-license.txt).

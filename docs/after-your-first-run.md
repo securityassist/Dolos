@@ -5,9 +5,9 @@ proves the fix. Every step links to the page with the details. The commands run 
 
 ## 1. Read the report
 
-Open the report: `./dolos report` prints `out/report.md`, and the dashboard shows it as its
-first card. To hand it over or print it, use `out/report.html`: the same view in one file. Read
-it in this order.
+Open the report: `./dolos report` prints `out/report.md`, and the dashboard shows the
+same results as a page. To hand it over or print it, use `out/report.html`: that page in one
+file. Read it in this order.
 
 - **The summary** says what the run found and what to do first.
 - **Part 1: what an intruder learns.** The hosts and services, the network segments, the known

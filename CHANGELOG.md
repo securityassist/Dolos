@@ -9,12 +9,18 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- **A new design for the dashboard and the HTML report.** Red is the intruder, blue the defence. A
+  network map with open ports, routes and decoys on the hosts, and the addresses that were only
+  named; a time line of how many log rows each step left; a two-sided *Seen or missed*; routes,
+  fix list and decoys. Light by default, with a button for dark. It replaces the attack graph,
+  the attacker's route, the tool timeline and the hunt table on the page; `report.md` still has
+  the routes and the hunt table. See [The dashboard](docs/features/dashboard.md).
 - **One odd host no longer costs the model its run.** `web_fingerprint` tries the other scheme
   (http or https) when the first gives no answer, and later steps use the one that worked. A
   step the model repeats is off its list for the next question. A model that gets stuck during
   recon goes on to the leads; the script takes over only if it gets stuck there too.
 - **The report as one HTML file**: `out/report.html`, written next to `report.md`, with the
-  dashboard's network map, attack graph, SOC table, timeline and hunt table. It opens
+  dashboard's network map, time line, SOC table, routes and fix list. It opens
   without Dolos, loads nothing from elsewhere, and prints on a light page (or to PDF).
   **Download report** in the dashboard saves the same file. `dolos compare` updates it.
 - **Service accounts as a route to close.** After an assumed-breach run, accounts with a service
@@ -25,8 +31,7 @@ Security fixes are marked **Security**.
   technique the run executed. In plain words what Dolos did, whether it was on the network,
   whether your SIEM saw it and what to do, with what was missed on top. It replaces the ATT&CK
   matrix and the separate tables; the technique numbers stay as labels.
-- A bar with the report's sections under the logo. It stays in view and counts what your SOC
-  missed and the routes to close.
+- A bar with the report's sections next to the logo. It stays in view.
 - **`make lab-firewall`**: a practice scenario with a second segment behind a firewall. A sweep
   finds it empty; only a page title in the office names the way in. The agent scorecard now also
   counts the leads that were followed.

@@ -23,6 +23,23 @@ function takeToken() {
 const SAVED = $("report-data");
 const TOKEN = SAVED ? null : takeToken();
 
+// --- light or dark: light unless the reader chose dark, remembered in this browser --------
+
+function setTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  $("theme-btn").textContent = dark ? "Light" : "Dark";
+  $("theme-btn").title = dark ? "Switch to the light page" : "Switch to the dark page";
+}
+function savedTheme() {
+  try { return localStorage.getItem("dolos-theme") === "dark"; } catch { return false; }
+}
+setTheme(savedTheme());
+$("theme-btn").addEventListener("click", () => {
+  const dark = !document.documentElement.classList.contains("dark");
+  setTheme(dark);
+  try { localStorage.setItem("dolos-theme", dark ? "dark" : "light"); } catch { /* not kept */ }
+});
+
 // --- tiny DOM helper -----------------------------------------------------------------
 
 function el(tag, opts = {}, ...children) {
@@ -336,279 +353,21 @@ function renderResults(view) {
   $("followups").replaceChildren(...(items.length ? items : [el("li", { cls: "muted" }, "none")]));
 }
 
-const IMPACT = { high: "bad", medium: "warn", low: "muted" };
-
-
 let renderedReport = null;
-
-function openHosts(findings) {
-  return findings.filter((f) => (f.ports || []).length || (f.udp_ports || []).length);
-}
-
-function hostNotes(f) {
-  const notes = [];
-  if (f.skipped) notes.push("fragile device: left alone after the first scan");
-  if (f.domain) notes.push(`domain ${f.domain}`);
-  if (f.smb_signing_required === false) notes.push("SMB signing not required");
-  if (f.smbv1) notes.push("SMBv1 on");
-  if ((f.users || []).length) notes.push(`${f.users.length} account names readable`);
-  if ((f.shares || []).length) notes.push(`shares: ${f.shares.slice(0, 5).join(", ")}`);
-  if ((f.wordpress || []).length) notes.push("WordPress");
-  if (f.snmp) notes.push("SNMP answers a default community");
-  for (const v of f.vulns || []) {
-    if ((v.outcome === "vulnerable" || v.outcome === "possibly vulnerable") && (v.cves || []).length) {
-      notes.push(v.outcome + " on " + v.port + ": " + v.cves[0].id);
-    }
-  }
-  return notes.join("; ") || "–";
-}
-
-function ipKey(ip) {
-  return String(ip || "").split(".").reduce((n, x) => n * 256 + (Number(x) || 0), 0);
-}
-
-function socCounts(soc) {
-  const t = (soc.techniques || []).filter((x) => x.verdict !== "no network trace");
-  return [t.filter((x) => x.verdict === "detected").length, t.length];
-}
-
-// --- attack graph: Dolos -> hosts -> what a route gives (data from report.json) ----------
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-const EDGE_CLASS = { vulnerable: "vulnerable", "possibly vulnerable": "possible", misconfiguration: "misconfig" };
-const OUTCOME_RANK = { vulnerable: 0, misconfiguration: 1, "possibly vulnerable": 2 };
-let renderedGraph = null;
-const IMPACT_ORDER = { high: 0, medium: 1, low: 2 };
-
-function svg(tag, attrs = {}, ...children) {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-  for (const child of children) {
-    if (child === null || child === undefined) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return node;
-}
-
-const cut = (text, n) => (String(text || "").length > n ? String(text).slice(0, n - 1) + "…" : String(text || ""));
-const curve = (x1, y1, x2, y2) => {
-  const mx = (x1 + x2) / 2;
-  return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
-};
-
-function graphPanel(title, items) {
-  const panel = $("graph-panel");
-  panel.replaceChildren(el("h5", {}, title), ...items);
-}
-
-function edgeDetails(edges) {
-  const out = [];
-  for (const e of edges) {
-    if (e.kind === "weakness") {
-      out.push(el("div", {}, badge(e.outcome, e.outcome === "vulnerable" ? "bad"
-        : e.outcome === "possibly vulnerable" ? "warn" : "info"), " ", el("strong", {}, e.label)));
-      if ((e.evidence || []).length) out.push(el("ul", {}, ...e.evidence.map((x) => el("li", {}, x))));
-      if (e.close) out.push(el("p", { cls: "small" }, el("strong", {}, "Close it: "), e.close));
-    } else {
-      out.push(el("div", {}, badge(e.impact || "?", IMPACT[e.impact] || "muted"), " ", el("strong", {}, e.title)));
-      out.push(el("ul", {}, ...(e.steps || []).map((s) => el("li", {}, `${s.what} (`, el("span", { cls: "mono" }, s.technique), ")"))));
-      if ((e.assumptions || []).length) {
-        out.push(el("p", { cls: "small muted" }, "Needs: " + e.assumptions.join("; ")));
-      }
-      if (e.detect) out.push(el("p", { cls: "small" }, el("strong", {}, "Where it shows: "), e.detect));
-    }
-  }
-  return out;
-}
-
-function selectable(node, label, open) {
-  node.setAttribute("tabindex", "0");
-  node.setAttribute("role", "button");
-  node.setAttribute("aria-label", label);
-  const choose = () => {
-    for (const s of $("graph").querySelectorAll(".selected")) s.classList.remove("selected");
-    node.classList.add("selected");
-    open();
-  };
-  node.addEventListener("click", choose);
-  node.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); choose(); }
-  });
-  return node;
-}
-
-// The techniques of a line, whole: "T1110.003 +1" when they do not all fit.
-function routeLabel(edges, room) {
-  const all = [...new Set(edges.map((e) => e.label))];
-  let n = all.length;
-  const text = () => all.slice(0, n).join(", ") + (n < all.length ? ` +${all.length - n}` : "");
-  while (n > 1 && text().length > room) n--;
-  return text();
-}
-
-function renderGraph(graph) {
-  const box = $("graph-box");
-  const has = graph && (graph.edges || []).length;
-  box.hidden = !graph;
-  if (!graph) return;
-  const key = JSON.stringify(graph);
-  if (key === renderedGraph) return;
-  renderedGraph = key;
-  const note = [];
-  if (graph.more_hosts) note.push(`${graph.more_hosts} more host(s) on a route are not drawn; the report lists them.`);
-  if (graph.without_route) note.push(`${graph.without_route} host(s) without a route.`);
-  $("graph-note").textContent = note.join(" ");
-  if (!has) {
-    $("graph").replaceChildren(el("p", { cls: "muted small pad" },
-      "No route follows from what this run saw. That does not prove there is none."));
-    return;
-  }
-  const hosts = graph.nodes.filter((n) => n.kind === "host");
-  const goals = graph.nodes.filter((n) => n.kind === "goal");
-  const W = Math.max(720, $("graph").clientWidth || 720);
-  const ROW = 52, TOP = 30;
-  const H = TOP * 2 + Math.max(hosts.length, goals.length, 1) * ROW;
-  const xStart = 70, xHost = Math.round(W * 0.55), xGoal = W - 95;
-  const pos = { start: [xStart, H / 2] };
-  hosts.forEach((n, i) => { pos[n.id] = [xHost, TOP + ROW * i + ROW / 2]; });
-  const gap = (H - TOP * 2) / Math.max(goals.length, 1);
-  goals.forEach((n, i) => { pos[n.id] = [xGoal, TOP + gap * i + gap / 2]; });
-  const half = { start: 50, host: 72, goal: 85 };
-
-  const root = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
-    "aria-label": `Attack graph: ${hosts.length} host(s), ${goals.length} goal(s)` });
-  const edgeLayer = svg("g"), nodeLayer = svg("g");
-  root.append(edgeLayer, nodeLayer);
-
-  // One line per host for its weaknesses, one per host and goal for the routes.
-  const groups = new Map();
-  for (const e of graph.edges) {
-    const k = `${e.kind}|${e.from}|${e.to}`;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(e);
-  }
-  for (const [k, edges] of groups) {
-    const [kind, from, to] = k.split("|");
-    if (!pos[from] || !pos[to]) continue;
-    const fromKind = from === "start" ? "start" : "host";
-    const toKind = kind === "weakness" ? "host" : "goal";
-    const [x1, y1] = pos[from], [x2, y2] = pos[to];
-    const sx = x1 + half[fromKind], ex = x2 - half[toKind];
-    const d = curve(sx, y1, ex, y2);
-    let cls, label;
-    if (kind === "weakness") {
-      const worst = edges.map((e) => e.outcome).sort((a, b) => OUTCOME_RANK[a] - OUTCOME_RANK[b])[0];
-      cls = `g-edge ${EDGE_CLASS[worst] || "misconfig"}`;
-      label = svg("text", { x: ex - 8, y: y2 - 7, "text-anchor": "end" },
-        cut(edges.map((e) => e.label).join("; "), Math.min(46, Math.floor((ex - sx - 16) / 6.5))));
-    } else {
-      const impact = edges.map((e) => e.impact).sort((a, b) => (IMPACT_ORDER[a] ?? 3) - (IMPACT_ORDER[b] ?? 3))[0];
-      cls = `g-edge route impact-${impact}`;
-      label = svg("text", { x: sx + 8, y: y1 - 7 }, routeLabel(edges, Math.floor((ex - sx - 12) / 6.5)));
-    }
-    const g = svg("g", { class: cls }, svg("path", { class: "hit", d }), svg("path", { class: "line", d }), label);
-    const title = kind === "weakness" ? `Dolos → ${to}` : `${from} → ${(graph.nodes.find((n) => n.id === to) || {}).label}`;
-    edgeLayer.append(selectable(g, `${title}: ${edges.map((e) => e.label).join("; ")}`,
-      () => graphPanel(title, edgeDetails(edges))));
-  }
-
-  for (const n of graph.nodes) {
-    if (!pos[n.id]) continue;
-    const [x, y] = pos[n.id];
-    const w = half[n.kind] * 2, h = n.detail && n.kind === "host" ? 38 : 30;
-    const g = svg("g", { class: `g-node ${n.kind}${n.impact ? " impact-" + n.impact : ""}` },
-      svg("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 7 }),
-      svg("text", { x, y: n.detail && n.kind === "host" ? y - 3 : y + 4, "text-anchor": "middle",
-        class: n.kind === "host" ? "mono" : "" }, cut(n.label, 24)));
-    if (n.detail && n.kind === "host") {
-      g.append(svg("text", { x, y: y + 12, "text-anchor": "middle", class: "sub" }, cut(n.detail, 26)));
-    }
-    const related = graph.edges.filter((e) => e.from === n.id || e.to === n.id);
-    nodeLayer.append(selectable(g, `${n.label}${n.detail ? ", " + n.detail : ""}`, () => graphPanel(
-      n.label, n.kind === "start" ? [el("p", {}, n.detail)] : edgeDetails(related))));
-  }
-  $("graph").replaceChildren(root);
-  graphPanel("Attack graph", [el("p", { cls: "muted small" },
-    `${hosts.length} host(s) on a route or with a known exploited vulnerability. Pick a line or a box.`)]);
-}
-
 
 function renderReport(view) {
   const rep = view.report;
-  $("report-card").hidden = !rep;
+  $("report").hidden = !rep;
+  window.DolosRunView.render(rep || null);
   if (!rep) return;
-  $("report-meta").textContent = rep.window ? `${rep.path} · telemetry ${rep.window[0]} → ${rep.window[1]}` : rep.path;
-  const run = rep.run || null;
   $("full-report-box").hidden = !rep.markdown;
   $("full-report-path").textContent = rep.path || "out/report.md";
+  if (!rep.view) $("full-report-box").open = true;   // an old report: its text is all there is
   if (rep.markdown && rep.markdown !== renderedReport) {
     renderedReport = rep.markdown;
     $("full-report").replaceChildren(...renderMarkdown(rep.markdown),
-      ...(rep.markdown_cut ? [el("p", { cls: "muted" }, "(cut short: open the file for the rest)")] : []));
+      ...(rep.markdown_cut ? [el("p", { cls: "mute" }, "(cut short: open the file for the rest)")] : []));
   }
-  $("report-planner").textContent = run ? `Planner: ${run.label}` : "";
-
-  // Summary: what was found, what to close, whether the SOC saw it.
-  const findings = (run && run.findings) || [];
-  const paths = (run && run.paths) || [];
-  const facts = [];
-  if (findings.length) {
-    facts.push(el("li", {}, el("strong", {}, "Found: "),
-      `${findings.length} live hosts, ${openHosts(findings).length} with open ports.`));
-  }
-  if (run && run.paths) {
-    facts.push(el("li", {}, el("strong", {}, "To close: "),
-      `${paths.length} route(s) an attacker could take next.`));
-  }
-  if (rep.soc) {
-    const [seen, total] = socCounts(rep.soc);
-    facts.push(el("li", {}, el("strong", {}, "Your SOC: "),
-      `your SIEM saw ${seen} of ${total} techniques this run executed.`));
-  } else {
-    facts.push(el("li", {}, el("strong", {}, "Your SOC: "), "its detection has not been checked yet; see part 2."));
-  }
-  $("summary-facts").replaceChildren(...facts);
-  // With the run view (view.js), its tiles say all of this and more.
-  $("summary-facts").hidden = !!rep.view;
-  if (window.DolosRunView) window.DolosRunView.render(rep);
-  const sum = (run && run.summary) || null;
-  $("summary-box").hidden = !(sum && sum.lines && sum.lines.length);
-  $("summary-note").textContent = sum && sum.by_model
-    ? "Order and the sentence after each route by the local model; every fact from the fixed rules."
-    : "By the fixed rules: the routes with the most impact. No model text.";
-  $("summary").replaceChildren(...((sum && sum.lines) || []).map((l) =>
-    el("li", {}, el("strong", {}, l.title), ` (${l.facts})`, l.reason ? `. Why first: ${l.reason}` : "")));
-
-  // Part 1: the attack graph, routes to close, hosts and services.
-  renderGraph(rep.graph || null);
-  // Part 1: routes to close, hosts and services.
-  $("paths-box").hidden = !(run && run.paths);
-  $("paths-none").hidden = paths.length > 0;
-  $("paths").replaceChildren(...paths.map((p) => {
-    const actions = (p.actions || []).map((a) =>
-      el("li", {}, el("span", { cls: "mono" }, a.host), ": ", a.do));
-    return el("li", {},
-      badge((p.impact || "?"), IMPACT[p.impact] || "muted"), " ",
-      el("strong", {}, p.title),
-      actions.length ? el("ul", {}, ...actions) : el("div", { cls: "muted" }, p.close));
-  }));
-  const open = openHosts(findings).sort((a, b) =>
-    ((b.ports || []).length + (b.udp_ports || []).length)
-    - ((a.ports || []).length + (a.udp_ports || []).length) || ipKey(a.ip) - ipKey(b.ip));
-  $("hosts-box").hidden = !findings.length;
-  replaceRows($("report-hosts-table").tBodies[0], open.map((f) => {
-    const svc = f.services || {};
-    const ports = (f.ports || []).map((p) => (svc[String(p)] ? `${p} ${svc[String(p)]}` : String(p)))
-      .concat((f.udp_ports || []).map((p) => `${p}/udp`));
-    return el("tr", {},
-      el("td", { cls: "mono" }, f.ip),
-      el("td", {}, f.vendor || "–"),
-      el("td", { cls: "mono" }, ports.join("; ")),
-      el("td", {}, hostNotes(f)));
-  }));
-  const quiet = findings.filter((f) => !open.includes(f)).map((f) => f.ip);
-  $("hosts-quiet").textContent = quiet.length ? `No open ports found on: ${quiet.join(", ")}.` : "";
-
 }
 
 function render(view) {
@@ -645,7 +404,7 @@ async function saveReport() {
 // On paper nothing can be opened, so everything is (print leaves out the full report and the
 // query: app.css).
 window.addEventListener("beforeprint", () => {
-  for (const d of document.querySelectorAll("#report-card details")) d.open = true;
+  for (const d of document.querySelectorAll("#view details")) d.open = true;
 });
 
 // --- actions -------------------------------------------------------------------------
