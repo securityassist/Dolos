@@ -65,6 +65,28 @@ model's mistakes: 5 of its answers were no usable step, the cage refused 2, and 
 leads unfollowed. The run reached its one-hour limit after 23 steps on 4 CPU cores. If a model gets
 stuck, the scripted planner takes over; the report tells you which planner chose each step.
 
+## Recon first, then the leads
+
+A small model that scans, looks after its list and hunts at the same time overlooks what a result
+names. So the model drives a run in two parts:
+
+1. **Recon.** Go broad: sweep every network, port-scan every live host, and give each host a first
+   look that fits its open ports (the title of a web page, the shares of a file server, the
+   system description over SNMP). Dolos keeps the list of what is left and shows it: which host still lacks
+   which check. The list follows from the open ports only, not from what a result says.
+2. **Leads.** The model gets one separate question: what do these results name that nobody looked at
+   yet? It answers with a list of addresses and ports, and then checks them, those with a port
+   first. After that it reads its results again, with the new ones under a heading of their own.
+
+Recon ends when every host had its first look, when the model says it is done, at half of the
+run's time, or at two thirds of its steps, whichever comes first. The audit log records it
+(`recon_ended`), and every reading with the leads it gave (`read_results`).
+
+**The leads are the model's own.** Dolos never adds one. It drops what cannot be a lead: an address
+that no result holds, or one outside the scope or on the exclusion list. It crosses a lead off once it
+was checked. For leads without a port it writes out the one scan that covers them all, and a check
+of a few ports does not count as that scan.
+
 ## The model's instructions
 
 The model gets the same fixed instructions on every network, as you would brief a triage agent:
@@ -78,9 +100,12 @@ to notice it and decide to follow it. What is found that way is the model's own 
 turn it sees the results of its whole run (up to 40 steps), so an early lead does not disappear.
 
 A result does say exactly what was checked. "Nothing open" names the ports the scan looked at, and a
-web server that gives no response over https is reported with "http was not tried".
+web server that gives no response over https is reported with "http was not tried". If no scan saw
+that port open, the result says so instead. A web page counts as looked at when it answered, or when
+both http and https were tried.
 
-Two small things save it a wasted turn. A port scan or UDP scan with both `ports` and `top_ports`
+A few small things save it a wasted turn. `port_check` is a port scan of ports named by number: the
+model picks it to check one lead, and it runs as a `port_scan`. A port scan or UDP scan with both `ports` and `top_ports`
 runs with `ports` only (the audit log records it as `repaired`), and a version scan of software
 that is already identified goes back to the model.
 
@@ -143,6 +168,27 @@ changes one line in `config/scope.yaml` and offers the download:
   (default 1200 seconds), the script takes over.
 - **In the practice lab** the model is set in `config/lab-llm.yaml`. Change it there, download
   it with `MODEL=qwen3.5:9b make lab-llm-pull`, and run `make lab-up` to rebuild the image.
+
+## Testing a change to the agent
+
+A full run takes an hour or two on a CPU. Two commands test a change in minutes. They are for
+tuning: the result of a whole run is what counts.
+
+```bash
+pta eval-moments                                   # ten invented situations, no network needed
+pta replay-recon config/lab-company.yaml --minutes 15     # repeat a run's recon, then part 2
+pta replay-recon config/lab-company.yaml --readings 5     # only the question about leads, 5 times
+```
+
+`eval-moments` plays the steps of a small invented network against a fake one (no packet is sent)
+and checks whether the model's next step is a good one. The situations are in
+[`lab/moments.yaml`](../lab/moments.yaml).
+
+`replay-recon` takes the recon steps of an earlier run from its audit log and runs them again without
+the model. That takes about half a minute instead of an hour. Then the model starts at part 2. With
+`--whole` it also repeats the steps after recon, so a round goes on where the last one ended. Every
+step passes the cage again, the replay writes its own audit log (`--log`), and a config with
+`environment: production` is refused.
 
 ## Good to know
 

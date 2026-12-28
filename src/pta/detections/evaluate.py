@@ -306,7 +306,7 @@ def run_trace(
         elif r.get("event") == "agent_event":
             events.append({k: v for k, v in r.items()
                            if k in {"kind", "turn", "thought", "problem", "open_objectives",
-                                    "reason", "at_step"}})
+                                    "reason", "at_step", "leads"}})
         elif r.get("event") == "agent_assessment":
             assessment = r.get("text")
         elif r.get("event") == "agent_paths":

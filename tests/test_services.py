@@ -173,6 +173,9 @@ def _queued(planner: SubnetReconPlanner) -> dict[str, dict]:
 def test_every_host_gets_a_udp_scan_and_snmp_follows_an_open_161():
     planner = _planner()
     planner._propose_port_scan("10.66.2.28")
+    assert "udpscan:10.66.2.28" not in _queued(planner)     # only after its port scan
+    planner.observe(Proposal("port_scan", {"target": "10.66.2.28"}, "", "ps", host="10.66.2.28"),
+                    _outcome("port_scan", "<nmaprun><runstats><finished/></runstats></nmaprun>"))
     assert "udpscan:10.66.2.28" in _queued(planner)
     p = Proposal("udp_scan", {"target": "10.66.2.28"}, "", "k", host="10.66.2.28")
     assert planner.observe(p, _outcome("udp_scan", (F / "udp_scan_28.xml").read_text()))

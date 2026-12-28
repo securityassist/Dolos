@@ -100,8 +100,8 @@ on, and three detections watch for it (see [Detections](detections.md)).
 The same rule applies to the services found in most networks next to Active Directory: ask
 what any client may ask, and stop there.
 
-- **UDP.** Next to the TCP scan, each host gets a short UDP scan of at most 100 ports (DNS,
-  DHCP, TFTP, NTP, NetBIOS, SNMP, IKE, syslog, SSDP among them).
+- **UDP.** After its TCP scan, and only if that shows no fragile device, each host gets a short
+  UDP scan of at most 100 ports (DNS, DHCP, TFTP, NTP, NetBIOS, SNMP, IKE, syslog, SSDP among them).
 - **SNMP.** An agent that answers the community `public` gets its system description,
   name and interfaces read (`snmp_query`).
 - **DNS.** Every DNS server is asked for a zone transfer of every domain the run has learned

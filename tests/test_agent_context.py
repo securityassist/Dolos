@@ -83,9 +83,9 @@ def test_a_placeholder_from_the_examples_never_runs(tmp_path):
 def test_every_action_the_instructions_name_is_one_the_model_can_choose():
     text = SYSTEM_PROMPT.split("Answer with JSON only")[0]
     named = set(re.findall(r"\b[a-z0-9]+(?:_[a-z0-9]+)+\b", text)) - {
-        "top_ports", "port_scanned", "scan_data", "step_results"}
+        "top_ports", "port_scanned", "scan_data", "step_results", "open_leads"}
     assert {"vuln_scan", "udp_scan", "adcs_endpoint_discovery"} <= named
-    assert named <= set(LLM_ACTIONS), named - set(LLM_ACTIONS)
+    assert named <= {*LLM_ACTIONS, "port_check"}, named - set(LLM_ACTIONS)
     assert "smb2-security-mode" in TOOL_NOTES["nse_safe"]
 
 
@@ -176,5 +176,6 @@ def test_no_response_names_the_other_scheme_until_it_was_tried():
     first = learned(planner, "web_fingerprint", "", port=8443, scheme="https")
     assert first.endswith("no response over https; http was not tried")
     assert learned(planner, "web_fingerprint", "", port=8443).endswith("no response over http")
-    # another port says nothing about this one
-    assert learned(planner, "web_fingerprint", "", port=81).endswith("https was not tried")
+    # a port that no scan saw open: the other scheme is no advice there
+    closed = learned(planner, "web_fingerprint", "", port=81)
+    assert closed.endswith("no response over http; no scan showed port 81 open on this host")

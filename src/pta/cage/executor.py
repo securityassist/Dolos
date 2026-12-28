@@ -233,6 +233,8 @@ class CageExecutor:
         self.sensor_dir = sensor_dir
         self.started = time.time()
         self.fragile: dict[str, list[int]] = {}
+        # Hosts a port scan finished: only there is it known that no fragile port is open.
+        self.port_scanned: set[str] = set()
         self.audit = audit
         self.runner = runner
         self.timeout_s = timeout_s
@@ -451,6 +453,12 @@ class CageExecutor:
         except (ScopeError, ValidationError) as exc:
             return self._deny(action, raw_params, f"scope: {exc}", note, thought)
 
+        if action == "udp_scan" and self.policy.fragile_ports \
+                and model.target not in self.port_scanned:
+            return self._deny(action, raw_params, "no finished port_scan of this host yet: the "
+                              "cage must first know that it is not a printer or controller",
+                              note, thought)
+
         capped: dict[str, list[int | str]] = {}
         timing = getattr(model, "timing", None)
         if isinstance(timing, int) and timing > self.policy.max_timing:
@@ -553,6 +561,9 @@ class CageExecutor:
                     for r in outcome.results
                 ],
             )
+        if action == "port_scan":
+            from pta.planner.subnet_recon import scan_covered
+            self.port_scanned |= scan_covered(outcome, model.scope_targets())
         self._guard_fragile(outcome)
         return outcome
 

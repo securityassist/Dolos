@@ -116,3 +116,39 @@ def test_a_cut_off_fragile_check_leaves_the_rest_unscanned_too():
 
 def test_two_finished_scans_cover_every_host():
     assert len(two_scans((ALL, 0), (ALL, 0)).port_scanned) == 3
+
+
+def cage(tmp_path, out: str, code: int = 0):
+    from pta.cage import AuditLog, CageExecutor, Scope
+
+    ex = CageExecutor(Scope(["10.66.2.0/24"]), AuditLog(tmp_path / "a.jsonl"),
+                      runner=lambda argv, t: ProcResult(argv, code, out, "", 0.1),
+                      sleep=lambda s: None)
+    ex.start_run(mode="test")
+    return ex
+
+
+def udp(ex, ip: str):
+    return ex.execute("udp_scan", {"target": ip, "ports": [161]})
+
+
+def test_no_udp_scan_before_a_finished_port_scan(tmp_path):
+    ex = cage(tmp_path, FULL)
+    first = udp(ex, "10.66.2.10")
+    assert not first.allowed and "no finished port_scan" in first.reason
+    assert ex.execute("port_scan", {"target": "10.66.2.10"}).allowed
+    assert udp(ex, "10.66.2.10").allowed
+    assert not udp(ex, "10.66.2.99").allowed        # another host's scan does not count
+
+
+def test_a_cut_off_port_scan_opens_udp_only_for_the_hosts_it_finished(tmp_path):
+    ex = cage(tmp_path, CUT, -1)
+    ex.execute("port_scan", {"targets": ["10.66.2.10", "10.66.2.12"]})
+    assert udp(ex, "10.66.2.10").allowed and not udp(ex, "10.66.2.12").allowed
+
+
+def test_a_printer_never_gets_a_udp_scan(tmp_path):
+    ex = cage(tmp_path, HEAD + host("10.66.2.20", 9100) + "</nmaprun>")
+    ex.execute("port_scan", {"target": "10.66.2.20"})
+    refused = udp(ex, "10.66.2.20")
+    assert not refused.allowed and "excluded" in refused.reason

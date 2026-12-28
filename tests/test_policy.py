@@ -161,6 +161,7 @@ def test_the_cage_lowers_timing_to_the_ceiling_and_says_so(tmp_path):
     executor = _executor(tmp_path, policy,
                          lambda argv, t: calls.append(argv) or ProcResult(argv, 0, "", "", 0.0))
     executor.start_run(mode="test")
+    executor.port_scanned.add("10.66.2.10")
     assert executor.execute("udp_scan", {"target": "10.66.2.10", "top_ports": 20}).allowed
     assert "-T3" in calls[0] and "-T4" not in calls[0]
     records = read_records(tmp_path / "audit.jsonl")

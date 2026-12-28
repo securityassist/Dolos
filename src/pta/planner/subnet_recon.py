@@ -515,6 +515,10 @@ class SubnetReconPlanner:
             {"target": ip, "top_ports": top, "timing": self.rng.choice([3, 4, 4])},
             f"{ip} answered the sweep: scan its top {top} TCP ports",
             f"portscan:{ip}", host=ip, stage="scan"))
+
+    def _propose_udp_scan(self, ip: str) -> None:
+        """Only after a finished port scan: that one shows if the host is a fragile device, and
+        the cage refuses a UDP scan before it."""
         self._add(Proposal(
             "udp_scan", {"target": ip, "ports": COMMON_UDP, "timing": 4},
             f"{ip}: check the usual UDP services (DNS, NTP, SNMP, ...); a TCP scan misses them",
@@ -579,6 +583,8 @@ class SubnetReconPlanner:
                 self.port_scanned.add(ip)
             if ip in by_ip:
                 found = self._ports_found(ip, by_ip[ip]) or found
+            if ip in covered and ip not in self.skipped:
+                self._propose_udp_scan(ip)
         return found
 
     def _ports_found(self, ip: str, scan: HostScan) -> bool:

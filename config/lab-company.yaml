@@ -2,7 +2,7 @@
 # office with a domain controller, a file server and devices of no interest, and a server segment
 # behind a firewall that a sweep finds empty. Six services there are named by five kinds of
 # results: page titles, a share, a certificate, a DNS zone and SNMP. One page is a dead trail.
-# Both planners get the same lab and the same step budget (make passes --max-steps 30), and are
+# Both planners get the same lab and the same step budget (make passes --max-steps 40), and are
 # scored against lab/facts-company.yaml.
 # The practice lab: no authorization period or scan window needed (see
 # config/scope.example.yaml for production).
@@ -19,8 +19,8 @@ authorization:
 planner: llm        # compare with: make lab-company PLANNER=scripted
 llm:
   model: qwen3.5:9b
-  max_steps: 30
+  max_steps: 40
 seed: 42
-max_duration_s: 3600
+max_duration_s: 7200   # at most half of it for recon, the rest for the leads
 audit_path: out/audit.jsonl
 sink: none

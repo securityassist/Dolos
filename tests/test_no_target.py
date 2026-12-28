@@ -17,5 +17,6 @@ def test_a_port_scan_with_both_kinds_of_target_says_so():
         PortScan(target="10.0.0.1", targets=["10.0.0.2"])
 
 
-def test_a_lead_with_a_port_has_one_clear_place_in_the_order():
-    assert "A lead with a port is always your next step" in SYSTEM_PROMPT
+def test_a_lead_has_one_clear_place_in_the_order():
+    assert SYSTEM_PROMPT.count("is always your next step") == 1
+    assert SYSTEM_PROMPT.index("Part 1, recon") < SYSTEM_PROMPT.index("is always your next step")

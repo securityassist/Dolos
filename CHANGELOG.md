@@ -36,6 +36,13 @@ Security fixes are marked **Security**.
 - **`make lab-company`**: a practice scenario of one complete small company, with a domain and a
   server segment behind a firewall. Page titles, a share name, a certificate, a DNS zone and SNMP
   each name a service that no sweep finds.
+- **The model's run has two parts**: recon goes broad, then the model reads its results for what
+  they name and follows those leads. The leads are the model's own; Dolos drops impossible ones and
+  crosses off what was checked. See
+  [Recon first, then the leads](docs/llm-planner.md#recon-first-then-the-leads).
+- **`pta replay-recon`** repeats the recon of an earlier lab run without the model, so that a change
+  to the second part is tested in minutes. **`pta eval-moments`** tests the model's next step in ten
+  invented situations, without a network.
 
 ### Changed
 
@@ -64,6 +71,12 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- **Security**: a UDP scan could reach a printer or controller before its port scan had shown what
+  it was. The cage now refuses a UDP scan until a port scan of that host has finished.
+- A web server that answered on neither http nor https counted as looked at after one of the two.
+- "https was not tried" was also said of a port that no scan had seen open.
+- An unusual port with a guessed service name (8081 is "blackice-icecap" to nmap) now gets a look
+  at its web page instead of a banner.
 - The fix list no longer tells you to turn off UPnP on a Windows server: port 49152 is RPC there.
 - A step that only showed up in logon logs (Kerberos, Samba) counted as not recorded.
 - On a narrow screen the dashboard was wider than the screen.

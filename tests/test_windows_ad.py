@@ -298,6 +298,6 @@ def test_the_agent_decides_itself_whether_to_scan_a_dc_s_other_ports(tmp_path):
                  sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
     asked = [q["messages"][1]["content"] for q in model.step_questions()]
     assert not any("domain controller ports" in q for q in asked)
-    assert "3269 the global catalog" in model.step_questions()[0]["messages"][0]["content"] \
+    assert "3268, 3269, 9389" in model.step_questions()[0]["messages"][0]["content"] \
         .replace("3268 and 3269", "3269")          # the catalog tells it, once
     assert {464, 636, 3268, 3269} <= set(planner.hosts[DC].services)

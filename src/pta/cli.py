@@ -337,6 +337,101 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval_moments(args: argparse.Namespace) -> int:
+    """Play fixed moments against a fake network and judge the model's next choice."""
+    import tempfile
+
+    from pta.planner import moments
+    from pta.planner.llm import DEFAULT_MODEL, OllamaClient
+
+    chosen = [m for m in moments.load_moments(args.moments)
+              if not args.only or m.name in args.only]
+    client = OllamaClient(OLLAMA_URL, args.model or DEFAULT_MODEL)
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for m in chosen:
+            r = moments.play(m, client, Path(tmp), args.seed, args.turns)
+            results.append(r)
+            print(f"{m.name}: {f'good step in turn {r.hit}' if r.hit else 'no good step'}, "
+                  f"{r.lost} lost, {r.seconds:.0f}s", flush=True)
+            for step in r.steps:
+                print(f"    {step[:400]}", flush=True)
+            for e in r.events:
+                print(f"    ({e['kind']}: {str(e.get('problem') or e.get('leads'))[:300]})",
+                      flush=True)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    text = moments.markdown(results)
+    (out / "agent_moments.md").write_text(text + "\n")
+    (out / "agent_moments.json").write_text(json.dumps(
+        [{"moment": r.moment.name, "hit": r.hit, "lost": r.lost, "seconds": round(r.seconds),
+          "steps": r.steps, "events": r.events} for r in results], indent=1, default=str) + "\n")
+    print("\n" + text)
+    return 0
+
+
+def cmd_replay_recon(args: argparse.Namespace) -> int:
+    """Take the recon steps of an earlier run again without the model, then let it go on."""
+    import random
+
+    from pta.planner import replay
+    from pta.planner.llm import LlmError, OllamaClient
+    from pta.planner.run import Pacer, run_scenario
+
+    cfg = load_config(args.config)
+    if cfg.environment == "production":
+        print("replay-recon is for a practice lab or a test network, not for production",
+              file=sys.stderr)
+        return 2
+    if Path(args.log).resolve() == Path(args.audit).resolve():
+        print("--log must be another file than --audit", file=sys.stderr)
+        return 2
+    policy, scope = cfg.build_policy(), cfg.build_scope()
+    if blocked := policy.blocked():
+        print(f"not starting: {blocked}", file=sys.stderr)
+        return 2
+    try:
+        recorded = replay.recon_steps(args.audit, cfg.scope, args.run_id, args.whole)
+        client = OllamaClient(OLLAMA_URL, args.model or cfg.llm.model,
+                              timeout_s=cfg.llm.timeout_s, num_ctx=cfg.llm.num_ctx)
+    except (ValueError, OSError, LlmError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    rng = random.Random(args.seed)  # noqa: S311 - simulation, must be seedable
+    executor = CageExecutor(scope, AuditLog(args.log), runner=interruptible_runner,
+                            policy=policy)
+    planner = replay.ReplayPlanner(
+        list(scope.networks), rng, scope.excluded, client=client, seed=args.seed,
+        recorded=recorded, readings=args.readings,
+        model_s=args.minutes * 60 if args.minutes else None, warm_up=True,
+        max_steps=len(recorded) + args.steps,
+        max_invalid=cfg.llm.max_invalid, traceroute=cfg.segments.traceroute,
+        passive=cfg.segments.passive,
+        ipv6_interface=cfg.segments.interface if cfg.segments.ipv6 else None)
+    print(f"replaying {len(recorded)} recorded steps, then "
+          + (f"{args.readings} readings" if args.readings else f"at most {args.steps} steps")
+          + f" by {client.model}", flush=True)
+
+    def show(step) -> None:
+        verdict = "" if step.allowed else f"  DENIED: {step.reason}"
+        print(f"[{step.t:6.1f}s] {step.n:>2}. {step.proposal.action:<16} "
+              f"{json.dumps({k: v for k, v in step.proposal.params.items() if v})[:120]} "
+              f"{step.proposal.note}{verdict}", flush=True)
+
+    summary = run_scenario(
+        executor, planner, Pacer(rng, 10.0), seed=args.seed, max_duration_s=cfg.max_duration_s,
+        max_steps=len(recorded) + args.steps, on_step=show, attack_paths=False,
+        log_marker=False, meta={"replayed_steps": len(recorded)})
+    for n, (leads, seconds) in enumerate(planner.read, start=1):
+        print(f"reading {n} ({seconds:.0f}s): {', '.join(leads) or 'no lead'}")
+    if not args.readings:
+        print("leads: " + (", ".join(
+            f"{lead} ({'checked' if planner._checked(lead) else 'open'})"
+            for lead in planner.leads) or "none"))
+    print(f"done: {len(summary.steps)} steps in {summary.duration_s:.0f}s ({summary.stopped})")
+    return 0
+
+
 def cmd_eval_agent(args: argparse.Namespace) -> int:
     """Score runs against a lab's known facts: coverage, efficiency, adaptivity, discipline."""
     from pathlib import Path
@@ -474,7 +569,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                              seed=seed, max_steps=cfg.llm.max_steps,
                              extra_steps_per_10_hosts=cfg.llm.extra_steps_per_10_hosts,
                              step_cap=cfg.llm.step_cap,
-                             max_invalid=cfg.llm.max_invalid, **segment_opts)
+                             max_invalid=cfg.llm.max_invalid,
+                             recon_s=cfg.max_duration_s / 2, **segment_opts)
     else:
         planner = SubnetReconPlanner(list(scope.networks), rng, scope.excluded,
                                      **segment_opts)
@@ -929,6 +1025,33 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--last", type=int, help="only the last N runs")
     p.add_argument("--out", default="out", help="where agent_scorecard.md/json go")
     p.set_defaults(func=cmd_eval_agent)
+
+    p = sub.add_parser("eval-moments",
+                       help="a quick test of the model's choices at fixed moments (no network)")
+    p.add_argument("--moments", default="lab/moments.yaml", help="the moments to play")
+    p.add_argument("--only", nargs="*", help="only these moments, by name")
+    p.add_argument("--model", help="the model to test (default: the default model)")
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--turns", type=int, default=2, help="how many choices it gets per moment")
+    p.add_argument("--out", default="out", help="where agent_moments.md/json go")
+    p.set_defaults(func=cmd_eval_moments)
+
+    p = sub.add_parser("replay-recon",
+                       help="lab: repeat a run's recon without the model, then test part 2")
+    p.add_argument("config", help="the config of the recorded run (not a production one)")
+    p.add_argument("--audit", default="out/audit.jsonl", help="audit log with the recorded run")
+    p.add_argument("--run-id", help="which run (default: the last one whose recon ended)")
+    p.add_argument("--whole", action="store_true",
+                   help="also replay the steps after recon, and go on where that run ended")
+    p.add_argument("--log", default="out/replay.jsonl", help="audit log of the replay itself")
+    p.add_argument("--readings", type=int, default=0,
+                   help="only read the results, this many times, each with another seed")
+    p.add_argument("--steps", type=int, default=10, help="steps the model gets after recon")
+    p.add_argument("--minutes", type=float,
+                   help="stop asking the model after this long (the replay does not count)")
+    p.add_argument("--model", help="the model to test (default: the config's)")
+    p.add_argument("--seed", type=int, default=1)
+    p.set_defaults(func=cmd_replay_recon)
 
     p = sub.add_parser("siem-query", aliases=["sentinel-query"],
                        help="the query that finds a run's alerts in your own SIEM")

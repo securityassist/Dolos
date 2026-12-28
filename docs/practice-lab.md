@@ -92,10 +92,13 @@ One old page is a dead trail: it names five hosts that no longer exist. The rule
 scenarios above: the same lab and steps for both planners, and a facts file
 ([`lab/facts-company.yaml`](../lab/facts-company.yaml)) written before the first run. Tests check
 that every hint reaches the model whole and that the planner and its instructions hold nothing of
-this lab. 
+this lab.
+
 **The results.** Three runs per planner (seeds 1, 2 and 3), at most 30 steps and one hour per run, on
 4 CPU cores without a GPU, on 27 December 2026. Every run is in the table; facts file sha256
-`37617dbf0e18`.
+`37617dbf0e18`. They are of the version before the run was split into
+[recon and leads](llm-planner.md#recon-first-then-the-leads). `make lab-company` now gives both planners
+40 steps and two hours; that version has not had its three runs yet.
 
 | | Scripted baseline (no AI) | `qwen3.5:9b` |
 |---|---|---|
