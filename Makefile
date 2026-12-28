@@ -59,7 +59,7 @@ lab-firewall:      ## does the agent follow a lead through a firewall? Both plan
 
 lab-company:      ## one complete company with a firewall: what does the agent find? Both planners get 40 steps (PLANNER=scripted, SEED=7)
 	$(COMPOSE) --profile company $(if $(filter scripted,$(PLANNER)),,--profile llm) up -d --build --wait
-	$(COMPOSE) --profile company --profile company-route run --rm company-route
+	$(COMPOSE) --profile company --profile company-route run --rm co-route
 	$(COMPOSE) exec -T attacker pta run config/lab-company.yaml --max-steps 40 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
 	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-company.yaml --last 1
 

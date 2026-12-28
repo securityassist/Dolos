@@ -73,6 +73,7 @@ Security fixes are marked **Security**.
 
 - **Security**: a UDP scan could reach a printer or controller before its port scan had shown what
   it was. The cage now refuses a UDP scan until a port scan of that host has finished.
+- `make lab-company` stopped before the run: it named a service that does not exist.
 - A web server that answered on neither http nor https counted as looked at after one of the two.
 - "https was not tried" was also said of a port that no scan had seen open.
 - An unusual port with a guessed service name (8081 is "blackice-icecap" to nmap) now gets a look
