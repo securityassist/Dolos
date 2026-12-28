@@ -862,7 +862,7 @@ services:
 
   kusto:
     # Microsoft's free Kusto emulator: the same KQL engine Sentinel runs detections on.
-    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest@sha256:6cd47fd87b26fa820e62db2fad1753e8de2d5227f5b839b30a85ad1bab804b17
+    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest@sha256:bd57d12d461b12c5fd84411976dd09fef87b13e67318e5c3358975cf6f840e5f
     environment:
       ACCEPT_EULA: "Y"
     networks: [analysis]
