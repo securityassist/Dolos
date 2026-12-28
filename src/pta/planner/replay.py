@@ -29,7 +29,9 @@ def recon_steps(audit: str | Path, scope: list[str],
         raise ValueError(f"no run {run_id} in {audit}")
     for name in [run_id] if run_id else reversed(runs):
         records = runs[name]
-        ended = next((r for r in records if r.get("kind") == "recon_ended"), None)
+        # A model that got stuck during recon handed over to the script: its recon ends there.
+        gave_up = next((r for r in records if r.get("kind") == "fallback"), None)
+        ended = next((r for r in records if r.get("kind") == "recon_ended"), gave_up)
         if ended is None:
             continue
         start = next((r for r in records if r.get("event") == "run_start"), {})
@@ -37,6 +39,8 @@ def recon_steps(audit: str | Path, scope: list[str],
             raise ValueError(f"run {name} had another scope than this config")
         # The planner's own steps only: a log marker is no recon and belongs to its own run.
         steps = [r for r in records if r.get("event") == "action" and r["action"] in LLM_ACTIONS]
+        if gave_up is not None:
+            steps = steps[:gave_up["at_step"]]        # the rest was the script's
         return [{"action": r["action"], "params": r["params"], "thought": r.get("thought"),
                  "part": 1 if n < ended["at_step"] else 2}
                 for n, r in enumerate(steps) if whole or n < ended["at_step"]]

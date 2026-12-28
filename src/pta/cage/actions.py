@@ -397,11 +397,14 @@ class WebFingerprint(_HostParams):
 
 
 def build_web_fingerprint(p: WebFingerprint) -> list[list[str]]:
+    # The scheme asked for, then the other one: a port number does not tell which it speaks.
+    # The spec's first_answer stops after the first command that got a page.
+    other = "http" if p.scheme == "https" else "https"
     return [[
-        "httpx", "-u", f"{p.scheme}://{p.target}:{p.port}",
+        "httpx", "-u", f"{scheme}://{p.target}:{p.port}",
         "-json", "-silent", "-no-color", "-title", "-tech-detect", "-status-code",
         "-timeout", "5", "-retries", "0", "-duc",
-    ]]
+    ] for scheme in (p.scheme, other)]
 
 
 class WebContentScan(_HostParams):
@@ -993,6 +996,8 @@ class ActionSpec:
     reader: bool = False
     # Not a planner action: the cage refuses it from a proposal (log_marker).
     internal: bool = False
+    # The commands are alternatives: the executor stops after the first one with output.
+    first_answer: bool = False
 
 
 REGISTRY: dict[str, ActionSpec] = {
@@ -1019,7 +1024,9 @@ REGISTRY: dict[str, ActionSpec] = {
                    "Ask an in-scope DNS server (a domain controller) for a domain's SRV "
                    "records, such as the domain controller locator records."),
         ActionSpec("web_fingerprint", WebFingerprint, build_web_fingerprint, ("T1595.002",),
-                   "Fingerprint a web server (title, technologies, status) with one GET."),
+                   "Fingerprint a web server (title, technologies, status) with one GET; "
+                   "without an answer, one more over the other scheme (http or https).",
+                   first_answer=True),
         ActionSpec("web_content_scan", WebContentScan, build_web_content_scan, ("T1595.003",),
                    "Look for common paths on a web server using a bundled wordlist; GET only, "
                    "rate-limited.", pacing_s=0.0),
@@ -1117,6 +1124,7 @@ def registry_fingerprint() -> str:
                 "pacing_s": spec.pacing_s,
                 "reader": spec.reader,
                 "internal": spec.internal,
+                "first_answer": spec.first_answer,
             }
             for name, spec in sorted(REGISTRY.items())
         },

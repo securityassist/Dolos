@@ -9,6 +9,10 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- **One odd host no longer costs the model its run.** `web_fingerprint` tries the other scheme
+  (http or https) when the first gives no answer, and later steps use the one that worked. A
+  step the model repeats is off its list for the next question. A model that gets stuck during
+  recon goes on to the leads; the script takes over only if it gets stuck there too.
 - **The report as one HTML file**: `out/report.html`, written next to `report.md`, with the
   dashboard's network map, attack graph, SOC table, timeline and hunt table. It opens
   without Dolos, loads nothing from elsewhere, and prints on a light page (or to PDF).

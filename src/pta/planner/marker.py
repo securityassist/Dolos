@@ -49,6 +49,8 @@ def _is_web(port: int, svc: Any) -> bool:
 
 
 def _is_tls(port: int, svc: Any) -> bool:
+    if getattr(svc, "tls", None) is not None:
+        return bool(svc.tls)
     return port in {443, 8443} or str(getattr(svc, "name", "") or "") in {"https", "ssl/http"}
 
 

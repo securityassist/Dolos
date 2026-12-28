@@ -528,6 +528,8 @@ class CageExecutor:
                 except FileNotFoundError as exc:
                     res = ProcResult(argv, 127, "", str(exc), 0.0)
                 outcome.results.append(res)
+                if spec.first_answer and res.stdout.strip():
+                    break
             if action == "vuln_scan":
                 self._match_vulns(model.target, outcome)
         except BaseException:

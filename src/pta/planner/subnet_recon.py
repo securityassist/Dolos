@@ -240,6 +240,8 @@ def _fmt(net: ipaddress.IPv4Network) -> str:
 
 
 def _is_tls(svc: Service) -> bool:
+    if svc.tls is not None:
+        return svc.tls
     return svc.port in {443, 8443} or svc.name in {"https", "ssl/http"}
 
 
@@ -639,6 +641,8 @@ class SubnetReconPlanner:
                         svc.name and svc.name != known.name) or (
                         known.guessed and svc.name and not svc.guessed) or (
                         svc.version and not known.version) or (svc.cpe and not known.cpe):
+                    if known is not None:
+                        svc.tls = known.tls
                     host.services[port] = svc
                     identified = identified or bool(svc.product or svc.name)
         return identified
@@ -955,7 +959,10 @@ class SubnetReconPlanner:
 
     def _after_web_fingerprint(self, p: Proposal, outcome: Outcome) -> bool:
         host = self.hosts.setdefault(p.params["target"], HostState(p.params["target"]))
-        info = parse_httpx(outcome.results[0].stdout if outcome.results else "")
+        info = parse_httpx(outcome.results[-1].stdout if outcome.results else "")
+        svc = host.services.get(p.params.get("port", 80))
+        if svc is not None and info.get("scheme") in ("http", "https"):
+            svc.tls = info["scheme"] == "https"
         if info.get("title"):
             host.titles[p.params.get("port", 80)] = str(info["title"])[:200]
         tech = info.get("tech") or []

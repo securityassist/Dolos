@@ -175,7 +175,7 @@ A full run takes an hour or two on a CPU. Two commands test a change in minutes.
 tuning: the result of a whole run is what counts.
 
 ```bash
-pta eval-moments                                   # ten invented situations, no network needed
+pta eval-moments                                   # nine invented situations, no network needed
 pta replay-recon config/lab-company.yaml --minutes 15     # repeat a run's recon, then part 2
 pta replay-recon config/lab-company.yaml --readings 5     # only the question about leads, 5 times
 ```
@@ -208,8 +208,10 @@ step passes the cage again, the replay writes its own audit log (`--log`), and a
 - **Finds other gaps.** A model takes other paths than the script. If it reads an SSH host
   key only once, that is too little for `ssh_fingerprinting` (three failed handshakes), and
   the report lists T1595.002 as a blind spot: a real gap in the rule set.
-- **Falls back.** If the model cannot be reached or keeps giving unusable answers
-  (`llm.max_invalid` in a row), the scripted planner takes over from what is known, and the
+- **Gets stuck.** A step the model repeats is taken off its list for the next question. If it
+  still gets stuck during recon (`llm.max_invalid` unusable answers in a row) and every live
+  host was port-scanned, it goes on to the leads.
+- **Falls back.** If the model cannot be reached, or gets stuck anywhere else, the scripted planner takes over from what is known, and the
   results and the audit log say so, and at which step.
 - **Context window.** The prompt grows with what the run finds. `llm.num_ctx` (default 16384
   tokens) sets how much the model reads at once; raise it for large scopes, at the cost of

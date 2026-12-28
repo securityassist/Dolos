@@ -159,7 +159,8 @@ TOOL_NOTES: dict[str, str] = {
     "dns_srv_lookup": "Needs a known AD domain and a DNS server (port 53). Reveals the "
                       "domain's SRV records: its domain controllers, Kerberos and global "
                       "catalog servers.",
-    "web_fingerprint": "Reveals a web server's title, technologies and status, in one request.",
+    "web_fingerprint": "Reveals a web server's title, technologies and status. Tries "
+                       "http and https.",
     "web_content_scan": "Reveals which paths exist on a web server by trying a wordlist. "
                         "Many requests: noisy.",
     "smb_enum": "Reveals the domain, its users and groups, if an SMB host (port 139 or 445) "
@@ -360,6 +361,10 @@ def _name_unsure(svc: Service) -> bool:
 def _looks_left(looks: dict[str, list[str]]) -> str:
     """Per host the checks its first look still lacks: a fixed list by open port, no lead."""
     return _listed([f"{ip} ({', '.join(todo)})" for ip, todo in looks.items()])
+
+
+def _other_scheme(scheme: str) -> str:
+    return "http" if scheme == "https" else "https"
 
 
 def _web_asked(p: Proposal) -> tuple[str, int, str]:
@@ -680,6 +685,8 @@ class LlmPlanner(SubnetReconPlanner):
         self._web_answered: set[tuple[str, int]] = set()   # host, port: a page came back
         self._swept_up: set[str] = set()   # hosts that a sweep found
         self._web_tried: set[tuple[str, int, str]] = set()   # host, port, scheme fingerprinted
+        self._locked: set[str] = set()   # actions it repeated: not on offer until its next step
+        self._repeated = False           # its last answer was a step already taken
         self.fallback: str | None = None
         self.fallback_at_step: int | None = None
         self._swept: list[ipaddress.IPv4Network] = []
@@ -796,8 +803,11 @@ class LlmPlanner(SubnetReconPlanner):
             self._ran_on.add((proposal.action, str(proposal.params.get("target"))))
         self._cross_off(proposal)
         if outcome.allowed and proposal.action == "web_fingerprint":
-            self._web_tried.add(_web_asked(proposal))
-            if outcome.results and parse_httpx(outcome.results[0].stdout):
+            ip, port, scheme = _web_asked(proposal)
+            self._web_tried.add((ip, port, scheme))
+            if len(outcome.results) > 1:       # no answer, so the other scheme was tried too
+                self._web_tried.add((ip, port, _other_scheme(scheme)))
+            if outcome.results and parse_httpx(outcome.results[-1].stdout):
                 self._web_answered.add(_web_asked(proposal)[:2])
         if outcome.allowed and proposal.action == "ping_sweep":
             self._swept.append(ipaddress.IPv4Network(str(proposal.params["network"])))
@@ -972,7 +982,7 @@ class LlmPlanner(SubnetReconPlanner):
             if not tried:
                 fresh = True
             elif len(tried) == 1 and (ip, port) not in self._web_answered:
-                other = "http" if "https" in tried else "https"
+                other = _other_scheme(next(iter(tried)))
                 half.append(f"web_fingerprint on port {port} over {other}")
         return (["web_fingerprint"] if fresh else []) + half
 
@@ -1273,7 +1283,9 @@ class LlmPlanner(SubnetReconPlanner):
             return self.client.chat(
                 [{"role": "system", "content": self._system},
                  {"role": "user", "content": self._user_message(history_lines)}],
-                answer_schema(self.traceroute, self.actions, sorted(self.steps_ok)),
+                answer_schema(self.traceroute,
+                              tuple(a for a in self.actions if a not in self._locked),
+                              sorted(self.steps_ok)),
                 seed=self.seed + self.turns,
                 # Stuck (an unusable answer or a repeat): sample more freely next time.
                 temperature=min(1.0, 0.4 + 0.3 * self.invalid))
@@ -1308,15 +1320,35 @@ class LlmPlanner(SubnetReconPlanner):
             self._event("done", thought=thought)
             self.finished = True
             return
+        self._repeated = False
         problem = self._take(answer)
         if problem is None:
             self.invalid = 0
+            self._locked.clear()
             return
+        if self._repeated:
+            problem += self._lock(str(answer.get("action")))
         self._event("unusable", thought=thought, problem=problem)
         self.history.append(problem)
         self.invalid += 1
         if self.invalid >= self.max_invalid:
+            if self.part == 1 and self.hosts and not self._open_objectives():
+                # One host it cannot get past must not cost the run: on to the leads.
+                self.invalid = 0
+                self._locked.clear()
+                self._start_leads("the model got stuck")
+                return
             raise LlmError(f"{self.invalid} unusable answers in a row (last: {problem})")
+
+    def _lock(self, action: str) -> str:
+        """It chose a step it had taken: that action is off the list until its next step, so that
+        it cannot give the same answer again. Not the scans the scope still needs."""
+        action = "port_scan" if action == PORT_CHECK else action
+        if (action == "ping_sweep" and self._unswept()) \
+                or (action == "port_scan" and self._unscanned()):
+            return ""
+        self._locked.add(action)
+        return f". {action} is not available for this next step: choose another action"
 
     def _take(self, answer: dict[str, Any]) -> str | None:
         """Turn the model's answer into the pending step; or say why it cannot be one."""
@@ -1327,14 +1359,18 @@ class LlmPlanner(SubnetReconPlanner):
                 or not isinstance(params, dict):
             return ("(answer without a valid action and params; ignored: "
                     f"{clean(json.dumps(answer, default=str), 160)})")
+        if action in self._locked:
+            return f"{action} is not available for this step; choose another action"
         params = self._repair(action, params)
         key = "llm:" + _same_step(action, params)
         if key in self._used_keys:
+            self._repeated = True
             earlier = self._result_of.get(key, "see the results above")
             return (f"{action} {clean(json.dumps(params), 120)}: already done, it returned: "
                     f"{clean(earlier, 160)}; choose a step you have not taken")
-        repeat = self._versions_known(action, params)
+        repeat = self._versions_known(action, params) or self._web_known(action, params)
         if repeat:
+            self._repeated = True
             return repeat
         domain = params.get("domain")
         if isinstance(domain, str) and not self._domain_seen(domain):
@@ -1391,6 +1427,17 @@ class LlmPlanner(SubnetReconPlanner):
             self._event("repaired", problem=f"{action} {clean(json.dumps(params), 160)}: ran as "
                                             f"{clean(json.dumps(fixed), 160)}")
         return fixed
+
+    def _web_known(self, action: str, params: dict[str, Any]) -> str | None:
+        """An earlier look at this port already tried this scheme, on its own."""
+        port = params.get("port", 80)
+        if action != "web_fingerprint" or not isinstance(port, int):
+            return None
+        target, scheme = str(params.get("target")), str(params.get("scheme") or "http")
+        if (target, port, scheme) not in self._web_tried:
+            return None
+        return (f"web_fingerprint on {clean(target, 40)}:{port}: {scheme} was already tried; "
+                "choose a step you have not taken")
 
     def _versions_known(self, action: str, params: dict[str, Any]) -> str | None:
         """The same version scan in other words (another intensity, fewer ports) is a repeat."""
@@ -1450,19 +1497,22 @@ class LlmPlanner(SubnetReconPlanner):
             learned = f" (AD domain: {domain.domain})" if domain and domain.domain else ""
             return f"{what}: " + ("; ".join(scripts) or "no script output") + learned
         if p.action == "web_fingerprint":
-            info = parse_httpx(out)
+            target, port, scheme = _web_asked(p)
+            other, both = _other_scheme(scheme), len(outcome.results) > 1
+            info = parse_httpx(outcome.results[-1].stdout if outcome.results else "")
             if not info:
-                target, port, scheme = _web_asked(p)
-                other = "http" if scheme == "https" else "https"
+                over = f"{scheme} or {other}" if both else scheme
                 host = self.hosts.get(target)
                 if target in self.port_scanned and (host is None or port not in host.services):
                     # The other scheme would not help: name the port as the likely reason.
-                    return (f"{what}: no response over {scheme}; no scan showed port {port} "
+                    return (f"{what}: no response over {over}; no scan showed port {port} "
                             "open on this host")
-                return f"{what}: no response over {scheme}" + (
-                    "" if (target, port, other) in self._web_tried else f"; {other} was not tried")
+                known = both or (target, port, other) in self._web_tried
+                return f"{what}: no response over {over}" + (
+                    "" if known else f"; {other} was not tried")
             tech = ", ".join(str(t) for t in (info.get("tech") or []))
-            return (f"{what}: status {info.get('status')}, "
+            return (f"{what}: " + (f"no response over {scheme}, but over {other}: " if both else "")
+                    + f"status {info.get('status')}, "
                     f"title {clean(str(info.get('title')), 100)!r}, server "
                     f"{clean(str(info.get('webserver')), 40)}, tech [{clean(tech, 80)}]")
         if p.action == "web_content_scan":

@@ -30,6 +30,8 @@ class Service:
     # ("cpe:/a:lighttpd:lighttpd:1.4.35"): what the CVE match compares. Parsed, not free text.
     extrainfo: str = ""
     cpe: list[str] = field(default_factory=list)
+    # Whether the port speaks TLS, once a web server there answered; None: not known.
+    tls: bool | None = None
 
     @property
     def label(self) -> str:
@@ -221,6 +223,7 @@ def parse_httpx(text: str) -> dict[str, object]:
                 "webserver": d.get("webserver", ""),
                 "tech": d.get("tech", []),
                 "status": d.get("status_code"),
+                "scheme": d.get("scheme", ""),
             }
     return {}
 

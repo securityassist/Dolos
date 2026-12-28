@@ -133,9 +133,10 @@ from pta.planner.observe import parse_ffuf, parse_httpx  # noqa: E402
 WEB = Path("tests/fixtures/web")
 
 
-def test_web_fingerprint_is_one_get_with_no_internet():
-    (argv,) = build_web_fingerprint(
+def test_web_fingerprint_tries_both_schemes_with_no_internet():
+    argv, other = build_web_fingerprint(
         REGISTRY["web_fingerprint"].params.model_validate({"target": "10.66.2.10", "port": 80}))
+    assert "https://10.66.2.10:80" in other and other[3:] == argv[3:]
     assert argv[0] == "httpx" and "http://10.66.2.10:80" in argv
     assert "-duc" in argv            # never checks the internet for updates (sovereignty)
     assert "-json" in argv
