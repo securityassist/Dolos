@@ -123,6 +123,9 @@ did find. On this hardware a step takes about two and a half to three minutes, s
 stopped at the time limit with steps unused. In the first run the scripted planner took over for the
 last four steps; the model alone reached 62%.
 
+In its third run the script spent its 30 steps before it port-scanned the printer. It therefore
+never recognised the printer as fragile, and had already sent it one UDP scan.
+
 We used this lab to improve the agent's instructions, so these numbers show progress. They do not
 show how the agent does on a network it was never tuned on. Other models are not measured on this
 lab yet.
