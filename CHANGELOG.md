@@ -7,66 +7,63 @@ Security fixes are marked **Security**.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
+### Upgrading from 1.2.0
+
+- `./dolos update` does it, also from a checkout with the old repository address. Every config that
+  1.2.0 accepts still works.
+- **With the signed image** (`DOLOS_IMAGE=ghcr`), the update moves to 1.3.0 and then says that the
+  signature does not verify: the 1.2.0 script still expects the old repository name. Run
+  `DOLOS_IMAGE=ghcr ./dolos up` once more. The new script checks for the new name.
+- The Kusto emulator is no longer needed. `./dolos up` says how to remove one that still runs.
+
 ### Added
 
-- **A lab the agent was never tuned on**: `make lab-unseen`, with FTP, rsync, NFS, a search database, a
-  crane controller and six services behind a firewall. On 4 CPU cores without a GPU, `qwen3.5:9b`
-  found 67 to 75% of it and the fixed rules 40 to 60%. The README now shows these results with the
-  hardware. See [Practice lab](docs/practice-lab.md#the-results-on-the-unseen-lab).
-- **AMD GPUs.** `./dolos` gives the model an AMD card, or a large built-in AMD GPU that
-  shares the machine's memory, by itself, and bases its model advice on that GPU's memory. Not tested on real hardware yet.
-  See [Choosing a model](docs/llm-planner.md#choosing-a-model).
-- **A new design for the dashboard and the HTML report.** Red is the intruder, blue the defence. A
-  network map with open ports, routes and decoys on the hosts, and the addresses that were only
-  named; a time line of how many log rows each step left; a two-sided *Seen or missed*; routes,
-  fix list and decoys. Light by default, with a button for dark. It replaces the attack graph,
-  the attacker's route, the tool timeline and the hunt table on the page; `report.md` still has
-  the routes and the hunt table. See [The dashboard](docs/features/dashboard.md).
-- **One odd host no longer costs the model its run.** `web_fingerprint` tries the other scheme
-  (http or https) when the first gives no answer, and later steps use the one that worked. A
-  step the model repeats is off its list for the next question. A model that gets stuck during
-  recon goes on to the leads; the script takes over only if it gets stuck there too.
-- **The report as one HTML file**: `out/report.html`, written next to `report.md`, with the
-  dashboard's network map, time line, SOC table, routes and fix list. It opens
-  without Dolos, loads nothing from elsewhere, and prints on a light page (or to PDF).
-  **Download report** in the dashboard saves the same file. `dolos compare` updates it.
-- **Service accounts as a route to close.** After an assumed-breach run, accounts with a service
-  principal name are a route of their own (Kerberoasting, high impact) in the work list and the
-  attack graph, with an action per account. Dolos still requests no ticket.
-
-- **What your SOC should have seen**: one table in the report and the dashboard, a row per
-  technique the run executed. In plain words what Dolos did, whether it was on the network,
-  whether your SIEM saw it and what to do, with what was missed on top. It replaces the ATT&CK
-  matrix and the separate tables; the technique numbers stay as labels.
-- A bar with the report's sections next to the logo. It stays in view.
-- **`make lab-firewall`**: a practice scenario with a second segment behind a firewall. A sweep
-  finds it empty; only a page title in the office names the way in. The agent scorecard now also
-  counts the leads that were followed.
-
-- **Fuller standing instructions for the model**: what to always check on any network, how to
-  read a result for other systems it names, examples of how to think, and what to be sharp on. They are general: nothing in
-  them comes from a practice lab. See [Local LLM planner](docs/llm-planner.md#the-models-instructions).
-
-- **Measured results** in the README: the local model against the fixed rules in the company lab,
-  three runs each. The results of older versions and labs are gone from the documentation.
-- **`make lab-company`**: a practice scenario of one complete small company, with a domain and a
-  server segment behind a firewall. Page titles, a share name, a certificate, a DNS zone and SNMP
-  each name a service that no sweep finds.
+- **A new design for the dashboard and the report.** Red is the intruder, blue the defence. A network
+  map with the open ports, routes and decoys on the hosts, and the addresses that were only named; a
+  time line of how many log rows each step left; routes, fix list and decoys. Light by default, with a
+  button for dark, and a bar with the sections that stays in view. The attack graph and the hunt
+  table are no longer on the page; `report.md` still has the routes and the hunt table. See
+  [The dashboard](docs/features/dashboard.md).
+- **Seen or missed**: one table with a row per technique the run executed. In plain words what Dolos
+  did, whether it was on the network, whether your SIEM saw it and what to do. It replaces the
+  ATT&CK matrix and the separate tables; the technique numbers stay as labels.
+- **The report as one HTML file**: `out/report.html`, written next to `report.md`. It opens without
+  Dolos, loads nothing from elsewhere and prints on a light page (or to PDF). **Download report** in
+  the dashboard saves the same file. `dolos compare` updates it.
 - **The model's run has two parts**: recon goes broad, then the model reads its results for what
   they name and follows those leads. The leads are the model's own; Dolos drops impossible ones and
   crosses off what was checked. See
   [Recon first, then the leads](docs/llm-planner.md#recon-first-then-the-leads).
-- **`pta replay-recon`** repeats the recon of an earlier lab run without the model, so that a change
-  to the second part is tested in minutes. **`pta eval-moments`** tests the model's next step in ten
-  invented situations, without a network.
+- **Fuller standing instructions for the model**: what to always check on any network, how to read a
+  result for other systems it names, and examples of how to think. They are general: nothing in them
+  comes from a practice lab. See [Local LLM planner](docs/llm-planner.md#the-models-instructions).
+- **One odd host no longer costs the model its run.** `web_fingerprint` tries the other scheme
+  (http or https) when the first gives no answer, and later steps use the one that worked. A model
+  that gets stuck during recon goes on to the leads; the script takes over only if it gets stuck
+  there too.
+- **Measured results, with the hardware**, in the README. On a network the agent was never tuned on,
+  with 4 CPU cores and no GPU, `qwen3.5:9b` found 67 to 75% and the fixed rules 40 to 60%. All
+  figures are in [Practice lab](docs/practice-lab.md#the-results-on-the-unseen-lab).
+- **AMD GPUs.** `./dolos` gives the model an AMD card, or a large built-in AMD GPU that shares the
+  machine's memory, by itself, and bases its model advice on that GPU's memory. Not tested on real
+  hardware yet. See [Choosing a model](docs/llm-planner.md#choosing-a-model).
+- **Service accounts as a route to close.** After an assumed-breach run, accounts with a service
+  principal name are a route of their own (Kerberoasting, high impact), with an action per account.
+  Dolos still requests no ticket.
+- **Three practice scenarios**, each with a segment behind a firewall that a sweep finds empty:
+  `make lab-firewall` (a small office), `make lab-company` (a complete small company with a domain) and
+  `make lab-unseen` (another company with other services, to measure on and not to tune on). The agent
+  scorecard also counts the leads that were followed.
+- **For work on the agent**: `pta replay-recon` repeats the recon of an earlier lab run without the
+  model, and `pta eval-moments` tests its next step in ten invented situations without a network.
 
 ### Changed
 
-- **A new demo in the README**: a real run of the local model in the new dashboard.
-  `lab/record_demo.py` now plays back a saved lab run, so it needs no running lab.
 - **Dolos is now called Dolos Recon**, and the repository is `securityassist/Dolos-Recon`. Only the name
   changes: the `./dolos` command, the settings, the containers, the image name and the log marker stay
-  the same. An existing install needs no change: GitHub forwards the old address.
+  the same. GitHub forwards the old address, so an existing install keeps working.
 - **A run no longer needs the Kusto emulator.** Dolos reads its sensor's logs directly, which
   saves a 4.7 GB image and about 800 MB of memory, and a report no longer fails when Kusto is
   down. `./dolos up` does not start it any more and says how to remove one that still runs.
@@ -92,14 +89,12 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- **Security**: a UDP scan could reach a printer or controller before its port scan had shown what
+  it was. The cage now refuses a UDP scan until a port scan of that host has finished.
 - `rsync_module_list` shows the modules of rsync 3.2 and later. It used nmap's own script, which stops
   at the greeting of those versions, so Dolos reported no modules there. Dolos now ships its own
   script, which also leaves out the server's welcome message.
-- **Security**: a UDP scan could reach a printer or controller before its port scan had shown what
-  it was. The cage now refuses a UDP scan until a port scan of that host has finished.
-- `make lab-company` stopped before the run: it named a service that does not exist.
 - A web server that answered on neither http nor https counted as looked at after one of the two.
-- "https was not tried" was also said of a port that no scan had seen open.
 - An unusual port with a guessed service name (8081 is "blackice-icecap" to nmap) now gets a look
   at its web page instead of a banner.
 - The fix list no longer tells you to turn off UPnP on a Windows server: port 49152 is RPC there.
@@ -114,7 +109,6 @@ Security fixes are marked **Security**.
 - A step has the same number everywhere in the report: a refused step now counts in every table.
 - The assumed-breach section no longer calls an empty group "none readable".
 - The network map calls a domain controller that also serves DNS a domain controller, not a router.
-- A long label in the attack graph no longer disappears behind the Dolos box.
 
 ## [1.2.0] - 2026-12-27
 
@@ -465,7 +459,8 @@ The first public release.
 - Dolos's own Zeek sensor records only traffic to or from the Dolos host, so it never logs
   other users' connections. Run output is readable by its owner only.
 
-[Unreleased]: https://github.com/securityassist/Dolos-Recon/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/securityassist/Dolos-Recon/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/securityassist/Dolos-Recon/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/securityassist/Dolos-Recon/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/securityassist/Dolos-Recon/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/securityassist/Dolos-Recon/releases/tag/v1.0.0

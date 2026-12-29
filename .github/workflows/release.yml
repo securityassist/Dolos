@@ -59,7 +59,7 @@ jobs:
             ${{ env.IMAGE }}:${{ env.VERSION }}
             ${{ env.IMAGE }}:latest
           labels: |
-            org.opencontainers.image.title=Dolos
+            org.opencontainers.image.title=Dolos Recon
             org.opencontainers.image.description=Read-only reconnaissance with matching detections. Fully local.
             org.opencontainers.image.source=https://github.com/securityassist/Dolos-Recon
             org.opencontainers.image.version=${{ env.VERSION }}

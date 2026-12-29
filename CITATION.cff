@@ -13,8 +13,8 @@ authors:
     city: Amsterdam
     country: NL
     website: "https://securityassist.nl/"
-version: 1.2.0
-date-released: 2026-12-27
+version: 1.3.0
+date-released: 2026-12-29
 license: Apache-2.0
 repository-code: "https://github.com/securityassist/Dolos-Recon"
 url: "https://github.com/securityassist/Dolos-Recon"
