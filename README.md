@@ -78,7 +78,7 @@ cd Dolos-Recon/deploy
 Prefer a browser? `./dolos dashboard` gives you the same controls in a local web page, with
 every step the AI takes and why:
 
-<p align="center"><img src="assets/demo.gif" alt="The Dolos dashboard during a run: the configuration, the Start button, steps arriving with their reasons, the scan results waiting for approval, then the summary, the routes to close, the detection gaps and the full report" width="820"><br><sub>A scripted run in the practice lab, sped up.</sub></p>
+<p align="center"><img src="assets/demo.gif" alt="The Dolos Recon dashboard during a run: the configuration, steps arriving with the model's reasons, two steps refused by the cage, then the report with the network map, the timeline, what the SOC should have seen, the routes to close, the fix list and the decoys" width="820"><br><sub>A real run of the local model in the practice lab: an hour, played back in 38 seconds.</sub></p>
 
 No network to point it at yet? `make demo` runs the whole loop against a throwaway practice
 network. See [Getting started](docs/getting-started.md) for the demo, the CLI and the full

@@ -62,6 +62,8 @@ Security fixes are marked **Security**.
 
 ### Changed
 
+- **A new demo in the README**: a real run of the local model in the new dashboard.
+  `lab/record_demo.py` now plays back a saved lab run, so it needs no running lab.
 - **Dolos is now called Dolos Recon**, and the repository is `securityassist/Dolos-Recon`. Only the name
   changes: the `./dolos` command, the settings, the containers, the image name and the log marker stay
   the same. An existing install needs no change: GitHub forwards the old address.
