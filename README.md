@@ -45,6 +45,8 @@ before a real attacker does.
 
 Harden what you can, detect the rest.
 
+<p align="center"><img src="assets/network-map.png" alt="The network map from a Dolos Recon report: twelve hosts on the first segment and one behind a firewall, with their open ports, in red what the intruder found open, in blue where to place a decoy" width="820"><br><sub>The network map from the report of a run in the practice lab: red is what the intruder found open, blue is where to place a decoy.</sub></p>
+
 Built for production use under GDPR, NIS2, ISO 27001 and BIO: see the
 [control mapping](docs/production/control-mapping.md) for which requirements Dolos supports,
 how, and what remains your organization's responsibility.
