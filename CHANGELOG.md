@@ -9,6 +9,10 @@ Security fixes are marked **Security**.
 
 ### Added
 
+- **A lab the agent was never tuned on**: `make lab-unseen`, with FTP, rsync, NFS, a search database, a
+  crane controller and six services behind a firewall. On 4 CPU cores without a GPU, `qwen3.5:9b`
+  found 67 to 75% of it and the fixed rules 40 to 60%. The README now shows these results with the
+  hardware. See [Practice lab](docs/practice-lab.md#the-results-on-the-unseen-lab).
 - **A new design for the dashboard and the HTML report.** Red is the intruder, blue the defence. A
   network map with open ports, routes and decoys on the hosts, and the addresses that were only
   named; a time line of how many log rows each step left; a two-sided *Seen or missed*; routes,

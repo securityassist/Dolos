@@ -120,8 +120,8 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 |---|---|---|---|---|---|---|
 | AI on a small VM | 4 | 8 GB | none | 40 GB | `qwen3.5:4b` | about a minute and a quarter per step |
 | AI on a larger VM | 4 to 8 | 16 GB | none | 50 GB | `qwen3.5:9b` | two and a half to three minutes per step: about 20 to 23 steps in an hour |
-| **Best value** | 4 to 8 | 16 to 32 GB | NVIDIA, 16 GB (such as a T4) | 64 GB | `qwen3.5:9b` or `gemma4:12b` | a few seconds per step |
-| Strongest | 8 or more | 32 GB or more | NVIDIA, 24 GB (such as an A10 or RTX 4090) | 100 GB | `qwen3.5:27b` | the best planning |
+| **Best value** | 4 to 8 | 16 to 32 GB | 16 GB | 64 GB | `qwen3.5:9b` or `gemma4:12b` | a few seconds per step |
+| Strongest | 8 or more | 32 GB or more | 24 GB | 100 GB | `qwen3.5:27b` | the best planning |
 
 - **No GPU? That is fine, it just takes longer.** Dolos runs the AI on a plain CPU as well, with
   the same model making the same choices; every step simply waits longer for it. Start the
@@ -139,7 +139,7 @@ cores, GPU and free disk space, advises the best fit, and offers to download you
 |---|---|---|---|---|
 | `qwen2.5:3b` | 1.9 GB | 6 GB memory | 4 GB | the smallest VM; the script often takes over halfway |
 | `qwen3.5:4b` | 3.3 GB | 8 GB memory, 2 cores | 6 GB | the default: runs on a small VM; not measured on the company lab yet |
-| `qwen3.5:9b` | 6.6 GB | 16 GB memory, 4 cores | 8 GB | a VM with 16 GB; found 65 to 73% of the company lab, the script 48 to 51% |
+| `qwen3.5:9b` | 6.6 GB | 16 GB memory, 4 cores | 8 GB | a VM with 16 GB; found 67 to 75% of the unseen lab, the script 40 to 60% |
 | `gemma4:12b` | 8 GB | not advised | 12 GB | a mid-range GPU |
 | `qwen3.5:27b` | 17.5 GB | not advised | 24 GB | a large GPU |
 | `qwen3.5:35b` | 22.1 GB | 40 GB memory, 8 cores | 32 GB | a large server, also without a GPU |
@@ -152,12 +152,13 @@ changes one line in `config/scope.yaml` and offers the download:
 ./dolos model qwen3.5:9b      # or name one directly
 ```
 
-- **What we tested.** We ran `qwen3.5:9b` and the scripted baseline three times each in the company
-  lab, on 4 CPU cores without a GPU. The model found 65 to 73% of what the lab holds, the script 48
-  to 51%; the model also found one of the six hidden services in every run, the script none. The
-  whole table, with what went wrong, is in [Practice lab](practice-lab.md). The other models are
-  not measured on this lab yet; the memory and core figures of the larger ones are our estimates.
-  Time per run depends on the hardware, not on the quality of the choices.
+- **What we tested.** We ran `qwen3.5:9b` and the scripted baseline three times each in a lab the
+  agent was never tuned on, on 4 CPU cores with 16 GB memory and no GPU.
+  The model found 67 to 75% of what the lab holds, the script 40 to 60%; the model found two to five of
+  the six hidden services, the script none. In one of the three runs the script took over for the
+  last steps. The whole table, with what went wrong, is in
+  [Practice lab](practice-lab.md#the-results-on-the-unseen-lab). The other models are not measured on
+  this lab yet; the memory and core figures of the larger ones are our estimates.
 - **Any local model works** if Ollama can serve it with structured output. Models that run in
   Ollama's own cloud are refused: scan results stay on your machine.
 - **GPU.** With an NVIDIA driver and the NVIDIA Container Toolkit on the host, `./dolos` gives

@@ -107,20 +107,20 @@ All features are listed in the [features overview](docs/features/README.md).
 
 ## Measured results
 
-In our [practice lab](docs/practice-lab.md) of one small company, with a second segment behind a
-firewall, the local model finds more than fixed rules do. Three runs each, on 4 CPU cores without a
-GPU:
+Measured on a practice network that the agent was never tuned on: a small company with a second
+segment behind a firewall, and services that our other labs do not have. Three runs each, at most
+40 steps per run:
 
-| | Fixed rules (no AI) | `qwen3.5:9b` |
-|---|---|---|
-| Found of what the lab holds | 48 to 51% | 65 to 73% |
-| Domain, shares and DNS zone | none | all, in every run |
-| Hidden services behind the firewall | 0 of 6 | 1 of 6 |
-| Time per run | 2 to 3 minutes | about an hour (the time limit) |
+| Hardware | Planner | Found of what the lab holds | Hidden services behind the firewall | Time per run |
+|---|---|---|---|---|
+| 4 CPU cores, 16 GB memory, no GPU | Fixed rules (no AI) | 40%, 42%, 60% | 0, 0, 0 of 6 | 4 minutes |
+| 4 CPU cores, 16 GB memory, no GPU | `qwen3.5:9b` | 75%, 70%, 67% | 5, 4, 2 of 6 | 68 to 105 minutes |
 
-The model still misses most hidden services. We also used this lab to improve it, so expect other
-numbers on your own network. All figures, the weak ones included, are in
-[Practice lab](docs/practice-lab.md).
+Dolos ran in a virtual machine of that size. The model follows clues that fixed rules have no rule for, but it is slow on this
+hardware, missed the UDP service in every run, and in the third run the fixed rules took over for the
+last steps. We built this lab ourselves, so expect other numbers on your own network. All figures,
+the weak ones included, are in [Practice lab](docs/practice-lab.md#the-results-on-the-unseen-lab).
+Larger models on a GPU are next.
 
 ## Documentation
 

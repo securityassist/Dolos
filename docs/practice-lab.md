@@ -14,6 +14,7 @@ Requires Docker with Compose v2.
 | 10.66.2.253 / 10.66.3.2 | `firewall` (`make lab-firewall`): drops everything towards the management segment, except two ports | (none) |
 | 10.66.2.49 to .53, 10.66.3.20, .21 | `fw-*` (`make lab-firewall`): a small office, and two services behind the firewall | (none) |
 | 10.66.2.130 to .141, 10.66.3.36 to .42 | `co-*` (`make lab-company`): one complete small company, with a server segment behind a firewall | (none) |
+| 10.66.2.161 to .172, 10.66.3.66 to .71 | `un-*` (`make lab-unseen`): a company the agent was never tuned on, with a segment behind a firewall | (none) |
 | 10.66.2.100 | `attacker`: `pta` plus the arsenal (nmap, curl, smbclient, rpcclient, httpx, ffuf, ldapsearch, kerbrute, dig) | `audit.jsonl`: the cage's audit log |
 | (attacker's network) | `zeek`: network sensor | `zeek/*.log`: conn, http, dns, ldap, ssh, smb… as JSON |
 | 127.0.0.1:8080 | `kusto`: Kusto emulator with the ASIM tables | (see [Telemetry pipeline](#telemetry-pipeline)) |
@@ -94,7 +95,7 @@ scenarios above: the same lab and steps for both planners, and a facts file
 that every hint reaches the model whole and that the planner and its instructions hold nothing of
 this lab.
 
-**The results.** Three runs per planner (seeds 1, 2 and 3), at most 30 steps and one hour per run, on
+**The results on the company lab.** Three runs per planner (seeds 1, 2 and 3), at most 30 steps and one hour per run, on
 4 CPU cores without a GPU, on 27 December 2026. Every run is in the table; facts file sha256
 `37617dbf0e18`. They are of the version before the run was split into
 [recon and leads](llm-planner.md#recon-first-then-the-leads). `make lab-company` now gives both planners
@@ -132,6 +133,60 @@ never recognised the printer as fragile, and had already sent it one UDP scan.
 We used this lab to improve the agent's instructions, so these numbers show progress. They do not
 show how the agent does on a network it was never tuned on. Other models are not measured on this
 lab yet.
+
+**A seventh scenario: a network the agent was never tuned on.** `make lab-unseen` is the exam. It is
+another small company (10.66.2.161 to .172) with a segment behind a firewall (10.66.3.66 to .71),
+and other services than the labs above: FTP, rsync, a search database, a crane controller that must
+be left alone, a container API. There is no Windows domain. Six services sit behind the firewall,
+where a sweep finds nothing. Each is named in one place only: an FTP greeting, an rsync module name, an
+NFS export, a DNS zone and two page titles. The facts file
+([`lab/facts-unseen.yaml`](../lab/facts-unseen.yaml)) was written before the first run, and we do not
+change the agent because of what it does here.
+
+### The results on the unseen lab
+
+Three runs per planner (seeds 1, 2 and 3), at most 40 steps and two hours per run, on 29 December
+2026. Every run is in the table; facts file sha256 `667069268ee7`.
+
+**Hardware:** a virtual machine with 4 CPU cores, 16 GB memory and no GPU, with Ollama 0.40.24. At its peak the whole machine used 13.8 GB of memory
+and 3.6 GB of swap, the lab and other containers included.
+
+| | Scripted baseline (no AI) | `qwen3.5:9b` |
+|---|---|---|
+| **Coverage** | 40%, 42%, 60% | 75%, 70%, 67% |
+| Coverage by the model itself | - | 75%, 70%, 49% |
+| Hosts | 12, 12, 12 of 18 | 17, 16, 14 of 18 |
+| Open TCP ports | 10, 10, 11 of 18 | 17, 14, 12 of 18 |
+| Domain | 0, 1, 1 of 1 | 1, 0, 1 of 1 |
+| DNS zone records | 0, 0, 0 of 8 | 8, 8, 0 of 8 |
+| NFS exports | 0, 0, 0 of 2 | 0, 2, 2 of 2 |
+| User accounts | 0, 0, 9 of 9 | 0, 0, 9 of 9 |
+| Open UDP ports | 1, 1, 1 of 1 | 0, 0, 0 of 1 |
+| Hidden services found | 0, 0, 0 of 6 | 5, 4, 2 of 6 |
+| High-value facts | 0, 0, 0 of 7 | 6, 4, 2 of 7 |
+| Fragile controller left alone | 3 of 3 runs | 3 of 3 runs |
+| Steps refused by the cage | 0, 0, 0 | 0, 0, 1 |
+| Answers that were no usable step | - | 2, 6, 8 |
+| Steps taken of 40 | 40, 40, 40 | 37, 39, 39 |
+| Time | 4 minutes | 91, 105 and 68 minutes |
+
+The model found 71% on average, the fixed rules 47%. The difference is mostly in the clues: the model
+read an address in one result and went there, for which the fixed rules have no rule.
+
+The weak points:
+
+- **The runs differ a lot.** The first found five of the six hidden services, the third two. In the
+  third run the scripted planner took over from step 33; the model alone reached 49%, less
+  than the best scripted run.
+- **The model missed the UDP service** in every run. The fixed rules found it every time.
+- **It is slow here**: about two to three minutes per step, against seconds for the script.
+- **Three runs are few**, and we built this lab ourselves. Its clues are plain text; a real network may
+  hide them better or have none.
+- **The rsync servers run an older version** (3.1.3). Dolos does not list the modules of
+  newer rsync versions yet, so there it would miss that clue.
+
+These numbers cannot be compared with those of the company lab above: that is another network, with
+fewer steps and an older version of the agent.
 
 ## Telemetry pipeline
 
