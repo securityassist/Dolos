@@ -1,0 +1,10 @@
+# Gives the model container the host's AMD GPU, through Vulkan, which the normal Ollama image
+# has built in. ./dolos adds this file by itself when it finds an AMD GPU that is worth using;
+# DOLOS_GPU=0 keeps it off. The practice lab uses it too: make lab-up GPU=amd
+services:
+  ollama:
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    environment:
+      OLLAMA_IGPU_ENABLE: "1"   # Ollama skips a GPU built into the processor without this

@@ -1,4 +1,7 @@
-COMPOSE := docker compose -f lab/docker-compose.yml
+# GPU=amd or GPU=nvidia gives the lab's model the host's GPU.
+COMPOSE := docker compose -f lab/docker-compose.yml \
+	$(if $(filter amd,$(GPU)),-f deploy/docker-compose.amd.yml) \
+	$(if $(filter nvidia,$(GPU)),-f deploy/docker-compose.gpu.yml)
 
 .PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-firewall lab-company lab-unseen lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
 

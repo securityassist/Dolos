@@ -164,6 +164,13 @@ changes one line in `config/scope.yaml` and offers the download:
 - **GPU.** With an NVIDIA driver and the NVIDIA Container Toolkit on the host, `./dolos` gives
   the model the GPU by itself (`DOLOS_GPU=0` turns that off). We have not tested this on a GPU
   machine yet.
+- **AMD GPU.** `./dolos` also finds an AMD card with 4 GB or more, and a large
+  built-in AMD GPU that shares the machine's memory. The host needs a recent Linux kernel and no
+  extra driver: Ollama reaches the GPU through Vulkan. Run Dolos directly on that machine; a
+  virtual machine does not see the GPU unless you pass it through. In the practice lab, add
+  `GPU=amd` to the `make` commands. To check it, run `docker compose --profile llm exec ollama
+  ollama ps` in `deploy/` during a run: the `PROCESSOR` column must say GPU. We have not tested
+  this on a real AMD GPU yet.
 - **Without a GPU** every step waits for the model: one to one and a half minutes on 4 cores,
   two and a half to three with `qwen3.5:9b`. If an answer takes longer than `llm.timeout_s`
   (default 1200 seconds), the script takes over.

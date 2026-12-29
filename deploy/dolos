@@ -39,6 +39,29 @@ if [ "${DOLOS_GPU:-1}" != 0 ] && command -v nvidia-smi >/dev/null 2>&1 \
     | sort -n | tail -1 | tr -dc 0-9 || true)"
   [ -n "$DOLOS_GPU_MB" ] && gpu_args=(-f docker-compose.yml -f docker-compose.gpu.yml)
 fi
+# An AMD GPU needs only the kernel's own driver. Prints the memory in MB it can give a model:
+# its own memory (4 GB or more), or on a large built-in GPU (known by its
+# driver version number), which shares the machine's memory, the larger of its reserved and its shared part. Other built-in GPUs are left alone:
+# they are no faster than the processor. DOLOS_HOST_ROOT is for the tests.
+amd_gpu_mb() {
+  local root="${DOLOS_HOST_ROOT:-}" dev best=0 vram gtt shared=""
+  [ -e "$root/dev/kfd" ] && [ -d "$root/dev/dri" ] || return 0
+  grep -qs '^gfx_target_version 110501$' \
+    "$root"/sys/class/kfd/kfd/topology/nodes/*/properties && shared=1
+  for dev in "$root"/sys/class/drm/card*/device; do
+    [ "$(cat "$dev/vendor" 2>/dev/null)" = 0x1002 ] || continue
+    vram="$(cat "$dev/mem_info_vram_total" 2>/dev/null || echo 0)"
+    gtt="$(cat "$dev/mem_info_gtt_total" 2>/dev/null || echo 0)"
+    [ -n "$shared" ] && [ "$gtt" -gt "$vram" ] && vram="$gtt"
+    [ "$vram" -gt "$best" ] && best="$vram"
+  done
+  [ "$best" -ge 4294967296 ] && echo $((best / 1048576))
+  return 0
+}
+if [ "${DOLOS_GPU:-1}" != 0 ] && [ -z "$DOLOS_GPU_MB" ]; then
+  DOLOS_GPU_MB="$(amd_gpu_mb)"
+  [ -n "$DOLOS_GPU_MB" ] && gpu_args=(-f docker-compose.yml -f docker-compose.amd.yml)
+fi
 # The containers run as the owner of this folder, so out/ and config/ stay theirs and no file
 # is ever written as root. Under sudo that is still the folder's owner, not root.
 DOLOS_UID="$(stat -c %u .)"; DOLOS_GID="$(stat -c %g .)"
