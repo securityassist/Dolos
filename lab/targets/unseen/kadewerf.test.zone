@@ -1,0 +1,11 @@
+$TTL 3600
+@         IN SOA  ns.kadewerf.test. hostmaster.kadewerf.test. ( 2026122901 3600 600 604800 300 )
+          IN NS   ns.kadewerf.test.
+          IN MX   10 mail.kadewerf.test.
+ns        IN A    10.66.2.168
+mail      IN A    10.66.2.167
+planning  IN A    10.66.2.169
+search    IN A    10.66.2.171
+stock     IN A    10.66.3.69
+faxserver IN A    10.66.2.181
+oldmail   IN A    10.66.2.182

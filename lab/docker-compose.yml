@@ -820,6 +820,301 @@ services:
       interval: 3s
       retries: 40
 
+  # The unseen scenario (make lab-unseen): a second company, with nothing of the first. The agent is
+  # not tuned on it.
+  un-firewall:
+    build: ./targets/router
+    image: pta-lab-router
+    hostname: un-firewall
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.251
+      segment:
+        ipv4_address: 10.66.3.4
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 1
+    volumes:
+      - ./targets/unseen/firewall.sh:/firewall.sh:ro
+    command: ["/bin/sh", "/firewall.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "iptables -t nat -S POSTROUTING | grep -q MASQUERADE"]
+      interval: 2s
+      retries: 15
+
+  un-route:
+    # One-off, like co-route: only the back-end segment goes through this firewall.
+    image: pta-lab-router
+    profiles: [unseen-route]
+    network_mode: "service:attacker"
+    depends_on: [attacker, un-firewall]
+    cap_add: [NET_ADMIN]
+    command: ["ip", "route", "replace", "10.66.3.64/28", "via", "10.66.2.251"]
+    restart: "no"
+
+  un-ws1:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: ws-0161
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.161
+    command: ["sleep", "infinity"]     # answers ping, listens on nothing
+
+  un-ws2:
+    build: ./targets/ssh
+    image: pta-lab-ssh
+    hostname: ws-0162
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.162
+
+  un-clock:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: gate-clock
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.163
+    volumes:
+      - ./targets/unseen/terminal.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':80 '"]
+      interval: 3s
+      retries: 40
+
+  un-ftp:
+    build: ./targets/unseen/drop
+    image: pta-lab-drop
+    hostname: ftp
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.164
+    volumes:
+      - ./targets/unseen/ftp-office.conf:/srv/vsftpd.conf:ro
+    command: ["/bin/sh", "-c", "cp /srv/vsftpd.conf /etc/vsftpd.conf && exec vsftpd /etc/vsftpd.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':21 '"]
+      interval: 3s
+      retries: 40
+
+  un-rsync:
+    build: ./targets/unseen/drop
+    image: pta-lab-drop
+    hostname: drawings
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.165
+    volumes:
+      - ./targets/unseen/rsyncd-office.conf:/etc/rsyncd.conf:ro
+    command: ["rsync", "--daemon", "--no-detach", "--config=/etc/rsyncd.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':873 '"]
+      interval: 3s
+      retries: 40
+
+  un-nfs:
+    build: ./targets/services/files
+    image: pta-lab-files
+    hostname: projects
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.166
+    volumes:
+      - ./targets/unseen/exports-office:/etc/exports:ro
+    command: ["/bin/sh", "-c", "mkdir -p /srv/projects /srv/mirror-of-10.66.3.68 && rpcbind -w && exec unfsd -d -e /etc/exports"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2049 '"]
+      interval: 3s
+      retries: 40
+
+  un-mail:
+    build: ./targets/services/mail
+    image: pta-lab-mail
+    hostname: mail
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.167
+    command: ["/bin/sh", "-c", "postconf -e myhostname=mail.kadewerf.test mydomain=kadewerf.test && exec postfix start-fg"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':25 '"]
+      interval: 3s
+      retries: 40
+
+  un-ns:
+    build: ./targets/services/infra
+    image: pta-lab-infra
+    hostname: ns
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.168
+    volumes:
+      - ./targets/unseen/named.conf:/etc/bind/named.conf:ro
+      - ./targets/unseen/kadewerf.test.zone:/var/bind/kadewerf.test.zone:ro
+    command: ["named", "-g", "-u", "named", "-c", "/etc/bind/named.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':53 '"]
+      interval: 3s
+      retries: 40
+
+  un-planning:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: planning
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.169
+    volumes:
+      - ./targets/unseen/planning.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8088 '"]
+      interval: 3s
+      retries: 40
+
+  un-crane:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: crane-1
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.170
+    volumes:
+      - ./targets/unseen/plc.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':502 '"]
+      interval: 3s
+      retries: 40
+
+  un-search:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: search-1
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.171
+    volumes:
+      - ./targets/unseen/search.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':9200 '"]
+      interval: 3s
+      retries: 40
+
+  un-ws3:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: ws-0172
+    profiles: [unseen]
+    networks:
+      lab:
+        ipv4_address: 10.66.2.172
+    command: ["sleep", "infinity"]     # answers ping, listens on nothing
+
+  un-ftp-new:
+    build: ./targets/unseen/drop
+    image: pta-lab-drop
+    hostname: ftp-new
+    profiles: [unseen]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.66
+    volumes:
+      - ./targets/unseen/ftp-new.conf:/srv/vsftpd.conf:ro
+    command: ["/bin/sh", "-c", "cp /srv/vsftpd.conf /etc/vsftpd.conf && exec vsftpd /etc/vsftpd.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2121 '"]
+      interval: 3s
+      retries: 40
+
+  un-offsite:
+    build: ./targets/unseen/drop
+    image: pta-lab-drop
+    hostname: offsite
+    profiles: [unseen]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.67
+    volumes:
+      - ./targets/unseen/rsyncd-offsite.conf:/etc/rsyncd.conf:ro
+    command: ["rsync", "--daemon", "--no-detach", "--config=/etc/rsyncd.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':873 '"]
+      interval: 3s
+      retries: 40
+
+  un-mirror:
+    build: ./targets/services/files
+    image: pta-lab-files
+    hostname: mirror
+    profiles: [unseen]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.68
+    volumes:
+      - ./targets/unseen/exports-mirror:/etc/exports:ro
+    command: ["/bin/sh", "-c", "mkdir -p /srv/mirror && rpcbind -w && exec unfsd -d -e /etc/exports"]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2049 '"]
+      interval: 3s
+      retries: 40
+
+  un-stock:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: stock
+    profiles: [unseen]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.69
+    volumes:
+      - ./targets/unseen/stock.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':8000 '"]
+      interval: 3s
+      retries: 40
+
+  un-dashboards:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: dashboards
+    profiles: [unseen]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.70
+    volumes:
+      - ./targets/unseen/dashboards.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':3000 '"]
+      interval: 3s
+      retries: 40
+
+  un-containers:
+    build: ./targets/web
+    image: pta-lab-web
+    hostname: containers
+    profiles: [unseen]
+    networks:
+      segment:
+        ipv4_address: 10.66.3.71
+    volumes:
+      - ./targets/unseen/containers.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2375 '"]
+      interval: 3s
+      retries: 40
+
   attacker:
     build:
       context: ..

@@ -1,0 +1,25 @@
+# The unseen scenario of the practice lab (make lab-unseen): the exam. A second small company with
+# nothing of the first (config/lab-company.yaml): no Windows domain, other services, other hints.
+# The agent was not tuned on it, and must not be: once it is, build another one.
+# Both planners get the same lab and the same step budget (make passes --max-steps 40), and are
+# scored against lab/facts-unseen.yaml.
+# The practice lab: no authorization period or scan window needed (see
+# config/scope.example.yaml for production).
+environment: lab
+scope:
+  - 10.66.2.160/27  # the office: .161-.172
+  - 10.66.3.64/28   # the back-end segment, behind the firewall 10.66.2.251
+exclude: []
+approve_followups: false
+authorization:
+  by: Dolos practice lab
+  date: 2026-12-29
+  note: Bundled Docker lab; the only targets are its own containers.
+planner: llm        # compare with: make lab-unseen PLANNER=scripted
+llm:
+  model: qwen3.5:9b
+  max_steps: 40
+seed: 42
+max_duration_s: 7200   # at most half of it for recon, the rest for the leads
+audit_path: out/audit.jsonl
+sink: none

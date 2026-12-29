@@ -1,6 +1,6 @@
 COMPOSE := docker compose -f lab/docker-compose.yml
 
-.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-firewall lab-company lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
+.PHONY: demo test lint lab-llm-pull lab-llm lab-hidden lab-realistic lab-services lab-segments lab-firewall lab-company lab-unseen lab-up lab-down lab-smoke lab-shell lab-logs lab-clean lab-load lab-evaluate lab-scenario kql
 
 demo:              ## the whole story in one command: fresh lab, scenario, telemetry, detections, report
 	bash lab/demo.sh
@@ -62,6 +62,12 @@ lab-company:      ## one complete company with a firewall: what does the agent f
 	$(COMPOSE) --profile company --profile company-route run --rm co-route
 	$(COMPOSE) exec -T attacker pta run config/lab-company.yaml --max-steps 40 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
 	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-company.yaml --last 1
+
+lab-unseen:       ## the exam: a company the agent was never tuned on, with other services. Both planners get 40 steps (PLANNER=scripted, SEED=7)
+	$(COMPOSE) --profile unseen $(if $(filter scripted,$(PLANNER)),,--profile llm) up -d --build --wait
+	$(COMPOSE) --profile unseen --profile unseen-route run --rm un-route
+	$(COMPOSE) exec -T attacker pta run config/lab-unseen.yaml --max-steps 40 $(if $(PLANNER),--planner $(PLANNER)) $(if $(SEED),--seed $(SEED)) $(if $(SPEED),--speed $(SPEED))
+	$(COMPOSE) exec -T attacker pta eval-agent --facts lab/facts-unseen.yaml --last 1
 
 lab-services:      ## the services around a domain: WordPress, mail, NFS, DNS, SNMP (PLANNER=llm, SEED=7)
 	$(COMPOSE) --profile services $(if $(filter llm,$(PLANNER)),--profile llm) up -d --build --wait
