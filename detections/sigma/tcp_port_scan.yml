@@ -30,7 +30,7 @@ description: One source had refused or unanswered TCP connections to at least 10
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/tcp_port_scan.yaml
+  - https://github.com/securityassist/Dolos-Recon/blob/main/detections/tcp_port_scan.yaml
 related:
   - id: 64ad9861-a693-4cc2-931a-66d3cc56dd46
     type: derived

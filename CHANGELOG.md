@@ -62,6 +62,9 @@ Security fixes are marked **Security**.
 
 ### Changed
 
+- **Dolos is now called Dolos Recon**, and the repository is `securityassist/Dolos-Recon`. Only the name
+  changes: the `./dolos` command, the settings, the containers, the image name and the log marker stay
+  the same. An existing install needs no change: GitHub forwards the old address.
 - **A run no longer needs the Kusto emulator.** Dolos reads its sensor's logs directly, which
   saves a 4.7 GB image and about 800 MB of memory, and a report no longer fails when Kusto is
   down. `./dolos up` does not start it any more and says how to remove one that still runs.
@@ -457,7 +460,7 @@ The first public release.
 - Dolos's own Zeek sensor records only traffic to or from the Dolos host, so it never logs
   other users' connections. Run output is readable by its owner only.
 
-[Unreleased]: https://github.com/securityassist/Dolos/compare/v1.2.0...HEAD
-[1.2.0]: https://github.com/securityassist/Dolos/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/securityassist/Dolos/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/securityassist/Dolos/releases/tag/v1.0.0
+[Unreleased]: https://github.com/securityassist/Dolos-Recon/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/securityassist/Dolos-Recon/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/securityassist/Dolos-Recon/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/securityassist/Dolos-Recon/releases/tag/v1.0.0

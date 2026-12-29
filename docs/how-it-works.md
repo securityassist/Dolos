@@ -1,4 +1,4 @@
-# How Dolos works
+# How Dolos Recon works
 
 
 ## Why

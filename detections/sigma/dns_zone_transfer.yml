@@ -7,7 +7,7 @@ description: A host asked a DNS server for a full copy of a zone (AXFR or IXFR).
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/dns_zone_transfer.yaml
+  - https://github.com/securityassist/Dolos-Recon/blob/main/detections/dns_zone_transfer.yaml
 related:
   - id: 6d24a371-4dad-477b-b1f3-81d0b28a2835
     type: derived

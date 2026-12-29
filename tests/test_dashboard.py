@@ -58,7 +58,7 @@ def call(port, method, path, body=None, headers=None, token=TOKEN, host=None):
 def test_the_page_is_served_with_a_strict_policy(dash):
     port, _ = dash
     status, body, headers = call(port, "GET", "/", token=None)
-    assert status == 200 and "Dolos dashboard" in body
+    assert status == 200 and "Dolos Recon dashboard" in body
     csp = headers["Content-Security-Policy"]
     assert "default-src 'none'" in csp and "script-src 'self'" in csp
     assert headers["X-Frame-Options"] == "DENY" and headers["Referrer-Policy"] == "no-referrer"
@@ -307,7 +307,7 @@ def test_the_report_can_be_saved_as_one_file(dash, tmp_path):
     page = res.read().decode()
     assert res.status == 200
     assert res.getheader("Content-Type").startswith("text/html")
-    assert "<title>Dolos report abc123def456</title>" in page
+    assert "<title>Dolos Recon report abc123def456</title>" in page
 
 
 def test_the_saved_report_stands_alone_and_cannot_be_broken_out_of(tmp_path):

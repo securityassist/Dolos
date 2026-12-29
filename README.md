@@ -5,9 +5,11 @@
   <img src="assets/dolos-banner.png" alt="Dolos. Attack like red, defend like blue, think purple. AI-driven adversary emulation." width="820">
 </picture>
 
+# Dolos Recon
+
 **See the paths an AI attacker would take through your network, close the routes it flags, and reveal where your detection has to catch up. Read-only recon, fully local.**
 
-[![CI](https://github.com/securityassist/Dolos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/securityassist/Dolos/actions/workflows/ci.yml)
+[![CI](https://github.com/securityassist/Dolos-Recon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/securityassist/Dolos-Recon/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-11283B?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-11283B)](LICENSE)
 [![Read-only](https://img.shields.io/badge/Read--only-by%20design-2E7D32)](docs/how-it-works.md#how-the-boundary-is-enforced)
@@ -24,7 +26,7 @@ Built by **[Security Assist](https://securityassist.nl/)** ·
 
 ---
 
-> **Read-only by design.** Dolos discovers, scans and enumerates. It never exploits, never
+> **Read-only by design.** Dolos Recon (Dolos for short) discovers, scans and enumerates. It never exploits, never
 > uses credentials, never moves laterally and never changes anything on a target. That boundary
 > is enforced in code, not just promised here: see
 > [How the boundary is enforced](docs/how-it-works.md#how-the-boundary-is-enforced).
@@ -65,8 +67,8 @@ Run Dolos on a Linux host **inside the network you want to test**. You need
 installed on the host, and nothing leaves it.
 
 ```bash
-git clone https://github.com/securityassist/Dolos.git
-cd Dolos/deploy
+git clone https://github.com/securityassist/Dolos-Recon.git
+cd Dolos-Recon/deploy
 ./dolos up        # build and start Dolos
 ./dolos init      # wizard: scope, exclusions, and who authorized the test
 ./dolos start     # run in the background   (./dolos status to follow, ./dolos stop to abort)

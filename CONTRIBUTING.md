@@ -24,7 +24,7 @@ If you are unsure whether an idea fits, open a feature request first and ask.
 ## Setting up
 
 ```bash
-git clone https://github.com/securityassist/Dolos.git && cd Dolos
+git clone https://github.com/securityassist/Dolos-Recon.git && cd Dolos-Recon
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 pytest                      # the whole suite, including the cage-bypass tests

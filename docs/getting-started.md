@@ -13,8 +13,8 @@ network sensor and the local model), so nothing else is installed on the host, a
 nothing leaves it.
 
 ```bash
-git clone https://github.com/securityassist/Dolos.git
-cd Dolos/deploy
+git clone https://github.com/securityassist/Dolos-Recon.git
+cd Dolos-Recon/deploy
 ./dolos up        # build and start Dolos
 ./dolos init      # wizard: scope, exclusions, and who authorized the test
 ./dolos start     # run in the background   (./dolos status to follow, ./dolos stop to abort)
@@ -41,7 +41,7 @@ network** in one command, so you can see what Dolos does before deploying it for
 only Docker (about 8 GB free disk, 4 GB RAM); no real network, no Azure tenant, no cloud AI.
 
 ```bash
-git clone https://github.com/securityassist/Dolos.git && cd Dolos
+git clone https://github.com/securityassist/Dolos-Recon.git && cd Dolos-Recon
 make demo            # no make installed? run exactly: bash lab/demo.sh
 ```
 
@@ -99,7 +99,7 @@ Nothing leaves the host.
 > residual risks.
 
 ```bash
-git clone https://github.com/securityassist/Dolos.git && cd Dolos/deploy
+git clone https://github.com/securityassist/Dolos-Recon.git && cd Dolos-Recon/deploy
 ./dolos up        # build and start Dolos
 ./dolos init      # the wizard: scope, exclusions, which model, pace, authorization
 ./dolos start     # start a run in the background (--pace slow for a patient intruder)
@@ -210,7 +210,7 @@ never part of the image, so an update keeps them.
 To move to a newer version:
 
 ```bash
-cd Dolos/deploy
+cd Dolos-Recon/deploy     # Dolos/deploy if you installed it under the old name
 ./dolos update
 ```
 

@@ -1,4 +1,4 @@
-# Dolos in production: the assessment pack
+# Dolos Recon in production: the assessment pack
 
 This folder is for the people who decide whether Dolos may run in a production network: the
 CISO, the data protection officer, the auditor and the team that will operate it. It covers

@@ -61,7 +61,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=Dolos
             org.opencontainers.image.description=Read-only reconnaissance with matching detections. Fully local.
-            org.opencontainers.image.source=https://github.com/securityassist/Dolos
+            org.opencontainers.image.source=https://github.com/securityassist/Dolos-Recon
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
@@ -110,15 +110,15 @@ jobs:
 
           \`\`\`bash
           cosign verify $IMAGE@$DIGEST \\
-            --certificate-identity "https://github.com/securityassist/Dolos/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \\
+            --certificate-identity "https://github.com/securityassist/Dolos-Recon/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \\
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          gh attestation verify oci://$IMAGE@$DIGEST --repo securityassist/Dolos
+          gh attestation verify oci://$IMAGE@$DIGEST --repo securityassist/Dolos-Recon
           \`\`\`
 
           \`DOLOS_IMAGE=ghcr ./dolos up\` does this for you. The software bill of materials of the
           image is attached (CycloneDX).
           NOTES
-          gh release create "$GITHUB_REF_NAME" --title "Dolos $VERSION" --notes-file notes.md \
+          gh release create "$GITHUB_REF_NAME" --title "Dolos Recon $VERSION" --notes-file notes.md \
             "dolos-$VERSION.cdx.json"
 
   sbom-for-tag:

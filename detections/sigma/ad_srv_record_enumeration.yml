@@ -24,7 +24,7 @@ description: One source asked for at least 8 distinct SRV records within 15 minu
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/ad_srv_record_enumeration.yaml
+  - https://github.com/securityassist/Dolos-Recon/blob/main/detections/ad_srv_record_enumeration.yaml
 related:
   - id: 2e17d2fd-1e91-47a1-a168-7fac4331d1d7
     type: derived

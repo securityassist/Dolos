@@ -78,8 +78,8 @@ def to_html(data: dict[str, Any]) -> str:
 
     page = _LIVE.sub("", _static("index.html").decode())
     page = _HEAD_ASSETS.sub("", page)
-    page = page.replace("<title>Dolos dashboard</title>",
-                        f"<title>Dolos report {run_id}</title>".replace(" </", "</"))
+    page = page.replace("<title>Dolos Recon dashboard</title>",
+                        f"<title>Dolos Recon report {run_id}</title>".replace(" </", "</"))
     page = page.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  '
                         f'<meta http-equiv="Content-Security-Policy" content="{policy}">', 1)
     page = page.replace("/logo.png", logo)

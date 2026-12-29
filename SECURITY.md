@@ -4,7 +4,7 @@
 
 Do not open a public issue for a security problem. Report it privately, in one of two ways:
 
-- **On GitHub:** [report a vulnerability](https://github.com/securityassist/Dolos/security/advisories/new)
+- **On GitHub:** [report a vulnerability](https://github.com/securityassist/Dolos-Recon/security/advisories/new)
   (the Security tab of this repository). Only you and the maintainer can see the report.
 - **By email:** **info@securityassist.nl**, with "Dolos security" in the subject.
 

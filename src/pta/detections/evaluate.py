@@ -712,7 +712,7 @@ RULE_PACK_INTRO = (
 
 def _header_markdown(report: Report) -> list[str]:
     run = report.run
-    lines = ["# Dolos report", ""]
+    lines = ["# Dolos Recon report", ""]
     if run:
         if run.scope:
             lines.append(f"- **Scope:** {', '.join(run.scope)}"

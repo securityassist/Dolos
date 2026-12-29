@@ -25,7 +25,7 @@ description: One source asked for the PTR names of at least 8 different addresse
 author: Security Assist
 date: 2026-12-21
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/reverse_dns_sweep.yaml
+  - https://github.com/securityassist/Dolos-Recon/blob/main/detections/reverse_dns_sweep.yaml
 related:
   - id: bdc73c61-4110-4b69-998f-1df9dc23f079
     type: derived

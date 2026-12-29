@@ -24,7 +24,7 @@ description: One source pinged at least 3 distinct hosts within 15 minutes. The 
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/host_discovery_sweep.yaml
+  - https://github.com/securityassist/Dolos-Recon/blob/main/detections/host_discovery_sweep.yaml
 related:
   - id: dc0db4b6-49d0-4b5f-a87e-44eabd26a8e4
     type: derived

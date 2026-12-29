@@ -24,7 +24,7 @@ description: One source sent Kerberos AS requests for at least 5 distinct princi
 author: Security Assist
 date: 2026-12-20
 references:
-  - https://github.com/securityassist/Dolos/blob/main/detections/kerberos_user_enumeration.yaml
+  - https://github.com/securityassist/Dolos-Recon/blob/main/detections/kerberos_user_enumeration.yaml
 related:
   - id: 07f56c9e-8a1b-48b7-992e-400efe232be1
     type: derived

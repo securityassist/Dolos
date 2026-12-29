@@ -688,7 +688,7 @@ def _marker_markdown(c: Comparison) -> list[str]:
 def to_markdown(c: Comparison) -> str:
     run = c.run
     lines = [
-        "# Dolos run compared with your SIEM", "",
+        "# Dolos Recon run compared with your SIEM", "",
         f"Run `{run.run_id}`: {run.start} to {run.end}, from "
         f"{', '.join(run.source_ips) or 'unknown IP'}, scope {', '.join(run.scope)}.", "",
         f"{len(run.steps)} executed steps, {len(c.alerts)} alerts on the Dolos host in "

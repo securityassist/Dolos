@@ -94,7 +94,7 @@ assumed_breach:
   break as part of the password. Do not use `echo`. This asks for it without showing it:
 
   ```bash
-  cd Dolos/deploy
+  cd Dolos-Recon/deploy
   (umask 077; read -rsp 'Password: ' p; printf '%s' "$p" > config/recon.pw)
   ```
 

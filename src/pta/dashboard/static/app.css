@@ -45,6 +45,8 @@ summary:hover .t { text-decoration: underline; text-underline-offset: 4px; }
 .band { position: sticky; top: 0; z-index: 5; background: var(--band); color: #fff; }
 .band-in { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 40px; padding-top: 14px; padding-bottom: 14px; }
 .logo { width: 122px; height: 30px; display: block; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-name { color: #fff; font-size: 17px; font-weight: 500; }
 .nav { display: flex; flex-wrap: wrap; gap: 0 28px; font-size: 15px; font-weight: 500; }
 .nav a { padding: 10px 0; color: #fff; text-decoration: none; }
 .nav a:hover { text-decoration: underline; text-underline-offset: 6px; }

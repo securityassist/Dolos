@@ -1,6 +1,6 @@
-# Dolos documentation
+# Dolos Recon documentation
 
-Dolos behaves like an AI-driven attacker doing reconnaissance on your own network. It shows
+Dolos Recon (Dolos for short) behaves like an AI-driven attacker doing reconnaissance on your own network. It shows
 the routes you can close, and checks whether your SOC sees the rest. This is the full
 documentation. The [README](../README.md) on the front page is the short version.
 
