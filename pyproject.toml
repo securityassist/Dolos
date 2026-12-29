@@ -29,7 +29,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "pta.dashboard" = ["static/*"]
-"pta" = ["arsenal/wordlists/*.txt", "arsenal/users/*.txt"]
+"pta" = ["arsenal/wordlists/*.txt", "arsenal/users/*.txt", "arsenal/scripts/*.nse"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

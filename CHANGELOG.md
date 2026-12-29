@@ -92,6 +92,9 @@ Security fixes are marked **Security**.
 
 ### Fixed
 
+- `rsync_module_list` shows the modules of rsync 3.2 and later. It used nmap's own script, which stops
+  at the greeting of those versions, so Dolos reported no modules there. Dolos now ships its own
+  script, which also leaves out the server's welcome message.
 - **Security**: a UDP scan could reach a printer or controller before its port scan had shown what
   it was. The cage now refuses a UDP scan until a port scan of that host has finished.
 - `make lab-company` stopped before the run: it named a service that does not exist.

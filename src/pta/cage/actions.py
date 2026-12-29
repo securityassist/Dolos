@@ -41,7 +41,7 @@ UserList = Literal["common"]
 MailUserList = Literal["mail"]   # starts with postmaster, which every mail server must accept
 
 
-def bundled_path(category: Literal["wordlists", "users"], name: str) -> str:
+def bundled_path(category: Literal["wordlists", "users", "scripts"], name: str) -> str:
     """Absolute path of a bundled resource, by category and bare name (no extension, no path).
 
     Refuses anything that is not a plain name, so the value from a params model can never walk
@@ -49,7 +49,8 @@ def bundled_path(category: Literal["wordlists", "users"], name: str) -> str:
     """
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ValueError(f"not a bundled resource name: {name!r}")
-    path = (_ARSENAL / category / f"{name}.txt").resolve()
+    suffix = "nse" if category == "scripts" else "txt"
+    path = (_ARSENAL / category / f"{name}.{suffix}").resolve()
     if path.parent != (_ARSENAL / category).resolve() or not path.is_file():
         raise ValueError(f"no bundled {category} resource named {name!r}")
     return str(path)
@@ -868,8 +869,9 @@ class RsyncModuleList(_HostParams):
 
 
 def build_rsync_module_list(p: RsyncModuleList) -> list[list[str]]:
-    return [["nmap", "-sT", "-Pn", "-T3", "-p", "873", "--script=rsync-list-modules",
-             "-oX", "-", p.target]]
+    # Dolos's own script: nmap's does not understand the greeting of rsync 3.2 and later.
+    return [["nmap", "-sT", "-Pn", "-T3", "-p", "873",
+             f"--script={bundled_path('scripts', 'rsync-list-modules')}", "-oX", "-", p.target]]
 
 
 class TftpProbe(_HostParams):

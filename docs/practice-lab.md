@@ -182,8 +182,9 @@ The weak points:
 - **It is slow here**: about two to three minutes per step, against seconds for the script.
 - **Three runs are few**, and we built this lab ourselves. Its clues are plain text; a real network may
   hide them better or have none.
-- **The rsync servers run an older version** (3.1.3). Dolos does not list the modules of
-  newer rsync versions yet, so there it would miss that clue.
+- **The rsync servers run an older version** (3.1.3). At the time of these runs Dolos could not list
+  the modules of rsync 3.2 and later. It can now; the lab keeps the old version, so that later results
+  can be compared with these.
 
 These numbers cannot be compared with those of the company lab above: that is another network, with
 fewer steps and an older version of the agent.
